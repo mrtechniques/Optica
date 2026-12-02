@@ -2,7 +2,25 @@
 
 ## Overview
 
-OPTICA is designed as a **modular monolith** multi-tenant SaaS platform serving optical retail businesses and clinics. All user personas (Super Admin, Owner, Manager, Staff, and Custom Roles) operate inside a single unified web application and a single backend API, with UI capabilities and API access governed by server-side tenant context, module activation, and permission rules.
+OPTICA is designed as a **modular monolith** multi-tenant, multi-branch SaaS platform serving optical retail businesses, retail chains, and optical clinics in India. All user personas (Super Admin, Organization Owner, Branch Manager, Staff, and Custom Roles) operate inside a single unified web application and a single backend API, with UI capabilities and API access governed by server-side tenant context, branch context, module activation, and permission rules.
+
+## Organization & Branch Hierarchy
+
+OPTICA models every tenant as a multi-branch hierarchy from the first database migration — never assuming a 1:1 relationship between an organization and a single physical shop:
+
+```text
+Platform
+  └── Tenant / Organization
+        ├── Organization Owners (one or more owners managing all org branches)
+        ├── Organization-Wide Master Data (Catalog, Customers, Accounting Config, Plans)
+        └── Branches (unlimited architecturally; governed by SubscriptionPlan limits)
+              ├── Staff & Branch Role Assignments
+              ├── Branch Inventory & Inter-Branch Stock Transfers
+              ├── Branch Sales & POS
+              ├── Branch Clinic Operations
+              ├── Branch Orders & Lab Dispatch
+              └── Branch Accounting Dimensions / Cost Centres
+```
 
 ## High-Level Topology
 
@@ -12,14 +30,38 @@ OPTICA is designed as a **modular monolith** multi-tenant SaaS platform serving 
                                                       ┌──────────────────┴──────────────────┐
                                                       ▼                                     ▼
                                               [PostgreSQL]                               [Redis]
-                                      (Provider-independent,                       (Sessions, cache,
-                                       strict tenant scoping)                       queues in later modules)
+                                      (Provider-independent,                       (Sessions, context/perm
+                                       strict tenant & branch                       cache, background jobs
+                                       isolation via Prisma)                        in upcoming modules)
 ```
 
-## Core Architectural Principles
+## Centralized Tenant & Branch Context Resolution
 
-1. **Modular Monolith First**: Domain modules reside in `apps/api/src/core/*` and `apps/api/src/modules/*`, communicating via explicit service interfaces and domain events rather than direct internal coupling.
-2. **Strict Multi-Tenancy**: Every tenant-owned record carries organization scoping validated server-side from authenticated membership context. Client-supplied tenant identifiers are never trusted without verification.
-3. **Provider-Independent Persistence**: PostgreSQL via Prisma ORM (introduced in upcoming data modules) avoids vendor lock-in.
-4. **Unified Application**: One frontend codebase renders permission-aware and module-aware workspaces dynamically.
-5. **Hybrid Module Activation**: Three-tier enforcement across Platform (Super Admin), Organization (Owner), and User (Role Permissions), validated on the backend.
+Every protected API request passes through a centralized server-side resolution pipeline before reaching domain handlers:
+
+1. **Authenticated User**: Verify JWT / session and ensure the user account is active.
+2. **Organization Membership**: Verify the user holds an active `OrganizationMembership` for the target organization (resolved from token / `X-Organization-Id`).
+3. **Active Organization**: Verify the organization itself is active and not suspended.
+4. **Selected Branch (when required)**: Resolve the target branch from `X-Branch-Id` (or route/query scope) for branch-scoped operations, or allow consolidated org-wide scope where permitted.
+5. **Assigned Branch Access**:
+   - **Organization Owners** (`OrganizationOwner`) automatically have authorized access across all active branches of their organization.
+   - **Managers & Staff** are restricted strictly to branches explicitly assigned via `UserBranch` (a staff member or manager may be assigned to one or multiple branches).
+6. **Role & Permissions**: Resolve effective permissions for the user within that organization and selected branch (`UserRole` → `Role` → `RolePermission`), supporting **branch-specific permissions** as well as organization-wide roles.
+
+Client-supplied `organizationId` or `branchId` values are **never** trusted without passing steps 2–5. Cross-tenant and unauthorized cross-branch access are unconditionally rejected with `403 Forbidden`.
+
+## Multi-Branch Capabilities
+
+An organization owner can, using a single account and organization:
+- Create, edit, activate, or deactivate branches (subject only to `SubscriptionPlan` branch quotas — never a hardcoded limit).
+- Assign branch managers and assign employees across multiple branches.
+- Configure employee roles and permissions globally or per branch.
+- Switch active branch context in the unified UI or view consolidated cross-branch analytics.
+- Transfer stock between branches with source/destination tracking, movement history, and controlled receiving.
+- Maintain centralized organization accounting books with branch-level cost centres and consolidated reporting, ensuring internal stock transfers do not create duplicate sales revenue or expenses.
+
+## Scalability & Modular Monolith Readiness
+
+- **Modular Monolith Boundaries**: Domain modules live under `apps/api/src/core/*` and `apps/api/src/modules/*` and communicate through explicit module interfaces and domain events.
+- **Query & Indexing Discipline**: Composite indexes keyed by `(organizationId, ...)` and `(organizationId, branchId, ...)`, cursor/offset pagination, explicit projections/eager loading to prevent N+1 queries.
+- **Horizontal Scaling Readiness**: Stateless API instances backed by PostgreSQL, Redis for session/permission caching and background queues, and provider-independent persistence.

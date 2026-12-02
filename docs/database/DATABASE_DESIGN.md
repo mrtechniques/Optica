@@ -3,14 +3,54 @@
 ## Strategy
 
 - **Engine**: PostgreSQL (provider-independent; local Docker `postgres:16-alpine` for development).
-- **ORM**: Prisma ORM with versioned migrations (introduced starting with Module 01 / 02 when persistent domain entities are defined).
-- **No Premature Schema**: Module 00 establishes Docker PostgreSQL and environment configuration without locking into a hosting provider or creating speculative tables.
+- **ORM**: Prisma ORM with versioned migrations.
+- **First Migration Principle**: OPTICA enforces true multi-tenant and multi-branch scalability from the **very first database migration** — never assuming a single branch per organization and never hardcoding branch limits.
 
-## Mandatory Design Standards (For Upcoming Modules)
+## Foundational Relational Models (First Migration Baseline)
 
-1. **Identifiers**: UUID primary keys (`@id @default(uuid())`) where appropriate.
-2. **Tenant Isolation**: Every tenant-scoped table includes `organizationId` with composite indexes (`[organizationId, ...]`) and foreign keys.
-3. **Branch Scoping**: Branch-level operational tables include `branchId`.
-4. **Monetary Precision**: Use `Decimal` types (`DECIMAL(14, 2)` or higher precision where required) for all monetary and tax values. Never use floating-point arithmetic.
-5. **Auditing & Soft Deletes**: Include `createdAt`, `updatedAt`, and `deletedAt` (soft delete) where appropriate; never silently delete posted accounting vouchers.
-6. **Migrations**: All schema changes must use versioned Prisma migrations; never drop or reset a production database.
+The core schema establishes strict tenant and branch isolation across 12 foundational models:
+
+| Model | Scope | Key Relationships & Purpose |
+| --- | --- | --- |
+| `User` | Platform | Global user identity (email, password hash / OAuth subject, profile, `isSuperAdmin`, status). A user can belong to one or more organizations. |
+| `Organization` | Tenant Root | Tenant business entity (name, slug, legal/GST profile, financial year config, status, timestamps, soft delete). |
+| `OrganizationMembership` | Organization | Links `User` ↔ `Organization` (`@@unique([organizationId, userId])`), membership status, invited/joined timestamps, default branch preference. |
+| `OrganizationOwner` | Organization | Designates one or more owners per organization (`@@unique([organizationId, userId])`, primary owner flag). Owners hold authorized access to all branches of their organization. |
+| `Branch` | Organization | Physical or operational branch under an organization (`organizationId`, `code`, `name`, address, GSTIN if applicable, `isActive`, operational settings). `@@unique([organizationId, code])`. No hardcoded branch count limit. |
+| `UserBranch` | Branch | Assigns non-owner staff/managers to one or more branches (`@@unique([organizationId, userId, branchId])`), supporting `isDefault` and manager flags. |
+| `Role` | Organization | Customizable role definitions scoped to `organizationId` (`@@unique([organizationId, name])`) plus system templates (`OWNER`, `MANAGER`, `STAFF`). |
+| `RolePermission` | Role | Maps `Role` → permission key (`@@unique([roleId, permissionKey])`). |
+| `UserRole` | Org / Branch | Assigns a `Role` to a `User` within an `organizationId`, with optional `branchId` (`branchId = null` = organization-wide role; `branchId != null` = branch-specific role & permissions). Enforced with partial/composite uniqueness so multiple roles and per-branch duties are supported cleanly. |
+| `SubscriptionPlan` | Platform | SaaS plan catalog (`code`, `name`, `maxBranches` nullable for unlimited, `maxUsers`, included module keys, pricing). |
+| `Subscription` | Organization | Active organization subscription linking `Organization` → `SubscriptionPlan` (status, billing cycle, effective `branchLimitOverride`, trial/period dates). |
+| `ModuleActivation` | Organization | Tracks enabled modules per `organizationId` (`@@unique([organizationId, moduleKey])`), validated against platform availability, subscription entitlements, and module dependencies. |
+
+## Entity-Relationship Overview
+
+```text
+SubscriptionPlan 1──* Subscription *──1 Organization 1──* ModuleActivation
+                                            │
+              ┌─────────────────────────────┼─────────────────────────────┐
+              ▼                             ▼                             ▼
+   OrganizationMembership          OrganizationOwner                   Branch
+         (User ↔ Org)                (All-Branch Owner)           (Unlimited via Plan)
+              │                                                           │
+              ▼                                                           ▼
+           UserRole ◄──── Role 1──* RolePermission                    UserBranch
+       (org + optional branchId)                                 (User ↔ Branch access)
+```
+
+## Scoping & Indexing Rules Across All Domain Modules
+
+1. **Identifiers**: UUID primary keys (`@id @default(uuid())`) across core and domain entities.
+2. **Mandatory Organization Isolation**: Every organization-owned record must carry `organizationId` with a foreign key to `Organization` and composite indexes starting with `organizationId` (e.g., `@@index([organizationId, createdAt])`).
+3. **Selective Branch Scoping**:
+   - **Organization-Shared Entities** (do **not** require `branchId`): Product catalog, SKU/variants, customer master records, suppliers, chart of accounts, tax rules.
+   - **Branch-Owned Entities** (require `branchId` + `organizationId`): Branch inventory balances, stock movements, stock transfers (`sourceBranchId`, `destinationBranchId`), POS invoices, clinic examinations, spectacle/lab orders, daily register closings, and branch accounting cost-centre dimensions.
+4. **Inter-Branch Stock Transfers**: Modeled with explicit transfer headers (`organizationId`, `sourceBranchId`, `destinationBranchId`, status: `DRAFT | IN_TRANSIT | PARTIALLY_RECEIVED | RECEIVED | CANCELLED`), transfer line items, immutable stock movement ledger entries, and controlled receiving verification. Internal transfers never generate sales revenue or purchase expense entries.
+5. **Accounting & Monetary Precision**: Use `Decimal` types (`DECIMAL(14, 2)` or higher precision for unit costs/rates) for all monetary, tax, and valuation fields. Never use floating-point arithmetic. Books are centralized per organization with `branchId` / cost-centre dimensions on journal lines for branch P&L and consolidated statements.
+6. **Scalability & Query Discipline**:
+   - Composite indexes on all foreign keys, tenant/branch filter columns, and date/status sort fields.
+   - Pagination required on all list queries; explicit `select` / `include` to prevent N+1 queries.
+7. **Auditing & Soft Deletes**: `createdAt`, `updatedAt`, and `deletedAt` where appropriate; posted accounting vouchers are immutable and corrected only via reversal/adjustment vouchers.
+8. **Migrations**: Versioned Prisma migrations only; never drop or reset a production database.

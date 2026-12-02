@@ -27,3 +27,14 @@
 - **Context**: Both Next.js (with React Hook Form) and shared validators use Zod.
 - **Decision**: Use Zod for NestJS `ConfigModule` startup validation (`env.validation.ts`) while keeping `class-validator` / `class-transformer` for NestJS HTTP DTO validation pipes.
 - **Consequences**: Avoids adding a second schema library (such as Joi) for environment parsing, and keeps `DATABASE_URL` / `REDIS_URL` optional during Module 00 so applications boot cleanly prior to selecting/provisioning a database provider.
+
+## ADR-0005: True Multi-Tenant, Multi-Branch Architecture from First Database Migration
+- **Date**: 2026-12-03
+- **Status**: Accepted
+- **Context**: Optical retail chains and multi-clinic owners must manage multiple physical branches under one organization and one owner account, with branch limits driven by SaaS subscription plans rather than hardcoded caps, and staff potentially operating across multiple branches with branch-specific permissions.
+- **Decision**:
+  1. Model `Organization`, `OrganizationMembership`, `OrganizationOwner`, `Branch`, `User`, `UserBranch`, `Role`, `UserRole` (with optional `branchId` scoping), `RolePermission`, `SubscriptionPlan`, `Subscription`, and `ModuleActivation` in the very first Prisma migration.
+  2. Resolve every request through a centralized server-side Tenant & Branch Context pipeline (`user -> membership -> active org -> branch -> owner/UserBranch access -> branch-scoped permissions`), rejecting unvalidated client IDs, cross-tenant access, and unauthorized cross-branch access.
+  3. Keep catalog, customer master, and accounting configuration organization-wide while scoping inventory, stock transfers, POS sales, clinic operations, orders, and accounting cost-centre dimensions by `branchId`.
+  4. Enforce branch count limits strictly from `SubscriptionPlan` / `Subscription` configuration.
+- **Consequences**: Prevents single-shop schema lock-in, supports consolidated and branch-level reporting cleanly, and guarantees inter-branch stock transfers never create duplicate revenue or expense entries.

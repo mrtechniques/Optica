@@ -6,11 +6,24 @@
 - Default local API port: `4000` (`http://localhost:4000/api/v1`)
 - Swagger / OpenAPI UI: `http://localhost:4000/api/docs` (enabled in non-production or when `SWAGGER_ENABLED=true`)
 
-## Request Correlation
+## Standard Context & Correlation Headers
 
-- Every HTTP request is assigned a correlation ID (`X-Request-Id`).
-- Clients may supply `X-Request-Id` (up to 128 characters); otherwise the API generates a UUID v4.
-- `X-Request-Id` is returned on all responses and included in structured logs and response envelopes.
+| Header | Purpose | Validation |
+| --- | --- | --- |
+| `X-Request-Id` | End-to-end request correlation ID | Optional from client (<= 128 chars); server generates UUID v4 if absent and echoes on response |
+| `X-Organization-Id` | Target organization / tenant context | Never trusted blindly; validated server-side against active `OrganizationMembership` |
+| `X-Branch-Id` | Target branch context for branch-scoped operations | Never trusted blindly; validated server-side against `OrganizationOwner` or `UserBranch` access for the active organization |
+
+Shared header names and context types are defined in `@optica/shared` (`CONTEXT_HEADERS`, `ResolvedTenantContext`).
+
+## Tenant, Branch & Permission Enforcement Order
+
+Every authenticated endpoint executes centralized guards in strict order:
+1. Authentication guard verifies user identity & active session.
+2. Tenant context resolver verifies active `OrganizationMembership` and active `Organization`.
+3. Branch context resolver (for branch-scoped or branch-filtered endpoints) verifies `X-Branch-Id` belongs to the active organization, the branch is active, and the user is either an `OrganizationOwner` or assigned via `UserBranch`.
+4. Module activation guard verifies the requested module is enabled at platform, subscription, and organization levels.
+5. Permission guard verifies the user holds the required permission within the resolved organization/branch scope.
 
 ## Standard Success Envelope
 

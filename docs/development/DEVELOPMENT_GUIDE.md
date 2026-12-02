@@ -47,3 +47,20 @@ Stop services:
 ```powershell
 docker compose down
 ```
+
+## Mandatory Multi-Tenant & Multi-Branch Verification Matrix
+
+Every domain implementation must include automated integration/unit coverage for the foundational isolation and scalability invariants mapped to its module:
+
+| Verification Scenario | Target Module(s) |
+| --- | --- |
+| One organization creating multiple branches | Module 02 (Organizations & Branches) |
+| Subscription-based branch limits (plan quotas, no hardcoded limit) | Module 02 / Subscriptions |
+| One owner accessing all authorized branches | Module 01–03 |
+| Manager accessing only assigned branches (`UserBranch`) | Module 03 |
+| Staff working across multiple authorized branches & per-branch permissions | Module 03 |
+| Cross-tenant access rejection (`403 Forbidden`) | Module 01–03 + all domain modules |
+| Cross-branch access rejection (`403 Forbidden`) | Module 02–03 + all branch-scoped modules |
+| Branch-specific inventory tracking | Module 07 (Inventory) |
+| Stock transfers between branches (source, destination, controlled receiving) | Module 07 (Inventory) |
+| Consolidated sales reporting across branches | Module 08 (Sales) & Module 14 (Reports) |
