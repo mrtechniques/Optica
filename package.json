@@ -1,13 +1,21 @@
 {
-    "name": "optica",
-    "version": "1.0.0",
-    "private": true,
-    "packageManager": "pnpm@10.0.0",
-    "scripts": {
-        "dev:web": "pnpm --filter web dev",
-        "dev:api": "pnpm --filter api start:dev",
-        "build:web": "pnpm --filter web build",
-        "build:api": "pnpm --filter api build",
-        "lint:web": "pnpm --filter web lint"
-    }
+  "name": "optica",
+  "version": "1.0.0",
+  "private": true,
+  "packageManager": "pnpm@10.0.0",
+  "scripts": {
+    "dev:web": "pnpm --filter web dev",
+    "dev:api": "pnpm --filter api start:dev",
+    "build": "pnpm --filter \"./packages/*\" build && pnpm --filter api build && pnpm --filter web build",
+    "build:packages": "pnpm --filter \"./packages/*\" build",
+    "build:web": "pnpm --filter web build",
+    "build:api": "pnpm --filter api build",
+    "lint": "pnpm --filter api lint && pnpm --filter web lint",
+    "lint:web": "pnpm --filter web lint",
+    "lint:api": "pnpm --filter api lint",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm --filter api test",
+    "test:api": "pnpm --filter api test",
+    "test:e2e": "pnpm --filter api test:e2e"
+  }
 }

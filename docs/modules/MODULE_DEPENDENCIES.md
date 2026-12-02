@@ -1,0 +1,26 @@
+# Module Dependencies — OPTICA
+
+## Hybrid Activation Model
+
+Module access is evaluated in three layers (all enforced on the backend):
+
+1. **Platform Level**: Super Admin enables/disables modules available to a tenant plan.
+2. **Organization Level**: Business Owner activates permitted modules for their organization.
+3. **User Level**: Role permissions control granular actions within active modules.
+
+## Dependency Graph
+
+- **Core Foundation (`auth`, `organizations`, `branches`, `users`, `roles`, `permissions`, `audit`)**: Required by all business modules.
+- **Dashboard (`dashboard`)**: Adapts to whichever modules are active and permitted.
+- **Customers (`customers`)**: Depends on Core.
+- **Catalog (`catalog`)**: Depends on Core.
+- **Inventory (`inventory`)**: Depends on `catalog`, `branches`. Integrates with `purchases` and `sales`.
+- **Sales & POS (`sales`)**: Depends on `customers`, `catalog`, `branches`. Integrates with `inventory`, `accounting`, `orders`.
+- **Clinic (`clinic`)**: Depends on `customers`, `branches`.
+- **Orders & Laboratories (`orders`, `laboratories`)**: Depends on `customers`, `catalog`, `sales`. Integrates with `clinic`, `inventory`, `notifications`.
+- **Purchases & Suppliers (`purchases`, `suppliers`)**: Depends on `catalog`, `branches`. Integrates with `inventory`, `accounting`.
+- **Accounting & Finance (`accounting`)**: Depends on Core (`organizations`, `branches`). Integrates via controlled posting interfaces with `sales`, `purchases`, `inventory`, `hr`.
+- **HR & Payroll (`hr`)**: Depends on Core (`users`, `branches`). Integrates with `accounting`.
+- **Reports & Analytics (`reports`)**: Reads across active modules based on user permissions.
+- **Customer Portal (`customer_portal`)**: Depends on `customers`, `clinic`, `orders`, `sales`.
+- **Notifications (`notifications`)**: Depends on Core. Integrates with `orders`, `inventory`, `sales`, `clinic`.

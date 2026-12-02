@@ -1,0 +1,29 @@
+# Architecture Decision Records (DECISIONS)
+
+## ADR-0001: Modular Monolith with pnpm Workspace
+- **Date**: 2026-12-03
+- **Status**: Accepted
+- **Context**: OPTICA combines 16+ tightly interrelated optical retail, clinic, inventory, POS, and double-entry accounting domains.
+- **Decision**: Organize the repository as a `pnpm` monorepo with `apps/web` (Next.js App Router), `apps/api` (NestJS modular monolith), `apps/mobile` (reserved for Flutter), and shared packages (`@optica/shared`, `@optica/config`, `@optica/validators`). Exclude `apps/mobile` from `pnpm-workspace.yaml`.
+- **Consequences**: Strong code sharing and atomic transactions without microservice operational overhead; strict module boundaries enforced inside `apps/api/src/`.
+
+## ADR-0002: Compiled CommonJS Shared Packages + Next.js `transpilePackages`
+- **Date**: 2026-12-03
+- **Status**: Accepted
+- **Context**: NestJS 11 uses `nodenext` module resolution while Next.js 16 uses bundler/ESM resolution.
+- **Decision**: Compile `packages/*` with `tsc` to `dist/` (CommonJS + `.d.ts` declarations) and configure `transpilePackages` in `apps/web/next.config.ts`.
+- **Consequences**: Consistent type checking and clean runtime imports across both NestJS and Next.js.
+
+## ADR-0003: Standard API Envelope, Request Correlation, and Built-in Structured JSON Logger
+- **Date**: 2026-12-03
+- **Status**: Accepted
+- **Context**: Module 00 requires structured logging, error handling, and consistent API conventions while avoiding unnecessary dependencies.
+- **Decision**: Implement `StructuredLoggerService` outputting single-line JSON logs, `RequestIdMiddleware` propagating `X-Request-Id`, `ResponseInterceptor` wrapping success responses, and `AllExceptionsFilter` formatting all errors uniformly without leaking internals.
+- **Consequences**: Zero external logger dependency overhead in Module 00 while preserving a clean `LoggerService` abstraction that can adopt Pino transports later if needed.
+
+## ADR-0004: Zod for Startup Environment Validation & Shared Validation Contracts
+- **Date**: 2026-12-03
+- **Status**: Accepted
+- **Context**: Both Next.js (with React Hook Form) and shared validators use Zod.
+- **Decision**: Use Zod for NestJS `ConfigModule` startup validation (`env.validation.ts`) while keeping `class-validator` / `class-transformer` for NestJS HTTP DTO validation pipes.
+- **Consequences**: Avoids adding a second schema library (such as Joi) for environment parsing, and keeps `DATABASE_URL` / `REDIS_URL` optional during Module 00 so applications boot cleanly prior to selecting/provisioning a database provider.
