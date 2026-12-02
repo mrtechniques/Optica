@@ -33,8 +33,18 @@
 - **Status**: Accepted
 - **Context**: Optical retail chains and multi-clinic owners must manage multiple physical branches under one organization and one owner account, with branch limits driven by SaaS subscription plans rather than hardcoded caps, and staff potentially operating across multiple branches with branch-specific permissions.
 - **Decision**:
-  1. Model `Organization`, `OrganizationMembership`, `OrganizationOwner`, `Branch`, `User`, `UserBranch`, `Role`, `UserRole` (with optional `branchId` scoping), `RolePermission`, `SubscriptionPlan`, `Subscription`, and `ModuleActivation` in the very first Prisma migration.
+  1. Model `Organization`, `OrganizationMembership`, `OrganizationOwner`, `Branch`, `User`, `UserBranch`, `Role`, `UserRole` (with optional `branchId` scoping), `RolePermission`, `SubscriptionPlan`, `Subscription`, and `ModuleActivation` in the very first Prisma migration (`0001_init_multi_tenant_foundation`).
   2. Resolve every request through a centralized server-side Tenant & Branch Context pipeline (`user -> membership -> active org -> branch -> owner/UserBranch access -> branch-scoped permissions`), rejecting unvalidated client IDs, cross-tenant access, and unauthorized cross-branch access.
   3. Keep catalog, customer master, and accounting configuration organization-wide while scoping inventory, stock transfers, POS sales, clinic operations, orders, and accounting cost-centre dimensions by `branchId`.
   4. Enforce branch count limits strictly from `SubscriptionPlan` / `Subscription` configuration.
 - **Consequences**: Prevents single-shop schema lock-in, supports consolidated and branch-level reporting cleanly, and guarantees inter-branch stock transfers never create duplicate revenue or expense entries.
+
+## ADR-0006: scrypt Password Hashing & Refresh Token Family Reuse Detection
+- **Date**: 2026-12-03
+- **Status**: Accepted
+- **Context**: Module 01 requires secure password storage, refresh token rotation, and immediate session revocation on Node.js 24 across Windows and Alpine Linux containers without fragile native C++ build dependencies.
+- **Decision**:
+  1. Hash passwords using Node's native `crypto.scrypt` (`N=16384, r=8, p=1`, 16-byte random salt, 64-byte derived key) verified with `crypto.timingSafeEqual`.
+  2. Store only SHA-256 hashes of opaque/JWT refresh, reset, email verification, and invitation tokens in PostgreSQL.
+  3. Bind every access JWT to a `UserSession` (`sid`) checked on each authenticated request so logout/password-reset/revocation takes effect immediately, and revoke the entire `tokenFamily` whenever a rotated refresh token is replayed.
+- **Consequences**: Zero native C++ addon risk on Windows/Docker, immediate session revocation semantics, and strong protection against stolen refresh tokens.

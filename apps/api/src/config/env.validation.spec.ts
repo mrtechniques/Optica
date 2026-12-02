@@ -16,14 +16,27 @@ describe('validateEnv', () => {
   });
 
   it('disables Swagger by default in production unless explicitly enabled', () => {
-    const prodDefault = validateEnv({ NODE_ENV: 'production' });
+    const prodRequired = {
+      NODE_ENV: 'production',
+      DATABASE_URL: 'postgresql://user:pass@localhost:5432/optica',
+      JWT_ACCESS_SECRET: 'production-access-secret-value-1234',
+      JWT_REFRESH_SECRET: 'production-refresh-secret-value-1234',
+    };
+
+    const prodDefault = validateEnv(prodRequired);
     expect(prodDefault.SWAGGER_ENABLED).toBe(false);
 
     const prodExplicit = validateEnv({
-      NODE_ENV: 'production',
+      ...prodRequired,
       SWAGGER_ENABLED: 'true',
     });
     expect(prodExplicit.SWAGGER_ENABLED).toBe(true);
+  });
+
+  it('requires DATABASE_URL and JWT secrets in production', () => {
+    expect(() => validateEnv({ NODE_ENV: 'production' })).toThrow(
+      /DATABASE_URL is required in production/,
+    );
   });
 
   it('throws on invalid port numbers', () => {

@@ -69,4 +69,20 @@ All errors are caught by `AllExceptionsFilter` and formatted uniformly:
 ## Health Endpoints
 
 - `GET /api/v1/health` — Liveness probe returning service status, version, environment, and uptime.
-- `GET /api/v1/health/ready` — Readiness probe for configuration and future dependency checks.
+- `GET /api/v1/health/ready` — Readiness probe for configuration and PostgreSQL database connectivity.
+
+## Module 01 Authentication & Context Endpoints
+
+- `POST /api/v1/auth/register` — Register user, organization, default HQ branch, starter subscription, and owner role.
+- `POST /api/v1/auth/login` — Authenticate with email/password, record login history, and set HTTP-only cookies.
+- `GET /api/v1/auth/google/config` — Public Google OAuth availability check.
+- `POST /api/v1/auth/google` — Authenticate via Google ID token or authorization code.
+- `POST /api/v1/auth/refresh` — Rotate refresh token with token-family reuse detection.
+- `POST /api/v1/auth/logout` — Revoke current session and clear auth cookies.
+- `GET /api/v1/auth/sessions` — List active sessions for current user.
+- `DELETE /api/v1/auth/sessions/:sessionId` & `POST /api/v1/auth/sessions/revoke-all` — Revoke sessions.
+- `POST /api/v1/auth/forgot-password` & `POST /api/v1/auth/reset-password` — Password recovery flow.
+- `POST /api/v1/auth/verify-email` — Email verification token consumption.
+- `POST /api/v1/auth/invitations`, `GET /api/v1/auth/invitations/:token`, `POST /api/v1/auth/invitations/accept` — Multi-branch organization invitations.
+- `GET /api/v1/auth/me` & `GET /api/v1/auth/context` — User profile, organization list, and resolved tenant/branch context.
+- `GET /api/v1/branches`, `POST /api/v1/branches`, `GET /api/v1/branches/:branchId/context` — Authorized branch listing, subscription-limited branch creation, and branch-scoped context verification.

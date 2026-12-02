@@ -40,8 +40,8 @@ describe('HealthController', () => {
     expect(typeof result.timestamp).toBe('string');
   });
 
-  it('returns readiness status', () => {
-    const result = controller.checkReadiness();
+  it('returns readiness status', async () => {
+    const result = await controller.checkReadiness();
     expect(result.status).toBe('ok');
     expect(result.checks.config).toBe('ok');
   });

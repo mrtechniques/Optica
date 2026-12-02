@@ -1,9 +1,21 @@
 import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
+import { APP_GUARD } from '@nestjs/core';
+import { BranchContextGuard } from './common/guards/branch-context.guard';
+import { JwtAuthGuard } from './common/guards/jwt-auth.guard';
+import { ModuleActivationGuard } from './common/guards/module-activation.guard';
+import { OrganizationContextGuard } from './common/guards/organization-context.guard';
+import { PermissionsGuard } from './common/guards/permissions.guard';
 import { StructuredLoggerService } from './common/logger/structured-logger.service';
 import { RequestIdMiddleware } from './common/middleware/request-id.middleware';
 import { appConfig } from './config/app.config';
+import { authConfig } from './config/auth.config';
 import { validateEnv } from './config/env.validation';
+import { AuditModule } from './core/audit/audit.module';
+import { AuthModule } from './core/auth/auth.module';
+import { BranchesModule } from './core/branches/branches.module';
+import { TenantContextModule } from './core/context/tenant-context.module';
+import { DatabaseModule } from './database/database.module';
 import { HealthModule } from './health/health.module';
 
 @Module({
@@ -12,12 +24,26 @@ import { HealthModule } from './health/health.module';
       isGlobal: true,
       cache: true,
       envFilePath: ['.env.local', '.env', '../../.env'],
-      load: [appConfig],
+      load: [appConfig, authConfig],
       validate: validateEnv,
     }),
+    DatabaseModule,
+    AuditModule,
+    TenantContextModule,
+    AuthModule,
+    BranchesModule,
     HealthModule,
   ],
-  providers: [StructuredLoggerService],
+  providers: [
+    StructuredLoggerService,
+    // Ordered security guard pipeline:
+    // 1. Auth -> 2. Organization -> 3. Branch -> 4. Module -> 5. Permissions
+    { provide: APP_GUARD, useClass: JwtAuthGuard },
+    { provide: APP_GUARD, useClass: OrganizationContextGuard },
+    { provide: APP_GUARD, useClass: BranchContextGuard },
+    { provide: APP_GUARD, useClass: ModuleActivationGuard },
+    { provide: APP_GUARD, useClass: PermissionsGuard },
+  ],
   exports: [StructuredLoggerService],
 })
 export class AppModule implements NestModule {

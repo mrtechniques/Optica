@@ -15,6 +15,16 @@ const envSchema = z.object({
   SWAGGER_ENABLED: z.enum(['true', 'false']).optional(),
   DATABASE_URL: z.string().trim().min(1).optional(),
   REDIS_URL: z.string().trim().min(1).optional(),
+  JWT_ACCESS_SECRET: z.string().min(16).optional(),
+  JWT_REFRESH_SECRET: z.string().min(16).optional(),
+  JWT_ACCESS_EXPIRES_IN: z.string().trim().min(1).default('15m'),
+  JWT_REFRESH_EXPIRES_DAYS: z.coerce.number().int().min(1).max(365).default(30),
+  COOKIE_SECURE: z.enum(['true', 'false']).optional(),
+  COOKIE_SAME_SITE: z.enum(['lax', 'strict', 'none']).default('lax'),
+  GOOGLE_CLIENT_ID: z.string().trim().optional(),
+  GOOGLE_CLIENT_SECRET: z.string().trim().optional(),
+  GOOGLE_REDIRECT_URI: z.string().trim().optional(),
+  APP_WEB_URL: z.string().trim().default('http://localhost:3000'),
 });
 
 export interface ValidatedEnv {
@@ -28,6 +38,16 @@ export interface ValidatedEnv {
   SWAGGER_ENABLED: boolean;
   DATABASE_URL?: string;
   REDIS_URL?: string;
+  JWT_ACCESS_SECRET: string;
+  JWT_REFRESH_SECRET: string;
+  JWT_ACCESS_EXPIRES_IN: string;
+  JWT_REFRESH_EXPIRES_DAYS: number;
+  COOKIE_SECURE: boolean;
+  COOKIE_SAME_SITE: 'lax' | 'strict' | 'none';
+  GOOGLE_CLIENT_ID?: string;
+  GOOGLE_CLIENT_SECRET?: string;
+  GOOGLE_REDIRECT_URI?: string;
+  APP_WEB_URL: string;
 }
 
 export function validateEnv(config: Record<string, unknown>): ValidatedEnv {
@@ -40,6 +60,19 @@ export function validateEnv(config: Record<string, unknown>): ValidatedEnv {
   }
 
   const data = parsed.data;
+  if (data.NODE_ENV === 'production') {
+    if (!data.DATABASE_URL) {
+      throw new Error(
+        'Invalid environment configuration: DATABASE_URL is required in production',
+      );
+    }
+    if (!data.JWT_ACCESS_SECRET || !data.JWT_REFRESH_SECRET) {
+      throw new Error(
+        'Invalid environment configuration: JWT_ACCESS_SECRET and JWT_REFRESH_SECRET are required in production',
+      );
+    }
+  }
+
   const resolvedPort = data.API_PORT ?? data.PORT ?? DEFAULT_API_PORT;
   const corsOrigins = data.CORS_ORIGINS.split(',')
     .map((origin) => origin.trim())
@@ -49,6 +82,11 @@ export function validateEnv(config: Record<string, unknown>): ValidatedEnv {
     data.SWAGGER_ENABLED !== undefined
       ? data.SWAGGER_ENABLED === 'true'
       : data.NODE_ENV !== 'production';
+
+  const cookieSecure =
+    data.COOKIE_SECURE !== undefined
+      ? data.COOKIE_SECURE === 'true'
+      : data.NODE_ENV === 'production';
 
   return {
     NODE_ENV: data.NODE_ENV,
@@ -61,5 +99,17 @@ export function validateEnv(config: Record<string, unknown>): ValidatedEnv {
     SWAGGER_ENABLED: swaggerEnabled,
     DATABASE_URL: data.DATABASE_URL,
     REDIS_URL: data.REDIS_URL,
+    JWT_ACCESS_SECRET:
+      data.JWT_ACCESS_SECRET ?? 'optica-dev-access-secret-not-for-production',
+    JWT_REFRESH_SECRET:
+      data.JWT_REFRESH_SECRET ?? 'optica-dev-refresh-secret-not-for-production',
+    JWT_ACCESS_EXPIRES_IN: data.JWT_ACCESS_EXPIRES_IN,
+    JWT_REFRESH_EXPIRES_DAYS: data.JWT_REFRESH_EXPIRES_DAYS,
+    COOKIE_SECURE: cookieSecure,
+    COOKIE_SAME_SITE: data.COOKIE_SAME_SITE,
+    GOOGLE_CLIENT_ID: data.GOOGLE_CLIENT_ID || undefined,
+    GOOGLE_CLIENT_SECRET: data.GOOGLE_CLIENT_SECRET || undefined,
+    GOOGLE_REDIRECT_URI: data.GOOGLE_REDIRECT_URI || undefined,
+    APP_WEB_URL: data.APP_WEB_URL,
   };
 }

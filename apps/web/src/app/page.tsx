@@ -1,28 +1,37 @@
 import { API_PREFIX, OPTICA_MODULE_KEYS } from '@optica/shared';
-import { Activity, Building2, Eye, Layers, ShieldCheck } from 'lucide-react';
+import {
+  Activity,
+  ArrowRight,
+  Building2,
+  Eye,
+  Layers,
+  ShieldCheck,
+} from 'lucide-react';
+import Link from 'next/link';
 import { webEnv } from '@/lib/env';
 
 const FOUNDATION_ITEMS = [
   {
-    title: 'Multi-Tenant Architecture',
+    title: 'Multi-Tenant & Multi-Branch Core',
     description:
-      'Modular monolith foundation designed for strict tenant isolation and branch-aware operations.',
+      'Strict organization isolation with multi-branch access control, owner visibility, and subscription-governed branch limits.',
     icon: Building2,
+  },
+  {
+    title: 'Authentication & Security',
+    description:
+      'Email/password, Google OAuth, HTTP-only session cookies, refresh token rotation, invitations, and audit logs.',
+    icon: ShieldCheck,
   },
   {
     title: 'Unified Optical & Clinic Platform',
     description:
-      'Single application adapting dynamically to organization modules, roles, and permissions.',
+      'Single application adapting dynamically to organization modules, branch context, and granular permissions.',
     icon: Eye,
   },
   {
-    title: 'API & Validation Layer',
-    description: `Versioned REST API (${API_PREFIX}) with OpenAPI docs, structured logging, and uniform error envelopes.`,
-    icon: ShieldCheck,
-  },
-  {
-    title: 'Incremental Module System',
-    description: `${Object.keys(OPTICA_MODULE_KEYS).length} planned core and business modules governed by dependency activation rules.`,
+    title: 'Versioned API & Module System',
+    description: `REST endpoints under ${API_PREFIX} across ${Object.keys(OPTICA_MODULE_KEYS).length} planned core and domain modules.`,
     icon: Layers,
   },
 ] as const;
@@ -46,28 +55,62 @@ export default function HomePage() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2 rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700">
-            <Activity className="h-3.5 w-3.5 text-emerald-600" />
-            <span>Module 00: Platform Foundation</span>
+          <div className="flex items-center gap-3">
+            <div className="hidden sm:flex items-center gap-2 rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700">
+              <Activity className="h-3.5 w-3.5 text-emerald-600" />
+              <span>Module 01: Auth &amp; Security</span>
+            </div>
+            <Link
+              href="/login"
+              className="rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            >
+              Sign in
+            </Link>
+            <Link
+              href="/register"
+              className="rounded-lg bg-[#0f2942] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-[#1e3a5f]"
+            >
+              Get started
+            </Link>
           </div>
         </div>
       </header>
 
       <main className="mx-auto w-full max-w-6xl flex-1 px-6 py-12">
         <section className="rounded-xl border border-slate-200 bg-white p-8 shadow-xs">
-          <div className="max-w-2xl space-y-3">
-            <p className="text-xs font-semibold uppercase tracking-wider text-[#1e3a5f]">
-              Platform Initialization
-            </p>
-            <h1 className="text-2xl font-semibold tracking-tight text-slate-900 sm:text-3xl">
-              OPTICA Unified Operations Workspace
-            </h1>
-            <p className="text-sm leading-6 text-slate-600">
-              The monorepo foundation is active. Backend services expose versioned
-              REST endpoints under <code className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-xs text-slate-800">{webEnv.apiUrl}</code>.
-              Authentication, tenant management, and domain modules will be enabled
-              incrementally per the module roadmap.
-            </p>
+          <div className="flex flex-col gap-6 sm:flex-row sm:items-end sm:justify-between">
+            <div className="max-w-2xl space-y-3">
+              <p className="text-xs font-semibold uppercase tracking-wider text-[#1e3a5f]">
+                Multi-Tenant SaaS Platform
+              </p>
+              <h1 className="text-2xl font-semibold tracking-tight text-slate-900 sm:text-3xl">
+                OPTICA Unified Operations Workspace
+              </h1>
+              <p className="text-sm leading-6 text-slate-600">
+                Backend API active at{' '}
+                <code className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-xs text-slate-800">
+                  {webEnv.apiUrl}
+                </code>
+                . Sign in or register an organization to manage branches, roles,
+                and optical clinic operations.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap gap-2.5">
+              <Link
+                href="/login"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#0f2942] px-4 py-2 text-xs font-medium text-white hover:bg-[#1e3a5f]"
+              >
+                <span>Sign in</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
+              <Link
+                href="/select-organization"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              >
+                <span>Workspace context</span>
+              </Link>
+            </div>
           </div>
 
           <div className="mt-8 grid gap-4 sm:grid-cols-2">

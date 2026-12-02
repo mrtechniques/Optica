@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { API_PREFIX, DEFAULT_API_PORT } from '@optica/shared';
+import cookieParser from 'cookie-parser';
 import { AppModule } from './app.module';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
 import { LoggingInterceptor } from './common/interceptors/logging.interceptor';
@@ -26,6 +27,7 @@ async function bootstrap() {
   const swaggerEnabled = config?.swaggerEnabled ?? true;
 
   app.setGlobalPrefix(apiPrefix);
+  app.use(cookieParser());
   app.enableCors({
     origin: corsOrigins,
     credentials: true,

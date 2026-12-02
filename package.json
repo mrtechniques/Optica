@@ -16,6 +16,15 @@
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm --filter api test",
     "test:api": "pnpm --filter api test",
-    "test:e2e": "pnpm --filter api test:e2e"
+    "test:e2e": "pnpm --filter api test:e2e",
+    "prisma:generate": "pnpm --filter api prisma:generate",
+    "prisma:validate": "pnpm --filter api prisma:validate"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "@prisma/client",
+      "@prisma/engines",
+      "prisma"
+    ]
   }
 }
