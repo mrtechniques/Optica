@@ -39,7 +39,9 @@ describe('Platform Foundation (e2e)', () => {
   });
 
   afterEach(async () => {
-    await app.close();
+    if (app) {
+      await app.close();
+    }
   });
 
   it('GET /api/v1/health returns enveloped health payload and X-Request-Id', async () => {

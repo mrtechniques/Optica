@@ -9,22 +9,32 @@ const LOG_LEVEL_WEIGHT: Record<LogLevelName, number> = {
   error: 40,
 };
 
+function resolveLogLevel(value?: string): LogLevelName {
+  if (
+    value === 'debug' ||
+    value === 'info' ||
+    value === 'warn' ||
+    value === 'error'
+  ) {
+    return value;
+  }
+  return 'info';
+}
+
 @Injectable()
 export class StructuredLoggerService implements LoggerService {
-  private readonly minLevel: LogLevelName;
+  private minLevel: LogLevelName;
   private readonly silent: boolean;
 
-  constructor(level?: LogLevelName) {
-    const envLevel = process.env.LOG_LEVEL;
-    this.minLevel =
-      level ??
-      (envLevel === 'debug' ||
-      envLevel === 'info' ||
-      envLevel === 'warn' ||
-      envLevel === 'error'
-        ? envLevel
-        : 'info');
+  constructor() {
+    this.minLevel = resolveLogLevel(process.env.LOG_LEVEL);
     this.silent = process.env.NODE_ENV === 'test';
+  }
+
+  static withLevel(level: LogLevelName): StructuredLoggerService {
+    const logger = new StructuredLoggerService();
+    logger.minLevel = level;
+    return logger;
   }
 
   log(message: unknown, context?: string): void {

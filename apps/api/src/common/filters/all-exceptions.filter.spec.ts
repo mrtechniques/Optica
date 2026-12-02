@@ -6,7 +6,9 @@ describe('AllExceptionsFilter', () => {
   let filter: AllExceptionsFilter;
 
   beforeEach(() => {
-    filter = new AllExceptionsFilter(new StructuredLoggerService('error'));
+    filter = new AllExceptionsFilter(
+      StructuredLoggerService.withLevel('error'),
+    );
   });
 
   function createMockHost(url = '/api/v1/test', requestId = 'req-123') {
