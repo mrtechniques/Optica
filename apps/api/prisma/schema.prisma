@@ -58,6 +58,47 @@ enum RoleScope {
   BRANCH
 }
 
+enum CustomerCategory {
+  REGULAR
+  WALK_IN
+  CORPORATE
+  FAMILY
+  VIP
+}
+
+enum CustomerStatus {
+  ACTIVE
+  INACTIVE
+  MERGED
+}
+
+enum CustomerGender {
+  MALE
+  FEMALE
+  OTHER
+  PREFER_NOT_TO_SAY
+}
+
+enum CustomerAddressType {
+  HOME
+  OFFICE
+  OTHER
+}
+
+enum CustomerContactType {
+  PHONE
+  EMAIL
+  WHATSAPP
+}
+
+enum CustomerImportStatus {
+  PREVIEW
+  PROCESSING
+  COMPLETED
+  COMPLETED_WITH_ERRORS
+  FAILED
+}
+
 model User {
   id              String     @id @default(uuid()) @db.Uuid
   email           String     @unique @db.VarChar(320)
@@ -86,6 +127,12 @@ model User {
   createdRoles            Role[]                   @relation("RoleCreatedBy")
   loginHistory            LoginHistory[]
   auditLogs               AuditLog[]               @relation("AuditActor")
+  createdCustomers        Customer[]               @relation("CustomerCreatedBy")
+  updatedCustomers        Customer[]               @relation("CustomerUpdatedBy")
+  authoredCustomerNotes   CustomerNote[]           @relation("CustomerNoteAuthor")
+  customerInteractions    CustomerInteraction[]    @relation("CustomerInteractionActor")
+  customerConsentUpdates  CustomerConsentHistory[] @relation("ConsentUpdatedBy")
+  customerImportJobs      CustomerImportJob[]      @relation("CustomerImportCreatedBy")
 
   @@index([status])
   @@map("users")
@@ -129,9 +176,20 @@ model Organization {
   roles             Role[]
   userRoles         UserRole[]
   subscription      Subscription?
-  moduleActivations ModuleActivation[]
-  invitations       OrganizationInvitation[]
-  auditLogs         AuditLog[]
+  moduleActivations        ModuleActivation[]
+  invitations              OrganizationInvitation[]
+  auditLogs                AuditLog[]
+  customers                Customer[]
+  customerNumberSequence   CustomerNumberSequence?
+  customerContacts         CustomerContact[]
+  customerAddresses        CustomerAddress[]
+  customerTags             CustomerTag[]
+  customerTagAssignments   CustomerTagAssignment[]
+  customerNotes            CustomerNote[]
+  customerInteractions     CustomerInteraction[]
+  customerConsents         CustomerConsent[]
+  customerConsentHistory   CustomerConsentHistory[]
+  customerImportJobs       CustomerImportJob[]
 
   @@index([status])
   @@map("organizations")
@@ -208,6 +266,11 @@ model Branch {
   userRoles               UserRole[]
   defaultForMembers       OrganizationMembership[] @relation("MembershipDefaultBranch")
   auditLogs               AuditLog[]
+  createdCustomers        Customer[]               @relation("CustomerCreatedBranch")
+  customerNotes           CustomerNote[]
+  customerInteractions    CustomerInteraction[]
+  customerConsentHistory  CustomerConsentHistory[]
+  customerImportJobs      CustomerImportJob[]
 
   @@unique([organizationId, code])
   @@index([organizationId, isActive])
@@ -465,4 +528,278 @@ model AuditLog {
   @@index([organizationId, branchId, createdAt])
   @@index([actorUserId, createdAt])
   @@map("audit_logs")
+}
+
+model CustomerNumberSequence {
+  organizationId String   @id @map("organization_id") @db.Uuid
+  prefix         String   @default("CUS") @db.VarChar(16)
+  nextNumber     Int      @default(1) @map("next_number")
+  padding        Int      @default(6)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@map("customer_number_sequences")
+}
+
+model Customer {
+  id                         String           @id @default(uuid()) @db.Uuid
+  organizationId             String           @map("organization_id") @db.Uuid
+  customerNumber             String           @map("customer_number") @db.VarChar(40)
+  firstName                  String           @map("first_name") @db.VarChar(120)
+  lastName                   String?          @map("last_name") @db.VarChar(120)
+  displayName                String           @map("display_name") @db.VarChar(240)
+  primaryPhone               String?          @map("primary_phone") @db.VarChar(30)
+  normalizedPhone            String?          @map("normalized_phone") @db.VarChar(30)
+  secondaryPhone             String?          @map("secondary_phone") @db.VarChar(30)
+  normalizedSecondaryPhone   String?          @map("normalized_secondary_phone") @db.VarChar(30)
+  email                      String?          @db.VarChar(320)
+  normalizedEmail            String?          @map("normalized_email") @db.VarChar(320)
+  alternativeEmail           String?          @map("alternative_email") @db.VarChar(320)
+  normalizedAlternativeEmail String?          @map("normalized_alternative_email") @db.VarChar(320)
+  dateOfBirth                DateTime?        @map("date_of_birth") @db.Date
+  gender                     CustomerGender?
+  category                   CustomerCategory @default(REGULAR)
+  customCategoryLabel        String?          @map("custom_category_label") @db.VarChar(80)
+  status                     CustomerStatus   @default(ACTIVE)
+  source                     String?          @db.VarChar(80)
+  createdBranchId            String?          @map("created_branch_id") @db.Uuid
+  createdById                String?          @map("created_by_id") @db.Uuid
+  updatedById                String?          @map("updated_by_id") @db.Uuid
+  deactivatedAt              DateTime?        @map("deactivated_at") @db.Timestamptz(6)
+  deactivatedById            String?          @map("deactivated_by_id") @db.Uuid
+  mergedIntoCustomerId       String?          @map("merged_into_customer_id") @db.Uuid
+  mergedAt                   DateTime?        @map("merged_at") @db.Timestamptz(6)
+  mergedById                 String?          @map("merged_by_id") @db.Uuid
+  lastInteractionAt          DateTime?        @map("last_interaction_at") @db.Timestamptz(6)
+  createdAt                  DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                  DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt                  DateTime?        @map("deleted_at") @db.Timestamptz(6)
+
+  organization       Organization             @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  createdBranch      Branch?                  @relation("CustomerCreatedBranch", fields: [createdBranchId], references: [id], onDelete: SetNull)
+  createdBy          User?                    @relation("CustomerCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedBy          User?                    @relation("CustomerUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+  mergedIntoCustomer Customer?                @relation("CustomerMergedInto", fields: [mergedIntoCustomerId], references: [id], onDelete: SetNull)
+  mergedCustomers    Customer[]               @relation("CustomerMergedInto")
+  contacts           CustomerContact[]
+  addresses          CustomerAddress[]
+  tagAssignments     CustomerTagAssignment[]
+  notes              CustomerNote[]
+  interactions       CustomerInteraction[]
+  consent            CustomerConsent?
+  consentHistory     CustomerConsentHistory[]
+
+  @@unique([organizationId, customerNumber])
+  @@index([organizationId, status, createdAt])
+  @@index([organizationId, normalizedPhone])
+  @@index([organizationId, normalizedSecondaryPhone])
+  @@index([organizationId, normalizedEmail])
+  @@index([organizationId, normalizedAlternativeEmail])
+  @@index([organizationId, category, status])
+  @@index([organizationId, displayName])
+  @@index([organizationId, lastInteractionAt])
+  @@map("customers")
+}
+
+model CustomerContact {
+  id              String              @id @default(uuid()) @db.Uuid
+  organizationId  String              @map("organization_id") @db.Uuid
+  customerId      String              @map("customer_id") @db.Uuid
+  contactType     CustomerContactType @map("contact_type")
+  label           String?             @db.VarChar(60)
+  value           String              @db.VarChar(320)
+  normalizedValue String              @map("normalized_value") @db.VarChar(320)
+  isPrimary       Boolean             @default(false) @map("is_primary")
+  createdAt       DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  customer     Customer     @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, customerId])
+  @@index([organizationId, normalizedValue])
+  @@map("customer_contacts")
+}
+
+model CustomerAddress {
+  id             String              @id @default(uuid()) @db.Uuid
+  organizationId String              @map("organization_id") @db.Uuid
+  customerId     String              @map("customer_id") @db.Uuid
+  addressType    CustomerAddressType @default(HOME) @map("address_type")
+  addressLine1   String              @map("address_line1") @db.VarChar(255)
+  addressLine2   String?             @map("address_line2") @db.VarChar(255)
+  city           String              @db.VarChar(100)
+  district       String?             @db.VarChar(100)
+  state          String?             @db.VarChar(100)
+  postalCode     String?             @map("postal_code") @db.VarChar(20)
+  country        String              @default("India") @db.VarChar(80)
+  isDefault      Boolean             @default(false) @map("is_default")
+  createdAt      DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  customer     Customer     @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, customerId])
+  @@map("customer_addresses")
+}
+
+model CustomerTag {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  name           String   @db.VarChar(80)
+  slug           String   @db.VarChar(80)
+  color          String?  @db.VarChar(20)
+  description    String?  @db.VarChar(255)
+  createdById    String?  @map("created_by_id") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization            @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  assignments  CustomerTagAssignment[]
+
+  @@unique([organizationId, slug])
+  @@index([organizationId, name])
+  @@map("customer_tags")
+}
+
+model CustomerTagAssignment {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  customerId     String   @map("customer_id") @db.Uuid
+  tagId          String   @map("tag_id") @db.Uuid
+  branchId       String?  @map("branch_id") @db.Uuid
+  assignedById   String?  @map("assigned_by_id") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  customer     Customer     @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  tag          CustomerTag  @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@unique([customerId, tagId])
+  @@index([organizationId, tagId])
+  @@index([organizationId, customerId])
+  @@map("customer_tag_assignments")
+}
+
+model CustomerNote {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  customerId     String   @map("customer_id") @db.Uuid
+  branchId       String?  @map("branch_id") @db.Uuid
+  authorUserId   String?  @map("author_user_id") @db.Uuid
+  content        String   @db.Text
+  isInternal     Boolean  @default(true) @map("is_internal")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  customer     Customer     @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  branch       Branch?      @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  author       User?        @relation("CustomerNoteAuthor", fields: [authorUserId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, customerId, createdAt])
+  @@index([organizationId, branchId, createdAt])
+  @@map("customer_notes")
+}
+
+model CustomerInteraction {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  customerId     String   @map("customer_id") @db.Uuid
+  branchId       String?  @map("branch_id") @db.Uuid
+  actorUserId    String?  @map("actor_user_id") @db.Uuid
+  eventType      String   @map("event_type") @db.VarChar(80)
+  title          String   @db.VarChar(200)
+  summary        String?  @db.VarChar(1000)
+  referenceType  String?  @map("reference_type") @db.VarChar(80)
+  referenceId    String?  @map("reference_id") @db.VarChar(120)
+  metadata       Json?
+  occurredAt     DateTime @default(now()) @map("occurred_at") @db.Timestamptz(6)
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  customer     Customer     @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  branch       Branch?      @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  actor        User?        @relation("CustomerInteractionActor", fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, customerId, occurredAt])
+  @@index([organizationId, branchId, occurredAt])
+  @@index([organizationId, eventType, occurredAt])
+  @@map("customer_interactions")
+}
+
+model CustomerConsent {
+  id                     String    @id @default(uuid()) @db.Uuid
+  organizationId         String    @map("organization_id") @db.Uuid
+  customerId             String    @unique @map("customer_id") @db.Uuid
+  smsTransactional       Boolean   @default(true) @map("sms_transactional")
+  emailTransactional     Boolean   @default(true) @map("email_transactional")
+  whatsappTransactional  Boolean   @default(true) @map("whatsapp_transactional")
+  smsMarketing           Boolean   @default(false) @map("sms_marketing")
+  emailMarketing         Boolean   @default(false) @map("email_marketing")
+  whatsappMarketing      Boolean   @default(false) @map("whatsapp_marketing")
+  marketingConsentStatus String    @default("NOT_GIVEN") @map("marketing_consent_status") @db.VarChar(40)
+  consentTimestamp       DateTime? @map("consent_timestamp") @db.Timestamptz(6)
+  consentSource          String?   @map("consent_source") @db.VarChar(100)
+  updatedById            String?   @map("updated_by_id") @db.Uuid
+  createdAt              DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt              DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  customer     Customer     @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, marketingConsentStatus])
+  @@map("customer_consents")
+}
+
+model CustomerConsentHistory {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  customerId     String   @map("customer_id") @db.Uuid
+  branchId       String?  @map("branch_id") @db.Uuid
+  actorUserId    String?  @map("actor_user_id") @db.Uuid
+  previousState  Json     @map("previous_state")
+  newState       Json     @map("new_state")
+  consentSource  String?  @map("consent_source") @db.VarChar(100)
+  reason         String?  @db.VarChar(255)
+  changedAt      DateTime @default(now()) @map("changed_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  customer     Customer     @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  branch       Branch?      @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  actor        User?        @relation("ConsentUpdatedBy", fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, customerId, changedAt])
+  @@map("customer_consent_history")
+}
+
+model CustomerImportJob {
+  id            String               @id @default(uuid()) @db.Uuid
+  organizationId String              @map("organization_id") @db.Uuid
+  branchId      String?              @map("branch_id") @db.Uuid
+  createdById   String?              @map("created_by_id") @db.Uuid
+  fileName      String               @map("file_name") @db.VarChar(255)
+  status        CustomerImportStatus @default(PREVIEW)
+  totalRows     Int                  @default(0) @map("total_rows")
+  validRows     Int                  @default(0) @map("valid_rows")
+  duplicateRows Int                  @default(0) @map("duplicate_rows")
+  errorRows     Int                  @default(0) @map("error_rows")
+  importedRows  Int                  @default(0) @map("imported_rows")
+  skippedRows   Int                  @default(0) @map("skipped_rows")
+  columnMapping Json?                @map("column_mapping")
+  summary       Json?
+  errorReport   Json?                @map("error_report")
+  previewRows   Json?                @map("preview_rows")
+  createdAt     DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  completedAt   DateTime?            @map("completed_at") @db.Timestamptz(6)
+  updatedAt     DateTime             @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  branch       Branch?      @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  createdBy    User?        @relation("CustomerImportCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, createdAt])
+  @@map("customer_import_jobs")
 }

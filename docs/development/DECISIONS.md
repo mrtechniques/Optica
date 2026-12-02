@@ -79,3 +79,16 @@
   4. Prevent privilege escalation: non-owner actors cannot create, edit, duplicate, deactivate, or assign permissions outside their own effective permission set (and `OWNER` system role / system role codes remain protected); system roles cannot be edited or deleted, and custom roles with active assignments or pending invitations cannot be deleted.
   5. Enforce immediate session revocation (`UserSession.revokedAt`) whenever a member is suspended or deactivated.
 - **Consequences**: Multi-branch staff permissions evaluate consistently across API guards, effective permission inspection, and frontend navigation, without hardcoded role checks or stale JWT permission claims.
+
+## ADR-0010: Organization-Wide Customer Identity, Concurrent Sequence & Clinical Boundary (Module 04)
+- **Date**: 2026-12-03
+- **Status**: Accepted
+- **Context**: Optical retail chains and clinics require unified customer lookup across all branches while preserving branch-specific visit history, atomic customer numbers (`CUS-000001`) under concurrent creation, family-friendly phone reuse (no global phone uniqueness), explicit consent separation from phone ownership, safe CSV export, and clean boundaries ahead of future clinical patient/prescription modules.
+- **Decision**:
+  1. Store `Customer`, `CustomerAddress`, `CustomerContact`, `CustomerTag`, `CustomerConsent`, and `CustomerImportJob` under `organizationId`, with branch origin and branch interactions modeled via nullable `branchId` on `Customer.createdBranchId`, `CustomerNote`, `CustomerInteraction`, and `CustomerConsentHistory`.
+  2. Allocate customer numbers atomically inside transactions via PostgreSQL `INSERT ... ON CONFLICT ("organization_id") DO UPDATE ... RETURNING` on `customer_number_sequences`.
+  3. Surface non-blocking exact phone/email/name duplicate warnings via `/api/v1/customers/check-duplicates` rather than rejecting shared family phones globally, and provide explicit two-step merge preview + confirmed transactional merge (`status='MERGED'`, `mergedIntoCustomerId`, never hard-deleted).
+  4. Default marketing consent flags (`smsMarketing`, `emailMarketing`, `whatsappMarketing`) strictly to `false` (`NOT_GIVEN`) and log immutable changes to `customer_consent_history`.
+  5. Keep clinical `Patient` / prescription / medical data strictly out of CRM tables; future Clinic module links `Patient` to `Customer` via optional CRM relation.
+  6. Neutralize leading spreadsheet formula characters (`=`, `+`, `-`, `@`, `\t`, `\r`) with a leading single quote during CSV export and exclude internal notes.
+- **Consequences**: Customers seamlessly visit multiple branches under one identity, concurrent creation cannot collide on customer numbers, spreadsheet export injection is neutralized, and future Clinic/POS modules have a clean integration boundary.

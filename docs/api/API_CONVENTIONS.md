@@ -99,6 +99,15 @@ All errors are caught by `AllExceptionsFilter` and formatted uniformly:
 - **Roles**: `GET /api/v1/roles`, `GET /api/v1/roles/:roleId`, `POST /api/v1/roles`, `PATCH /api/v1/roles/:roleId`, `POST /api/v1/roles/:roleId/duplicate`, `PATCH /api/v1/roles/:roleId/status`, `PUT /api/v1/roles/:roleId/permissions`, `DELETE /api/v1/roles/:roleId`.
 - **Users & RBAC Lifecycle**: `GET /api/v1/users`, `GET /api/v1/users/:userId`, `PATCH /api/v1/users/:userId`, `POST /api/v1/users/:userId/roles`, `DELETE /api/v1/users/:userId/roles/:userRoleId`, `GET /api/v1/users/:userId/effective-permissions`, `POST /api/v1/users/:userId/suspend`, `POST /api/v1/users/:userId/reactivate`, `POST /api/v1/users/:userId/deactivate`.
 
+## Module 04 Customer & CRM Endpoints
+
+- **Directory & Search**: `GET /api/v1/customers`, `GET /api/v1/customers/search`, `POST /api/v1/customers/check-duplicates`.
+- **Lifecycle**: `POST /api/v1/customers`, `GET /api/v1/customers/:customerId`, `PATCH /api/v1/customers/:customerId`, `PATCH /api/v1/customers/:customerId/status`.
+- **Contacts & Addresses**: `GET /api/v1/customers/:customerId/addresses`, `POST /api/v1/customers/:customerId/addresses`, `PATCH /api/v1/customers/:customerId/addresses/:addressId`, `DELETE /api/v1/customers/:customerId/addresses/:addressId`, `POST /api/v1/customers/:customerId/contacts`, `DELETE /api/v1/customers/:customerId/contacts/:contactId`.
+- **Activity & Internal Notes**: `GET /api/v1/customers/:customerId/activity`, `POST /api/v1/customers/:customerId/interactions`, `GET /api/v1/customers/:customerId/notes`, `POST /api/v1/customers/:customerId/notes`.
+- **Tags & Consents**: `GET /api/v1/customers/tags`, `POST /api/v1/customers/tags`, `POST /api/v1/customers/:customerId/tags`, `DELETE /api/v1/customers/:customerId/tags/:tagId`, `GET /api/v1/customers/:customerId/consents`, `PATCH /api/v1/customers/:customerId/consents`.
+- **Import, Export & Safe Merge**: `POST /api/v1/customers/import`, `GET /api/v1/customers/import/:jobId`, `POST /api/v1/customers/import/:jobId/confirm`, `GET /api/v1/customers/export` (formula-injection safe CSV excluding internal notes), `GET /api/v1/customers/:customerId/merge-preview`, `POST /api/v1/customers/:customerId/merge`.
+
 ## Cookie & CORS Security Conventions
 
 - Browser auth tokens are issued as `HttpOnly` cookies (`optica_access_token`, `optica_refresh_token`) alongside explicit CORS origin allowlisting (`CORS_ORIGINS`, `credentials: true`).

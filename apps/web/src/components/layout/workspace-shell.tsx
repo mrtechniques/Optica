@@ -13,6 +13,7 @@ import {
   Menu,
   Settings,
   Shield,
+  UserCheck,
   Users,
   X,
 } from 'lucide-react';
@@ -155,6 +156,10 @@ export function WorkspaceShell({
     ctx?.isOwner ||
     ctx?.isSuperAdmin ||
     permissions.has(OPTICA_PERMISSIONS.ROLES_READ);
+  const canViewCustomers =
+    ctx?.isOwner ||
+    ctx?.isSuperAdmin ||
+    permissions.has(OPTICA_PERMISSIONS.CUSTOMERS_READ);
 
   const navItems = [
     ...(canViewOrg
@@ -173,6 +178,16 @@ export function WorkspaceShell({
             label: 'Branches',
             href: '/organization/branches',
             icon: GitBranch,
+            exact: false,
+          },
+        ]
+      : []),
+    ...(canViewCustomers
+      ? [
+          {
+            label: 'Customers',
+            href: '/organization/customers',
+            icon: UserCheck,
             exact: false,
           },
         ]

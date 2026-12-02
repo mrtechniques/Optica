@@ -15,3 +15,4 @@ export * from './auth';
 export * from './organization';
 export * from './branch';
 export * from './role';
+export * from './customer';

@@ -22,6 +22,7 @@ import { RolesModule } from './core/roles/roles.module';
 import { UsersModule } from './core/users/users.module';
 import { DatabaseModule } from './database/database.module';
 import { HealthModule } from './health/health.module';
+import { CustomersModule } from './modules/customers/customers.module';
 
 @Module({
   imports: [
@@ -42,6 +43,7 @@ import { HealthModule } from './health/health.module';
     PermissionsModule,
     RolesModule,
     UsersModule,
+    CustomersModule,
     HealthModule,
   ],
   providers: [
