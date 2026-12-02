@@ -17,6 +17,9 @@ import { BranchesModule } from './core/branches/branches.module';
 import { TenantContextModule } from './core/context/tenant-context.module';
 import { EmployeesModule } from './core/employees/employees.module';
 import { OrganizationsModule } from './core/organizations/organizations.module';
+import { PermissionsModule } from './core/permissions/permissions.module';
+import { RolesModule } from './core/roles/roles.module';
+import { UsersModule } from './core/users/users.module';
 import { DatabaseModule } from './database/database.module';
 import { HealthModule } from './health/health.module';
 
@@ -36,6 +39,9 @@ import { HealthModule } from './health/health.module';
     OrganizationsModule,
     BranchesModule,
     EmployeesModule,
+    PermissionsModule,
+    RolesModule,
+    UsersModule,
     HealthModule,
   ],
   providers: [

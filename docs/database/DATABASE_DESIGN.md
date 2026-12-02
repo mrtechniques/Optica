@@ -3,11 +3,12 @@
 ## Strategy
 
 - **Engine**: PostgreSQL (provider-independent; local Docker `postgres:16-alpine` for development).
-- **ORM**: Prisma ORM (`v6.19.3`) with versioned migrations (`apps/api/prisma/schema.prisma`, migrations `0001_init_multi_tenant_foundation` and `0002_module02_org_branch_management`).
+- **ORM**: Prisma ORM (`v6.19.3`) with versioned migrations (`apps/api/prisma/schema.prisma`, migrations `0001_init_multi_tenant_foundation`, `0002_module02_org_branch_management`, and `0003_module03_users_roles_permissions`).
 - **First Migration Principle**: OPTICA enforces true multi-tenant and multi-branch scalability from the **very first database migration** — never assuming a single branch per organization and never hardcoding branch limits.
 - **Module 02 Organization & Branch Extensions (`0002_module02_org_branch_management`)**: Adds non-destructive business/legal/contact/GST profile fields (`code`, `businessType`, `isGstRegistered`, `registrationNumber`, `logoUrl`, `defaultBranchId`, contact & address fields, plus `OrganizationStatus.INACTIVE`) on `Organization`, and operational branch attributes (`branchType`, `contactPerson`, `openingDate`, `managerId`) on `Branch` with indexed foreign keys.
+- **Module 03 User, Role & Permission Extensions (`0003_module03_users_roles_permissions`)**: Introduces `RoleScope` (`ORGANIZATION`, `BRANCH`), `Role.scope`, `Role.isActive`, `Role.createdById` (FK to `User`), `Role.deletedAt`, composite index `(organizationId, isActive)` on `Role`, and suspension audit columns (`suspendedAt`, `suspendedById`, `suspensionReason`) on `OrganizationMembership`.
 - **Auth & Security Operational Tables (Module 01)**: In addition to the 12 core tenant/branch/RBAC/subscription models below, migration `0001_init_multi_tenant_foundation` defines `UserSession` (refresh token hash + token family rotation), `PasswordResetToken`, `EmailVerificationToken`, `OrganizationInvitation`, `LoginHistory`, and `AuditLog`, plus partial unique indexes on `user_roles` (`branch_id IS NULL` vs `branch_id IS NOT NULL`).
-- **Verified Schema State**: Applied cleanly to PostgreSQL 18.4 (`Optica` and isolated `Optica_test`) with 19 public tables (12 foundational + 6 operational security + `_prisma_migrations`), 28 foreign keys, 37 unique indexes, 26 non-unique indexes, and zero schema drift against `schema.prisma`.
+- **Verified Schema State**: Migrations `0001`, `0002`, and `0003` are applied cleanly to PostgreSQL 18.4 (`Optica` and isolated `Optica_test`) with zero schema drift against `schema.prisma` (`prisma validate` and `prisma migrate deploy`).
 
 ## Foundational Relational Models (First Migration Baseline)
 

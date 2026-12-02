@@ -67,3 +67,15 @@
   1. Model `isGstRegistered` explicitly on `Organization` so non-GST businesses are valid without a GSTIN, while requiring a 15-character Indian GSTIN (`GSTIN_REGEX`) whenever `isGstRegistered=true` or whenever a GSTIN is supplied on an organization/branch.
   2. Store `Branch.managerId` on `branches` and synchronize `UserBranch.isManager` atomically inside Prisma transactions when assigning or changing branch managers, while preventing deactivation of the organization's `defaultBranchId` or sole active branch.
 - **Consequences**: Supports both GST and non-GST Indian optical businesses without schema friction and preserves historical branch integrity via deactivation rather than destructive deletion.
+
+## ADR-0009: Two-Level Custom RBAC, Multi-Role Aggregation & Delegation Security (Module 03)
+- **Date**: 2026-12-03
+- **Status**: Accepted
+- **Context**: Optical chains and clinics need one employee to hold multiple roles simultaneously (including different roles across different branches), custom organization/branch roles built from a single authoritative permission catalogue, strict prevention of privilege escalation by non-owners, and immediate access cutoff when accounts are suspended or deactivated.
+- **Decision**:
+  1. Add `RoleScope` (`ORGANIZATION`, `BRANCH`), `Role.scope`, `Role.isActive`, `Role.createdById`, and `Role.deletedAt`, plus `OrganizationMembership.suspendedAt`/`suspendedById`/`suspensionReason` in migration `0003_module03_users_roles_permissions`.
+  2. Maintain a single central `PERMISSION_CATALOGUE` (`60` keys grouped by module, resource, action, and scope) in `@optica/shared` and sync/reject unknown keys on role creation, update, and permission replacement.
+  3. Resolve effective permissions centrally in `PermissionResolverService` by aggregating active `ORGANIZATION`-scoped `UserRole` rows (`branchId IS NULL`) and `BRANCH`-scoped `UserRole` rows for the active branch, filtered by `role.isActive=true`, `role.deletedAt=null`, active user/org/membership/branch state, `Subscription` status (`ACTIVE`/`TRIAL`), and `ModuleActivation`.
+  4. Prevent privilege escalation: non-owner actors cannot create, edit, duplicate, deactivate, or assign permissions outside their own effective permission set (and `OWNER` system role / system role codes remain protected); system roles cannot be edited or deleted, and custom roles with active assignments or pending invitations cannot be deleted.
+  5. Enforce immediate session revocation (`UserSession.revokedAt`) whenever a member is suspended or deactivated.
+- **Consequences**: Multi-branch staff permissions evaluate consistently across API guards, effective permission inspection, and frontend navigation, without hardcoded role checks or stale JWT permission claims.

@@ -282,6 +282,10 @@ export class TenantContextService {
       where: {
         organizationId: organization.id,
         userId: user.id,
+        role: {
+          isActive: true,
+          deletedAt: null,
+        },
         OR: [
           { branchId: null },
           ...(activeBranchId ? [{ branchId: activeBranchId }] : []),

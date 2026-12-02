@@ -167,7 +167,10 @@ export class AuthService {
             code: template.code,
             name: template.name,
             description: template.description,
+            scope: template.scope,
             isSystem: true,
+            isActive: true,
+            createdById: user.id,
             permissions: {
               create: template.permissions.map((permissionKey) => ({
                 permissionKey,
@@ -813,6 +816,8 @@ export class AuthService {
       where: {
         id: dto.roleId,
         organizationId: tenantContext.organizationId,
+        isActive: true,
+        deletedAt: null,
       },
       select: { id: true, name: true },
     });
@@ -922,6 +927,9 @@ export class AuthService {
     const tokenHash = this.passwordService.hashToken(dto.token);
     const invitation = await this.prisma.organizationInvitation.findUnique({
       where: { tokenHash },
+      include: {
+        role: { select: { id: true, scope: true } },
+      },
     });
 
     if (
@@ -1004,25 +1012,32 @@ export class AuthService {
         });
       }
 
-      const existingRole = await tx.userRole.findFirst({
-        where: {
-          organizationId: invitation.organizationId,
-          userId: existingUser.id,
-          roleId: invitation.roleId,
-          branchId: null,
-        },
-      });
+      const targetBranchIds =
+        invitation.role.scope === 'BRANCH' && invitation.branchIds.length > 0
+          ? invitation.branchIds
+          : [null];
 
-      if (!existingRole) {
-        await tx.userRole.create({
-          data: {
+      for (const targetBranchId of targetBranchIds) {
+        const existingRole = await tx.userRole.findFirst({
+          where: {
             organizationId: invitation.organizationId,
             userId: existingUser.id,
             roleId: invitation.roleId,
-            branchId: null,
-            assignedById: invitation.invitedById,
+            branchId: targetBranchId,
           },
         });
+
+        if (!existingRole) {
+          await tx.userRole.create({
+            data: {
+              organizationId: invitation.organizationId,
+              userId: existingUser.id,
+              roleId: invitation.roleId,
+              branchId: targetBranchId,
+              assignedById: invitation.invitedById,
+            },
+          });
+        }
       }
 
       await tx.organizationInvitation.update({

@@ -43,6 +43,16 @@ export class ModuleActivationGuard implements CanActivate {
       throw new ForbiddenException('Organization context is required');
     }
 
+    if (
+      tenantContext.subscriptionStatus &&
+      tenantContext.subscriptionStatus !== 'ACTIVE' &&
+      tenantContext.subscriptionStatus !== 'TRIAL'
+    ) {
+      throw new ForbiddenException(
+        'An active or trial subscription is required to access this module',
+      );
+    }
+
     if (!tenantContext.enabledModules.includes(requiredModule)) {
       throw new ForbiddenException(
         `Module "${requiredModule}" is not enabled for this organization`,

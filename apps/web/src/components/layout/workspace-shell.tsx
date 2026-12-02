@@ -6,11 +6,13 @@ import {
   Building2,
   ChevronRight,
   GitBranch,
+  KeyRound,
   LayoutDashboard,
   Loader2,
   LogOut,
   Menu,
   Settings,
+  Shield,
   Users,
   X,
 } from 'lucide-react';
@@ -149,6 +151,10 @@ export function WorkspaceShell({
     ctx?.isOwner ||
     ctx?.isSuperAdmin ||
     permissions.has(OPTICA_PERMISSIONS.USERS_READ);
+  const canViewRoles =
+    ctx?.isOwner ||
+    ctx?.isSuperAdmin ||
+    permissions.has(OPTICA_PERMISSIONS.ROLES_READ);
 
   const navItems = [
     ...(canViewOrg
@@ -174,9 +180,25 @@ export function WorkspaceShell({
     ...(canViewEmployees
       ? [
           {
-            label: 'Employees & Allocation',
+            label: 'Employees',
             href: '/organization/employees',
             icon: Users,
+            exact: false,
+          },
+        ]
+      : []),
+    ...(canViewRoles
+      ? [
+          {
+            label: 'Roles',
+            href: '/organization/roles',
+            icon: Shield,
+            exact: false,
+          },
+          {
+            label: 'Permissions',
+            href: '/organization/permissions',
+            icon: KeyRound,
             exact: false,
           },
         ]

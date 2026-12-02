@@ -66,8 +66,12 @@ An organization owner can, using a single account and organization:
 - **Query & Indexing Discipline**: Composite indexes keyed by `(organizationId, ...)` and `(organizationId, branchId, ...)`, cursor/offset pagination, explicit projections/eager loading to prevent N+1 queries.
 - **Horizontal Scaling Readiness**: Stateless API instances backed by PostgreSQL, Redis for session/permission caching and background queues, and provider-independent persistence.
 
-## Verified Security Pipeline (Module 01 & Module 02)
+## Verified Security Pipeline (Modules 01, 02 & 03)
 
 - Ordered global NestJS guard execution (`JwtAuthGuard` -> `OrganizationContextGuard` -> `BranchContextGuard` -> `ModuleActivationGuard` -> `PermissionsGuard`), verified end-to-end against PostgreSQL 18.4 (`Optica_test`).
 - HTTP-only session cookies (`optica_access_token`, `optica_refresh_token`) with `SameSite=Lax` (enforcing `Secure=true` if `SameSite=None`), CORS `credentials: true`, `scrypt` password hashing, and SHA-256 hashed refresh/reset/verification/invitation tokens.
 - **Branch Switching & Multi-Branch Allocation**: `POST /api/v1/auth/context/switch-branch` re-resolves organization membership, active branch status, `OrganizationOwner` / `UserBranch` authorization, and branch-scoped `UserRole` permissions from PostgreSQL and persists the active context on `UserSession` without ever granting escalated permissions.
+- **Two-Level Custom RBAC & Effective Permission Resolution (Module 03)**:
+  - `RoleScope` differentiates `ORGANIZATION` roles (`UserRole.branchId = null`) from `BRANCH` roles (`UserRole.branchId = branchId`), allowing employees to hold multiple roles simultaneously and distinct duties per branch.
+  - Centralized `PermissionResolverService` evaluates active user, active organization, active `Subscription` (`ACTIVE`/`TRIAL`), enabled `ModuleActivation` records, active `OrganizationMembership`, `OrganizationOwner` or active `UserBranch`, and active `Role` (`isActive=true`, `deletedAt=null`) permissions without relying on hardcoded role names.
+  - Delegation safety ensures non-owner actors cannot create, modify, duplicate, or assign permissions they do not themselves possess, system/OWNER roles remain protected, and employee suspension/deactivation immediately revokes all active `UserSession` tokens.

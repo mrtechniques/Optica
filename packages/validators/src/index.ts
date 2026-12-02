@@ -14,3 +14,4 @@ export type PaginationQueryInput = z.infer<typeof paginationQuerySchema>;
 export * from './auth';
 export * from './organization';
 export * from './branch';
+export * from './role';

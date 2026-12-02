@@ -93,6 +93,12 @@ All errors are caught by `AllExceptionsFilter` and formatted uniformly:
 - **Branches**: `GET /api/v1/branches`, `POST /api/v1/branches`, `GET /api/v1/branches/:branchId`, `PATCH /api/v1/branches/:branchId`, `PATCH /api/v1/branches/:branchId/status`, `POST /api/v1/branches/:branchId/manager`, `GET /api/v1/branches/:branchId/employees`, `GET /api/v1/branches/:branchId/context`.
 - **Employees (Branch Allocation)**: `GET /api/v1/employees`, `GET /api/v1/employees/:userId/branches`, `POST /api/v1/employees/:userId/branches`, `DELETE /api/v1/employees/:userId/branches/:branchId`.
 
+## Module 03 User, Role & Permission Management Endpoints
+
+- **Permissions Catalogue**: `GET /api/v1/permissions` — Returns all `60` system permission keys grouped by module with metadata (`resource`, `action`, `scope`, `description`) and `RECOMMENDED_ROLE_TEMPLATES`.
+- **Roles**: `GET /api/v1/roles`, `GET /api/v1/roles/:roleId`, `POST /api/v1/roles`, `PATCH /api/v1/roles/:roleId`, `POST /api/v1/roles/:roleId/duplicate`, `PATCH /api/v1/roles/:roleId/status`, `PUT /api/v1/roles/:roleId/permissions`, `DELETE /api/v1/roles/:roleId`.
+- **Users & RBAC Lifecycle**: `GET /api/v1/users`, `GET /api/v1/users/:userId`, `PATCH /api/v1/users/:userId`, `POST /api/v1/users/:userId/roles`, `DELETE /api/v1/users/:userId/roles/:userRoleId`, `GET /api/v1/users/:userId/effective-permissions`, `POST /api/v1/users/:userId/suspend`, `POST /api/v1/users/:userId/reactivate`, `POST /api/v1/users/:userId/deactivate`.
+
 ## Cookie & CORS Security Conventions
 
 - Browser auth tokens are issued as `HttpOnly` cookies (`optica_access_token`, `optica_refresh_token`) alongside explicit CORS origin allowlisting (`CORS_ORIGINS`, `credentials: true`).
