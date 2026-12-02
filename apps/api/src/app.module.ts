@@ -15,6 +15,8 @@ import { AuditModule } from './core/audit/audit.module';
 import { AuthModule } from './core/auth/auth.module';
 import { BranchesModule } from './core/branches/branches.module';
 import { TenantContextModule } from './core/context/tenant-context.module';
+import { EmployeesModule } from './core/employees/employees.module';
+import { OrganizationsModule } from './core/organizations/organizations.module';
 import { DatabaseModule } from './database/database.module';
 import { HealthModule } from './health/health.module';
 
@@ -31,7 +33,9 @@ import { HealthModule } from './health/health.module';
     AuditModule,
     TenantContextModule,
     AuthModule,
+    OrganizationsModule,
     BranchesModule,
+    EmployeesModule,
     HealthModule,
   ],
   providers: [

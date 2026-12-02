@@ -40,6 +40,7 @@ import {
   RefreshTokenDto,
   RegisterDto,
   ResetPasswordDto,
+  SwitchBranchDto,
   VerifyEmailDto,
 } from './dto/auth.dto';
 
@@ -283,6 +284,28 @@ export class AuthController {
   })
   getContext(@TenantContext() context: FullTenantContext) {
     return context;
+  }
+
+  @Post('context/switch-branch')
+  @HttpCode(HttpStatus.OK)
+  @ApiBearerAuth()
+  @RequirePermissions(OPTICA_PERMISSIONS.BRANCHES_SWITCH)
+  @ApiOperation({
+    summary:
+      'Validate and switch active branch context within current organization',
+  })
+  switchBranch(
+    @CurrentUser() user: AuthenticatedUser,
+    @TenantContext() context: FullTenantContext,
+    @Body() dto: SwitchBranchDto,
+    @Req() req: RequestWithContext,
+  ) {
+    return this.authService.switchBranch(
+      user,
+      context,
+      dto.branchId,
+      this.extractMeta(req),
+    );
   }
 
   private extractMeta(req: RequestWithContext): RequestMeta {

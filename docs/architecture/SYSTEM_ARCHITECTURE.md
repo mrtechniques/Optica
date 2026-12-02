@@ -66,7 +66,8 @@ An organization owner can, using a single account and organization:
 - **Query & Indexing Discipline**: Composite indexes keyed by `(organizationId, ...)` and `(organizationId, branchId, ...)`, cursor/offset pagination, explicit projections/eager loading to prevent N+1 queries.
 - **Horizontal Scaling Readiness**: Stateless API instances backed by PostgreSQL, Redis for session/permission caching and background queues, and provider-independent persistence.
 
-## Verified Security Pipeline (Module 01)
+## Verified Security Pipeline (Module 01 & Module 02)
 
 - Ordered global NestJS guard execution (`JwtAuthGuard` -> `OrganizationContextGuard` -> `BranchContextGuard` -> `ModuleActivationGuard` -> `PermissionsGuard`), verified end-to-end against PostgreSQL 18.4 (`Optica_test`).
 - HTTP-only session cookies (`optica_access_token`, `optica_refresh_token`) with `SameSite=Lax` (enforcing `Secure=true` if `SameSite=None`), CORS `credentials: true`, `scrypt` password hashing, and SHA-256 hashed refresh/reset/verification/invitation tokens.
+- **Branch Switching & Multi-Branch Allocation**: `POST /api/v1/auth/context/switch-branch` re-resolves organization membership, active branch status, `OrganizationOwner` / `UserBranch` authorization, and branch-scoped `UserRole` permissions from PostgreSQL and persists the active context on `UserSession` without ever granting escalated permissions.

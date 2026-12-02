@@ -22,6 +22,7 @@ import {
   getStoredBranchId,
   setStoredBranchId,
 } from '@/lib/api-client';
+import { orgApi } from '@/lib/org-api';
 
 export default function SelectBranchPage() {
   const router = useRouter();
@@ -38,6 +39,15 @@ export default function SelectBranchPage() {
     retry: false,
   });
 
+  const switchMutation = useMutation({
+    mutationFn: (branchId: string) => orgApi.switchBranch(branchId),
+    onSuccess: (updated) => {
+      setStoredBranchId(updated.activeBranchId);
+      setSelectedBranchId(updated.activeBranchId);
+      router.push('/organization');
+    },
+  });
+
   const logoutMutation = useMutation({
     mutationFn: () =>
       apiRequest('/auth/logout', {
@@ -52,8 +62,7 @@ export default function SelectBranchPage() {
   });
 
   const handleSelectBranch = (branchId: string) => {
-    setStoredBranchId(branchId);
-    setSelectedBranchId(branchId);
+    switchMutation.mutate(branchId);
   };
 
   useEffect(() => {
@@ -205,9 +214,17 @@ export default function SelectBranchPage() {
         </div>
 
         {ctx.activeBranchId ? (
-          <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs text-emerald-800">
-            Active branch context set to{' '}
-            <span className="font-semibold">{ctx.activeBranchName}</span>.
+          <div className="space-y-3">
+            <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs text-emerald-800">
+              Active branch context set to{' '}
+              <span className="font-semibold">{ctx.activeBranchName}</span>.
+            </div>
+            <Link
+              href="/organization"
+              className="flex w-full items-center justify-center rounded-lg bg-[#0f2942] px-4 py-2 text-xs font-medium text-white hover:bg-[#1e3a5f]"
+            >
+              Open Organization Workspace
+            </Link>
           </div>
         ) : (
           <p className="text-center text-xs text-slate-500">

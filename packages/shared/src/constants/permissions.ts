@@ -91,6 +91,7 @@ export const DEFAULT_ROLE_TEMPLATES = {
     description: 'Front-desk, billing, and assigned branch operations',
     permissions: [
       OPTICA_PERMISSIONS.BRANCHES_READ,
+      OPTICA_PERMISSIONS.BRANCHES_SWITCH,
       OPTICA_PERMISSIONS.DASHBOARD_VIEW,
       OPTICA_PERMISSIONS.CUSTOMERS_READ,
       OPTICA_PERMISSIONS.CUSTOMERS_WRITE,

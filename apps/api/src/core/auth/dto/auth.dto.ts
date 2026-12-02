@@ -150,3 +150,9 @@ export class AcceptInvitationDto {
   @MaxLength(128)
   password!: string;
 }
+
+export class SwitchBranchDto {
+  @ApiProperty({ description: 'Target authorized branch UUID' })
+  @IsUUID()
+  branchId!: string;
+}

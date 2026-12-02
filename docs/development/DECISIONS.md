@@ -58,3 +58,12 @@
   2. Enforce `COOKIE_SAME_SITE=none` requires `COOKIE_SECURE=true` at startup in `env.validation.ts`.
   3. Restrict raw invitation token echoing strictly to `development` and `test` environments (`NODE_ENV`), never `staging` or `production`, and restrict password reset test token echoing strictly to `test`.
 - **Consequences**: Prevents test contamination of primary databases and eliminates insecure cross-site cookie or staging token-leakage configurations.
+
+## ADR-0008: Conditional GST Validation & Synchronized Branch Manager Ownership (Module 02)
+- **Date**: 2026-12-03
+- **Status**: Accepted
+- **Context**: Indian optical shops include both GST-registered chains and non-GST small clinics, and each branch requires a designated primary manager synchronized with multi-branch employee authorization.
+- **Decision**:
+  1. Model `isGstRegistered` explicitly on `Organization` so non-GST businesses are valid without a GSTIN, while requiring a 15-character Indian GSTIN (`GSTIN_REGEX`) whenever `isGstRegistered=true` or whenever a GSTIN is supplied on an organization/branch.
+  2. Store `Branch.managerId` on `branches` and synchronize `UserBranch.isManager` atomically inside Prisma transactions when assigning or changing branch managers, while preventing deactivation of the organization's `defaultBranchId` or sole active branch.
+- **Consequences**: Supports both GST and non-GST Indian optical businesses without schema friction and preserves historical branch integrity via deactivation rather than destructive deletion.

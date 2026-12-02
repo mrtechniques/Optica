@@ -1,9 +1,14 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { BRANCH_TYPES, GSTIN_REGEX } from '@optica/validators';
 import {
   IsBoolean,
+  IsDateString,
   IsEmail,
+  IsIn,
   IsOptional,
   IsString,
+  IsUUID,
+  Matches,
   MaxLength,
   MinLength,
 } from 'class-validator';
@@ -20,6 +25,17 @@ export class CreateBranchDto {
   @MinLength(2)
   @MaxLength(200)
   name!: string;
+
+  @ApiPropertyOptional({ enum: BRANCH_TYPES, default: 'RETAIL_AND_CLINIC' })
+  @IsOptional()
+  @IsIn(BRANCH_TYPES)
+  branchType?: (typeof BRANCH_TYPES)[number];
+
+  @ApiPropertyOptional({ example: 'Dr. Kavya Rao' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  contactPerson?: string;
 
   @ApiPropertyOptional({ example: '+918041234567' })
   @IsOptional()
@@ -42,6 +58,12 @@ export class CreateBranchDto {
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
+  @MaxLength(255)
+  addressLine2?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
   @MaxLength(100)
   city?: string;
 
@@ -57,11 +79,23 @@ export class CreateBranchDto {
   @MaxLength(20)
   postalCode?: string;
 
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({ example: '29ABCDE1234F1Z5' })
   @IsOptional()
   @IsString()
-  @MaxLength(20)
+  @Matches(GSTIN_REGEX, {
+    message: 'Enter a valid 15-character GSTIN (e.g. 29ABCDE1234F1Z5)',
+  })
   gstin?: string;
+
+  @ApiPropertyOptional({ example: '2026-04-01' })
+  @IsOptional()
+  @IsDateString()
+  openingDate?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsUUID()
+  managerId?: string;
 
   @ApiPropertyOptional()
   @IsOptional()

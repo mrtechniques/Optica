@@ -85,7 +85,13 @@ All errors are caught by `AllExceptionsFilter` and formatted uniformly:
 - `POST /api/v1/auth/verify-email` — Email verification token consumption.
 - `POST /api/v1/auth/invitations`, `GET /api/v1/auth/invitations/:token`, `POST /api/v1/auth/invitations/accept` — Multi-branch organization invitations.
 - `GET /api/v1/auth/me` & `GET /api/v1/auth/context` — User profile, organization list, and resolved tenant/branch context.
-- `GET /api/v1/branches`, `POST /api/v1/branches`, `GET /api/v1/branches/:branchId/context` — Authorized branch listing, subscription-limited branch creation, and branch-scoped context verification.
+- `POST /api/v1/auth/context/switch-branch` — Validate target branch membership/status, update `UserSession` active branch, and return updated context.
+
+## Module 02 Organization, Branch & Employee Allocation Endpoints
+
+- **Organizations**: `GET /api/v1/organizations/current`, `PATCH /api/v1/organizations/current`, `GET /api/v1/organizations/current/branches`, `GET /api/v1/organizations/current/members`.
+- **Branches**: `GET /api/v1/branches`, `POST /api/v1/branches`, `GET /api/v1/branches/:branchId`, `PATCH /api/v1/branches/:branchId`, `PATCH /api/v1/branches/:branchId/status`, `POST /api/v1/branches/:branchId/manager`, `GET /api/v1/branches/:branchId/employees`, `GET /api/v1/branches/:branchId/context`.
+- **Employees (Branch Allocation)**: `GET /api/v1/employees`, `GET /api/v1/employees/:userId/branches`, `POST /api/v1/employees/:userId/branches`, `DELETE /api/v1/employees/:userId/branches/:branchId`.
 
 ## Cookie & CORS Security Conventions
 

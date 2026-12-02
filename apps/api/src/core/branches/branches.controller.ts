@@ -4,7 +4,9 @@ import {
   Get,
   Param,
   ParseUUIDPipe,
+  Patch,
   Post,
+  Query,
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
@@ -21,6 +23,11 @@ import {
 } from '../../common/decorators/security.decorators';
 import { BranchesService } from './branches.service';
 import { CreateBranchDto } from './dto/create-branch.dto';
+import {
+  AssignBranchManagerDto,
+  UpdateBranchDto,
+  UpdateBranchStatusDto,
+} from './dto/update-branch.dto';
 
 @ApiTags('Branches')
 @ApiBearerAuth()
@@ -38,8 +45,14 @@ export class BranchesController {
   @ApiOperation({
     summary: 'List branches authorized for current user in active organization',
   })
-  listBranches(@TenantContext() context: FullTenantContext) {
-    return this.branchesService.listAuthorizedBranches(context);
+  listBranches(
+    @TenantContext() context: FullTenantContext,
+    @Query('includeInactive') includeInactive?: string,
+  ) {
+    return this.branchesService.listAuthorizedBranches(
+      context,
+      includeInactive === 'true',
+    );
   }
 
   @Post()
@@ -52,6 +65,67 @@ export class BranchesController {
     @Body() dto: CreateBranchDto,
   ) {
     return this.branchesService.createBranch(context, dto);
+  }
+
+  @Get(':branchId')
+  @RequirePermissions(OPTICA_PERMISSIONS.BRANCHES_READ)
+  @ApiOperation({ summary: 'Get branch details within active organization' })
+  getBranch(
+    @TenantContext() context: FullTenantContext,
+    @Param('branchId', ParseUUIDPipe) branchId: string,
+  ) {
+    return this.branchesService.getBranchDetails(context, branchId);
+  }
+
+  @Patch(':branchId')
+  @RequirePermissions(OPTICA_PERMISSIONS.BRANCHES_UPDATE)
+  @ApiOperation({ summary: 'Update branch profile and configuration' })
+  updateBranch(
+    @TenantContext() context: FullTenantContext,
+    @Param('branchId', ParseUUIDPipe) branchId: string,
+    @Body() dto: UpdateBranchDto,
+  ) {
+    return this.branchesService.updateBranch(context, branchId, dto);
+  }
+
+  @Patch(':branchId/status')
+  @RequirePermissions(OPTICA_PERMISSIONS.BRANCHES_UPDATE)
+  @ApiOperation({ summary: 'Activate or deactivate a branch' })
+  updateStatus(
+    @TenantContext() context: FullTenantContext,
+    @Param('branchId', ParseUUIDPipe) branchId: string,
+    @Body() dto: UpdateBranchStatusDto,
+  ) {
+    return this.branchesService.updateBranchStatus(
+      context,
+      branchId,
+      dto.isActive,
+    );
+  }
+
+  @Post(':branchId/manager')
+  @RequirePermissions(OPTICA_PERMISSIONS.BRANCHES_UPDATE)
+  @ApiOperation({ summary: 'Assign or change the primary branch manager' })
+  assignManager(
+    @TenantContext() context: FullTenantContext,
+    @Param('branchId', ParseUUIDPipe) branchId: string,
+    @Body() dto: AssignBranchManagerDto,
+  ) {
+    return this.branchesService.assignBranchManager(
+      context,
+      branchId,
+      dto.userId,
+    );
+  }
+
+  @Get(':branchId/employees')
+  @RequirePermissions(OPTICA_PERMISSIONS.USERS_READ)
+  @ApiOperation({ summary: 'List employees allocated to a branch' })
+  getBranchEmployees(
+    @TenantContext() context: FullTenantContext,
+    @Param('branchId', ParseUUIDPipe) branchId: string,
+  ) {
+    return this.branchesService.getBranchEmployees(context, branchId);
   }
 
   @Get(':branchId/context')

@@ -133,6 +133,7 @@ export class TenantContextService {
         id: true,
         name: true,
         slug: true,
+        defaultBranchId: true,
         status: true,
         deletedAt: true,
         subscription: {
@@ -261,6 +262,7 @@ export class TenantContextService {
       const candidateId =
         defaultAssignedBranchId ??
         membershipDefaultBranchId ??
+        organization.defaultBranchId ??
         (authorizedBranches.length === 1 ? authorizedBranches[0].id : null);
 
       const matched = candidateId

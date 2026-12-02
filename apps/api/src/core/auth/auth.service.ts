@@ -13,7 +13,10 @@ import { JwtService, type JwtSignOptions } from '@nestjs/jwt';
 import { DEFAULT_ROLE_TEMPLATES, OPTICA_MODULE_KEYS } from '@optica/shared';
 import { Prisma } from '@prisma/client';
 import { OAuth2Client } from 'google-auth-library';
-import { FullTenantContext } from '../../common/decorators/security.decorators';
+import {
+  type AuthenticatedUser,
+  FullTenantContext,
+} from '../../common/decorators/security.decorators';
 import { authConfig } from '../../config/auth.config';
 import { PrismaService } from '../../database/prisma.service';
 import { AuditService } from '../audit/audit.service';
@@ -117,6 +120,7 @@ export class AuthService {
         data: {
           name: dto.organizationName.trim(),
           slug,
+          contactEmail: email,
           status: 'ACTIVE',
         },
       });
@@ -129,6 +133,11 @@ export class AuthService {
           isHeadquarters: true,
           isActive: true,
         },
+      });
+
+      await tx.organization.update({
+        where: { id: organization.id },
+        data: { defaultBranchId: primaryBranch.id },
       });
 
       await tx.organizationMembership.create({
@@ -1044,6 +1053,58 @@ export class AuthService {
       defaultBranchId,
       meta,
     );
+  }
+
+  async switchBranch(
+    authUser: AuthenticatedUser,
+    currentContext: FullTenantContext,
+    branchId: string,
+    meta: RequestMeta,
+  ): Promise<FullTenantContext> {
+    const resolved = await this.tenantContextService.resolveForRequest({
+      authUser,
+      requestedOrganizationId: currentContext.organizationId,
+      requestedBranchId: branchId,
+      requireBranch: true,
+      requestId: meta.requestId,
+      ipAddress: meta.ipAddress,
+    });
+
+    if (!resolved || !resolved.activeBranchId) {
+      throw new ForbiddenException('Unable to switch to selected branch');
+    }
+
+    if (authUser.sessionId) {
+      await this.prisma.userSession.updateMany({
+        where: {
+          id: authUser.sessionId,
+          userId: authUser.userId,
+          revokedAt: null,
+        },
+        data: {
+          activeOrganizationId: resolved.organizationId,
+          activeBranchId: resolved.activeBranchId,
+          lastUsedAt: new Date(),
+        },
+      });
+    }
+
+    await this.auditService.log({
+      organizationId: resolved.organizationId,
+      branchId: resolved.activeBranchId,
+      actorUserId: authUser.userId,
+      action: 'BRANCH_SWITCHED',
+      entityType: 'Branch',
+      entityId: resolved.activeBranchId,
+      metadata: {
+        previousBranchId: currentContext.activeBranchId,
+        newBranchId: resolved.activeBranchId,
+      },
+      ipAddress: meta.ipAddress,
+      requestId: meta.requestId,
+    });
+
+    return resolved;
   }
 
   async getUserProfileAndOrganizations(userId: string) {

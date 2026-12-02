@@ -1,10 +1,11 @@
-import { ForbiddenException } from '@nestjs/common';
-import { StructuredLoggerService } from '../../common/logger/structured-logger.service';
+import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { FullTenantContext } from '../../common/decorators/security.decorators';
+import { StructuredLoggerService } from '../../common/logger/structured-logger.service';
 import { AuditService } from '../audit/audit.service';
 import { BranchesService } from './branches.service';
 
 describe('BranchesService', () => {
+  const branchA = '33333333-3333-4333-8333-333333333333';
   const baseContext: FullTenantContext = {
     userId: '11111111-1111-4111-8111-111111111111',
     organizationId: '22222222-2222-4222-8222-222222222222',
@@ -15,7 +16,7 @@ describe('BranchesService', () => {
     scopeMode: 'all_branches',
     activeBranchId: null,
     activeBranchName: null,
-    authorizedBranchIds: [],
+    authorizedBranchIds: [branchA],
     authorizedBranches: [],
     roles: [],
     permissions: [],
@@ -57,6 +58,14 @@ describe('BranchesService', () => {
   });
 
   it('allows unlimited branch creation when plan maxBranches is null', async () => {
+    const txBranchCreate = jest.fn().mockResolvedValue({
+      id: '66666666-6666-4666-8666-666666666666',
+      code: 'B10',
+      name: 'Branch 10',
+      branchType: 'RETAIL_AND_CLINIC',
+      managerId: null,
+    });
+
     const prismaMock = {
       subscription: {
         findUnique: jest.fn().mockResolvedValue({
@@ -67,12 +76,11 @@ describe('BranchesService', () => {
       },
       branch: {
         findUnique: jest.fn().mockResolvedValue(null),
-        create: jest.fn().mockResolvedValue({
-          id: '66666666-6666-4666-8666-666666666666',
-          code: 'B10',
-          name: 'Branch 10',
-        }),
       },
+      $transaction: jest.fn(
+        (fn: (tx: { branch: { create: typeof txBranchCreate } }) => unknown) =>
+          fn({ branch: { create: txBranchCreate } }),
+      ),
       auditLog: { create: jest.fn().mockResolvedValue(undefined) },
     };
 
@@ -90,5 +98,36 @@ describe('BranchesService', () => {
     });
 
     expect(created.code).toBe('B10');
+  });
+
+  it('prevents deactivating the organization default branch', async () => {
+    const prismaMock = {
+      branch: {
+        findFirst: jest.fn().mockResolvedValue({
+          id: branchA,
+          organizationId: baseContext.organizationId,
+          code: 'HQ',
+          isActive: true,
+        }),
+      },
+      organization: {
+        findUnique: jest.fn().mockResolvedValue({
+          defaultBranchId: branchA,
+        }),
+      },
+      auditLog: { create: jest.fn() },
+    };
+
+    const service = new BranchesService(
+      prismaMock as never,
+      new AuditService(
+        prismaMock as never,
+        StructuredLoggerService.withLevel('error'),
+      ),
+    );
+
+    await expect(
+      service.updateBranchStatus(baseContext, branchA, false),
+    ).rejects.toThrow(BadRequestException);
   });
 });
