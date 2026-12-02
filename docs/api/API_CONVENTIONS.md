@@ -86,3 +86,9 @@ All errors are caught by `AllExceptionsFilter` and formatted uniformly:
 - `POST /api/v1/auth/invitations`, `GET /api/v1/auth/invitations/:token`, `POST /api/v1/auth/invitations/accept` — Multi-branch organization invitations.
 - `GET /api/v1/auth/me` & `GET /api/v1/auth/context` — User profile, organization list, and resolved tenant/branch context.
 - `GET /api/v1/branches`, `POST /api/v1/branches`, `GET /api/v1/branches/:branchId/context` — Authorized branch listing, subscription-limited branch creation, and branch-scoped context verification.
+
+## Cookie & CORS Security Conventions
+
+- Browser auth tokens are issued as `HttpOnly` cookies (`optica_access_token`, `optica_refresh_token`) alongside explicit CORS origin allowlisting (`CORS_ORIGINS`, `credentials: true`).
+- Startup validation rejects `COOKIE_SAME_SITE=none` unless `COOKIE_SECURE=true`.
+- Sensitive password hashes and raw reset/verification/invitation tokens are never logged or persisted in plaintext; raw invitation tokens are never returned in `staging` or `production`.

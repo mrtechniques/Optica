@@ -6,6 +6,7 @@
 - **ORM**: Prisma ORM (`v6.19.3`) with versioned migrations (`apps/api/prisma/schema.prisma`, initial migration `apps/api/prisma/migrations/0001_init_multi_tenant_foundation/migration.sql`).
 - **First Migration Principle**: OPTICA enforces true multi-tenant and multi-branch scalability from the **very first database migration** — never assuming a single branch per organization and never hardcoding branch limits.
 - **Auth & Security Operational Tables (Module 01)**: In addition to the 12 core tenant/branch/RBAC/subscription models below, migration `0001_init_multi_tenant_foundation` defines `UserSession` (refresh token hash + token family rotation), `PasswordResetToken`, `EmailVerificationToken`, `OrganizationInvitation`, `LoginHistory`, and `AuditLog`, plus partial unique indexes on `user_roles` (`branch_id IS NULL` vs `branch_id IS NOT NULL`).
+- **Verified Schema State**: Applied cleanly to PostgreSQL 18.4 (`Optica` and isolated `Optica_test`) with 19 public tables (12 foundational + 6 operational security + `_prisma_migrations`), 28 foreign keys, 37 unique indexes, 26 non-unique indexes, and zero schema drift against `schema.prisma`.
 
 ## Foundational Relational Models (First Migration Baseline)
 

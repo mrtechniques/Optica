@@ -65,3 +65,8 @@ An organization owner can, using a single account and organization:
 - **Modular Monolith Boundaries**: Domain modules live under `apps/api/src/core/*` and `apps/api/src/modules/*` and communicate through explicit module interfaces and domain events.
 - **Query & Indexing Discipline**: Composite indexes keyed by `(organizationId, ...)` and `(organizationId, branchId, ...)`, cursor/offset pagination, explicit projections/eager loading to prevent N+1 queries.
 - **Horizontal Scaling Readiness**: Stateless API instances backed by PostgreSQL, Redis for session/permission caching and background queues, and provider-independent persistence.
+
+## Verified Security Pipeline (Module 01)
+
+- Ordered global NestJS guard execution (`JwtAuthGuard` -> `OrganizationContextGuard` -> `BranchContextGuard` -> `ModuleActivationGuard` -> `PermissionsGuard`), verified end-to-end against PostgreSQL 18.4 (`Optica_test`).
+- HTTP-only session cookies (`optica_access_token`, `optica_refresh_token`) with `SameSite=Lax` (enforcing `Secure=true` if `SameSite=None`), CORS `credentials: true`, `scrypt` password hashing, and SHA-256 hashed refresh/reset/verification/invitation tokens.

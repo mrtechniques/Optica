@@ -871,7 +871,10 @@ export class AuthService {
 
     return {
       invitation,
-      ...(process.env.NODE_ENV !== 'production' ? { token: rawToken } : {}),
+      ...(process.env.NODE_ENV === 'test' ||
+      process.env.NODE_ENV === 'development'
+        ? { token: rawToken }
+        : {}),
     };
   }
 

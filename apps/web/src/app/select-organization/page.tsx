@@ -4,6 +4,7 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import { Building2, ChevronRight, Loader2, LogOut } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { useEffect } from 'react';
 import { AuthShell } from '@/components/auth/auth-shell';
 import { FormAlert } from '@/components/ui/form-fields';
 import {
@@ -47,7 +48,20 @@ export default function SelectOrganizationPage() {
     router.push('/select-branch');
   };
 
-  if (meQuery.isLoading) {
+  useEffect(() => {
+    if (
+      meQuery.error instanceof ApiClientError &&
+      meQuery.error.statusCode === 401
+    ) {
+      clearStoredContext();
+      router.replace('/login');
+    }
+  }, [meQuery.error, router]);
+
+  if (
+    meQuery.isLoading ||
+    (meQuery.error instanceof ApiClientError && meQuery.error.statusCode === 401)
+  ) {
     return (
       <AuthShell
         title="Select organization"

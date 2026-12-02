@@ -156,10 +156,9 @@ export default function LoginPage() {
               <span className="bg-white px-2 text-xs text-slate-400">or</span>
               <span className="border-t border-slate-200 w-full" />
             </div>
-            <Link
-              href="/forgot-password"
-              onClick={(e) => {
-                e.preventDefault();
+            <button
+              type="button"
+              onClick={() => {
                 const clientId = googleConfigQuery.data?.clientId;
                 if (!clientId) return;
                 const redirectUri = `${window.location.origin}/auth/google/callback`;
@@ -170,7 +169,7 @@ export default function LoginPage() {
             >
               <Chrome className="h-4 w-4 text-slate-600" />
               <span>Continue with Google</span>
-            </Link>
+            </button>
           </div>
         ) : null}
       </form>

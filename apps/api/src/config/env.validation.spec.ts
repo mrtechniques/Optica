@@ -44,4 +44,10 @@ describe('validateEnv', () => {
       /Invalid environment configuration/,
     );
   });
+
+  it('rejects COOKIE_SAME_SITE=none without COOKIE_SECURE=true', () => {
+    expect(() =>
+      validateEnv({ COOKIE_SAME_SITE: 'none', COOKIE_SECURE: 'false' }),
+    ).toThrow(/COOKIE_SAME_SITE=none requires COOKIE_SECURE=true/);
+  });
 });

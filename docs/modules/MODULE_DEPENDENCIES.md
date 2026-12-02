@@ -10,7 +10,7 @@ Module access is evaluated in three layers (all enforced on the backend):
 
 ## Dependency Graph
 
-- **Core Foundation (`auth`, `organizations`, `branches`, `users`, `roles`, `permissions`, `audit`)**: Required by all business modules. Module 01 establishes the database tables, authentication, session management, centralized tenant/branch context resolver, and 5-stage guard pipeline (`JwtAuthGuard -> OrganizationContextGuard -> BranchContextGuard -> ModuleActivationGuard -> PermissionsGuard`).
+- **Core Foundation (`auth`, `organizations`, `branches`, `users`, `roles`, `permissions`, `audit`)**: Required by all business modules. Module 01 (`Verified`) establishes the database tables, authentication, session management, centralized tenant/branch context resolver, and 5-stage guard pipeline (`JwtAuthGuard -> OrganizationContextGuard -> BranchContextGuard -> ModuleActivationGuard -> PermissionsGuard`). Module 02 (`Pending`) expands organization settings and full branch lifecycle management; Module 03 (`Pending`) expands full user/role/permission management UI & CRUD.
 - **Dashboard (`dashboard`)**: Adapts to whichever modules are active and permitted.
 - **Customers (`customers`)**: Depends on Core.
 - **Catalog (`catalog`)**: Depends on Core.

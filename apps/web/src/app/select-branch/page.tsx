@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { AuthShell } from '@/components/auth/auth-shell';
 import { FormAlert } from '@/components/ui/form-fields';
 import {
@@ -56,7 +56,21 @@ export default function SelectBranchPage() {
     setSelectedBranchId(branchId);
   };
 
-  if (contextQuery.isLoading) {
+  useEffect(() => {
+    if (
+      contextQuery.error instanceof ApiClientError &&
+      contextQuery.error.statusCode === 401
+    ) {
+      clearStoredContext();
+      router.replace('/login');
+    }
+  }, [contextQuery.error, router]);
+
+  if (
+    contextQuery.isLoading ||
+    (contextQuery.error instanceof ApiClientError &&
+      contextQuery.error.statusCode === 401)
+  ) {
     return (
       <AuthShell
         title="Select branch"

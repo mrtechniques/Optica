@@ -48,3 +48,13 @@
   2. Store only SHA-256 hashes of opaque/JWT refresh, reset, email verification, and invitation tokens in PostgreSQL.
   3. Bind every access JWT to a `UserSession` (`sid`) checked on each authenticated request so logout/password-reset/revocation takes effect immediately, and revoke the entire `tokenFamily` whenever a rotated refresh token is replayed.
 - **Consequences**: Zero native C++ addon risk on Windows/Docker, immediate session revocation semantics, and strong protection against stolen refresh tokens.
+
+## ADR-0007: Isolated Test Database (`Optica_test`) & Cookie Security Constraints
+- **Date**: 2026-12-03
+- **Status**: Accepted
+- **Context**: Module 01 verification requires real PostgreSQL integration and tenant-isolation E2E tests without mutating development/production databases, plus strict browser cookie validation.
+- **Decision**:
+  1. Execute PostgreSQL E2E tests against an isolated `Optica_test` database rather than the primary `Optica` database.
+  2. Enforce `COOKIE_SAME_SITE=none` requires `COOKIE_SECURE=true` at startup in `env.validation.ts`.
+  3. Restrict raw invitation token echoing strictly to `development` and `test` environments (`NODE_ENV`), never `staging` or `production`, and restrict password reset test token echoing strictly to `test`.
+- **Consequences**: Prevents test contamination of primary databases and eliminates insecure cross-site cookie or staging token-leakage configurations.

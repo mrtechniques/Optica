@@ -88,6 +88,12 @@ export function validateEnv(config: Record<string, unknown>): ValidatedEnv {
       ? data.COOKIE_SECURE === 'true'
       : data.NODE_ENV === 'production';
 
+  if (data.COOKIE_SAME_SITE === 'none' && !cookieSecure) {
+    throw new Error(
+      'Invalid environment configuration: COOKIE_SAME_SITE=none requires COOKIE_SECURE=true',
+    );
+  }
+
   return {
     NODE_ENV: data.NODE_ENV,
     APP_NAME: data.APP_NAME,
