@@ -21,6 +21,7 @@ import {
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { Suspense, useState } from 'react';
+import { FamilyMembersPanel } from '@/components/customers/family-members-panel';
 import { WorkspaceShell } from '@/components/layout/workspace-shell';
 import { FormAlert, TextInput } from '@/components/ui/form-fields';
 import { ApiClientError } from '@/lib/api-client';
@@ -29,6 +30,7 @@ import { orgApi } from '@/lib/org-api';
 
 const TABS = [
   { id: 'overview', label: 'Overview' },
+  { id: 'family', label: 'Family Members & C/O' },
   { id: 'contacts', label: 'Contact Details' },
   { id: 'addresses', label: 'Addresses' },
   { id: 'activity', label: 'Activity' },
@@ -157,6 +159,10 @@ function CustomerDetailContent() {
 
   const ctx = contextQuery.data;
   const perms = new Set(ctx?.permissions ?? []);
+  const canCreate =
+    ctx?.isOwner ||
+    ctx?.isSuperAdmin ||
+    perms.has(OPTICA_PERMISSIONS.CUSTOMERS_CREATE);
   const canUpdate =
     ctx?.isOwner ||
     ctx?.isSuperAdmin ||
@@ -577,6 +583,17 @@ function CustomerDetailContent() {
                     </dd>
                   </div>
                   <div>
+                    <dt className="text-slate-500">Account Role & C/O Name</dt>
+                    <dd className="text-slate-900 mt-0.5">
+                      {customer.accountRole === 'PRIMARY_ACCOUNT_HOLDER'
+                        ? 'Primary Account Holder'
+                        : customer.accountRole === 'FAMILY_MEMBER'
+                          ? 'Linked Family Member'
+                          : 'Independent Customer'}{' '}
+                      {customer.careOfName ? `· C/O ${customer.careOfName}` : ''}
+                    </dd>
+                  </div>
+                  <div>
                     <dt className="text-slate-500">Date of Birth / Gender</dt>
                     <dd className="text-slate-900 mt-0.5">
                       {customer.dateOfBirth
@@ -629,6 +646,16 @@ function CustomerDetailContent() {
                 </div>
               </div>
             </div>
+          ) : null}
+
+          {activeTab === 'family' ? (
+            <FamilyMembersPanel
+              customer={customer}
+              canUpdate={canUpdate}
+              canCreate={canCreate}
+              onSuccess={refreshCustomer}
+              onError={handleErr}
+            />
           ) : null}
 
           {activeTab === 'contacts' ? (

@@ -35,6 +35,7 @@ import {
 import { CustomerActivityService } from './customer-activity.service';
 import { CustomerDuplicateService } from './customer-duplicate.service';
 import { CustomerExportService } from './customer-export.service';
+import { CustomerFamilyService } from './customer-family.service';
 import { CustomerImportService } from './customer-import.service';
 import { CustomerMergeService } from './customer-merge.service';
 import { CustomerSearchService } from './customer-search.service';
@@ -49,14 +50,17 @@ import {
   CustomerAddressDto,
   CustomerContactDto,
   ExecuteCustomerImportDto,
+  LinkFamilyMemberDto,
   MergeCustomerDto,
   PreviewCustomerImportDto,
   RecordBranchInteractionDto,
+  RegisterFamilyMemberDto,
   SearchCustomersQueryDto,
   UpdateCustomerAddressDto,
   UpdateCustomerConsentDto,
   UpdateCustomerDto,
   UpdateCustomerStatusDto,
+  UpdatePrimaryAccountHolderDto,
 } from './dto/customer.dto';
 
 @ApiTags('Customers & CRM')
@@ -82,6 +86,7 @@ export class CustomersController {
     private readonly customerImportService: CustomerImportService,
     private readonly customerExportService: CustomerExportService,
     private readonly customerMergeService: CustomerMergeService,
+    private readonly customerFamilyService: CustomerFamilyService,
   ) {}
 
   @Get()
@@ -482,5 +487,109 @@ export class CustomersController {
       ipAddress: req.ip ?? req.socket?.remoteAddress,
       requestId: req.requestId,
     });
+  }
+
+  @Get(':customerId/family')
+  @RequirePermissions(OPTICA_PERMISSIONS.CUSTOMERS_READ)
+  @ApiOperation({
+    summary:
+      'Get customer family relationships, C/O metadata, primary account holder, and dependents',
+  })
+  getFamilyOverview(
+    @TenantContext() context: FullTenantContext,
+    @Param('customerId', ParseUUIDPipe) customerId: string,
+  ) {
+    return this.customerFamilyService.getFamilyOverview(context, customerId);
+  }
+
+  @Post(':customerId/family/link')
+  @RequirePermissions(OPTICA_PERMISSIONS.CUSTOMERS_UPDATE)
+  @ApiOperation({
+    summary: 'Link an existing organization customer as a family member',
+  })
+  linkFamilyMember(
+    @TenantContext() context: FullTenantContext,
+    @Param('customerId', ParseUUIDPipe) customerId: string,
+    @Body() dto: LinkFamilyMemberDto,
+    @Req() req: SecurityRequestContext,
+  ) {
+    return this.customerFamilyService.linkExistingFamilyMember(
+      context,
+      customerId,
+      dto,
+      {
+        ipAddress: req.ip ?? req.socket?.remoteAddress,
+        requestId: req.requestId,
+      },
+    );
+  }
+
+  @Post(':customerId/family/register')
+  @RequirePermissions(OPTICA_PERMISSIONS.CUSTOMERS_CREATE)
+  @ApiOperation({
+    summary:
+      'Register a new independent customer profile and link as a family member',
+  })
+  registerFamilyMember(
+    @TenantContext() context: FullTenantContext,
+    @Param('customerId', ParseUUIDPipe) customerId: string,
+    @Body() dto: RegisterFamilyMemberDto,
+    @Req() req: SecurityRequestContext,
+  ) {
+    return this.customerFamilyService.registerFamilyMember(
+      context,
+      customerId,
+      dto,
+      {
+        ipAddress: req.ip ?? req.socket?.remoteAddress,
+        requestId: req.requestId,
+      },
+    );
+  }
+
+  @Patch(':customerId/primary-account-holder')
+  @RequirePermissions(OPTICA_PERMISSIONS.CUSTOMERS_UPDATE)
+  @ApiOperation({
+    summary:
+      'Assign, change, or detach primary account holder (promote dependent to independent holder)',
+  })
+  updatePrimaryAccountHolder(
+    @TenantContext() context: FullTenantContext,
+    @Param('customerId', ParseUUIDPipe) customerId: string,
+    @Body() dto: UpdatePrimaryAccountHolderDto,
+    @Req() req: SecurityRequestContext,
+  ) {
+    return this.customerFamilyService.updatePrimaryAccountHolder(
+      context,
+      customerId,
+      dto,
+      {
+        ipAddress: req.ip ?? req.socket?.remoteAddress,
+        requestId: req.requestId,
+      },
+    );
+  }
+
+  @Delete(':customerId/family/:relationshipId')
+  @RequirePermissions(OPTICA_PERMISSIONS.CUSTOMERS_UPDATE)
+  @ApiOperation({
+    summary:
+      'Remove a family relationship link while preserving both customer profiles',
+  })
+  removeFamilyRelationship(
+    @TenantContext() context: FullTenantContext,
+    @Param('customerId', ParseUUIDPipe) customerId: string,
+    @Param('relationshipId', ParseUUIDPipe) relationshipId: string,
+    @Req() req: SecurityRequestContext,
+  ) {
+    return this.customerFamilyService.removeRelationship(
+      context,
+      customerId,
+      relationshipId,
+      {
+        ipAddress: req.ip ?? req.socket?.remoteAddress,
+        requestId: req.requestId,
+      },
+    );
   }
 }

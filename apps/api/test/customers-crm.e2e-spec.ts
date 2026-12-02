@@ -645,4 +645,317 @@ describeIfDb('Module 04 Customer & CRM Management (e2e)', () => {
       .set(CONTEXT_HEADERS.ORGANIZATION_ID, orgBId)
       .expect(404);
   });
+
+  it('supports family relationships, C/O search, role distinction, independent promotion, safe relationship removal, and authorization boundaries', async () => {
+    const suffix = Date.now() + 77;
+    const ownerAEmail = `family-owner-a-${suffix}@optica-test.in`;
+    const ownerBEmail = `family-owner-b-${suffix}@optica-test.in`;
+    const readStaffEmail = `family-reader-${suffix}@optica-test.in`;
+    createdUserEmails.push(ownerAEmail, ownerBEmail, readStaffEmail);
+
+    const regARes = await request(app.getHttpServer())
+      .post('/api/v1/auth/register')
+      .send({
+        firstName: 'Zaid',
+        lastName: 'Raza',
+        email: ownerAEmail,
+        password: 'StrongPassword#2026',
+        organizationName: `Family Optics A ${suffix}`,
+        branchName: 'Moodbidri HQ',
+      })
+      .expect(201);
+    const regA = (regARes.body as ApiSuccessResponse<AuthPayload>).data;
+    const orgAId = regA.context!.organizationId;
+    const branchAId = regA.context!.activeBranchId!;
+    createdOrgIds.push(orgAId);
+
+    const regBRes = await request(app.getHttpServer())
+      .post('/api/v1/auth/register')
+      .send({
+        firstName: 'Other',
+        lastName: 'Org',
+        email: ownerBEmail,
+        password: 'StrongPassword#2026',
+        organizationName: `Family Optics B ${suffix}`,
+        branchName: 'Mumbai HQ',
+      })
+      .expect(201);
+    const regB = (regBRes.body as ApiSuccessResponse<AuthPayload>).data;
+    const orgBId = regB.context!.organizationId;
+    createdOrgIds.push(orgBId);
+
+    // Register Father (Mohammed), Independent Customer (Solo), and Foreign Customer in Org B
+    const fatherRes = await request(app.getHttpServer())
+      .post('/api/v1/customers')
+      .set('Authorization', `Bearer ${regA.accessToken}`)
+      .set(CONTEXT_HEADERS.ORGANIZATION_ID, orgAId)
+      .set(CONTEXT_HEADERS.BRANCH_ID, branchAId)
+      .send({
+        firstName: 'Mohammed',
+        lastName: 'Pasha',
+        primaryPhone: '9845111222',
+        secondaryPhone: '9845111333',
+        gender: 'MALE',
+        initialNote: 'Father private internal note',
+      })
+      .expect(201);
+    const fatherId = (fatherRes.body as ApiSuccessResponse<{ id: string }>).data
+      .id;
+
+    const soloRes = await request(app.getHttpServer())
+      .post('/api/v1/customers')
+      .set('Authorization', `Bearer ${regA.accessToken}`)
+      .set(CONTEXT_HEADERS.ORGANIZATION_ID, orgAId)
+      .send({
+        firstName: 'Solo',
+        lastName: 'Customer',
+        primaryPhone: '9845999000',
+      })
+      .expect(201);
+    const soloId = (soloRes.body as ApiSuccessResponse<{ id: string }>).data.id;
+
+    const foreignRes = await request(app.getHttpServer())
+      .post('/api/v1/customers')
+      .set('Authorization', `Bearer ${regB.accessToken}`)
+      .set(CONTEXT_HEADERS.ORGANIZATION_ID, orgBId)
+      .send({ firstName: 'Foreign', lastName: 'Person' })
+      .expect(201);
+    const foreignId = (foreignRes.body as ApiSuccessResponse<{ id: string }>)
+      .data.id;
+
+    // 1. Register new Son (Ahmed) under Father with C/O
+    const sonRegRes = await request(app.getHttpServer())
+      .post(`/api/v1/customers/${fatherId}/family/register`)
+      .set('Authorization', `Bearer ${regA.accessToken}`)
+      .set(CONTEXT_HEADERS.ORGANIZATION_ID, orgAId)
+      .set(CONTEXT_HEADERS.BRANCH_ID, branchAId)
+      .send({
+        firstName: 'Ahmed',
+        lastName: 'Pasha',
+        dateOfBirth: '2012-04-10',
+        gender: 'MALE',
+        careOfName: 'Mohammed Pasha',
+        relationshipType: 'SON',
+        setAsPrimaryAccountDependent: true,
+        confirmDuplicate: true,
+      })
+      .expect(201);
+
+    const son = (
+      sonRegRes.body as ApiSuccessResponse<{
+        member: {
+          id: string;
+          customerNumber: string;
+          primaryAccountHolderId: string;
+        };
+        relationship: { id: string };
+      }>
+    ).data;
+    expect(son.member.customerNumber).toMatch(/^CUS-/);
+    expect(son.member.primaryAccountHolderId).toBe(fatherId);
+
+    // 2. Link existing Solo customer with OTHER + custom description
+    const linkOtherRes = await request(app.getHttpServer())
+      .post(`/api/v1/customers/${fatherId}/family/link`)
+      .set('Authorization', `Bearer ${regA.accessToken}`)
+      .set(CONTEXT_HEADERS.ORGANIZATION_ID, orgAId)
+      .send({
+        relatedCustomerId: soloId,
+        relationshipType: 'OTHER',
+        relationshipDescription: 'Family Optometry Sponsor',
+      })
+      .expect(201);
+    const otherRelId = (linkOtherRes.body as ApiSuccessResponse<{ id: string }>)
+      .data.id;
+
+    // 3. Prevent duplicate relationship (both forward & reverse inverse)
+    await request(app.getHttpServer())
+      .post(`/api/v1/customers/${fatherId}/family/link`)
+      .set('Authorization', `Bearer ${regA.accessToken}`)
+      .set(CONTEXT_HEADERS.ORGANIZATION_ID, orgAId)
+      .send({
+        relatedCustomerId: son.member.id,
+        relationshipType: 'SON',
+      })
+      .expect(409);
+
+    await request(app.getHttpServer())
+      .post(`/api/v1/customers/${son.member.id}/family/link`)
+      .set('Authorization', `Bearer ${regA.accessToken}`)
+      .set(CONTEXT_HEADERS.ORGANIZATION_ID, orgAId)
+      .send({
+        relatedCustomerId: fatherId,
+        relationshipType: 'FATHER',
+      })
+      .expect(409);
+
+    // 4. Prevent self-relationship & cross-organization relationship
+    await request(app.getHttpServer())
+      .post(`/api/v1/customers/${fatherId}/family/link`)
+      .set('Authorization', `Bearer ${regA.accessToken}`)
+      .set(CONTEXT_HEADERS.ORGANIZATION_ID, orgAId)
+      .send({
+        relatedCustomerId: fatherId,
+        relationshipType: 'GUARDIAN',
+      })
+      .expect(400);
+
+    await request(app.getHttpServer())
+      .post(`/api/v1/customers/${fatherId}/family/link`)
+      .set('Authorization', `Bearer ${regA.accessToken}`)
+      .set(CONTEXT_HEADERS.ORGANIZATION_ID, orgAId)
+      .send({
+        relatedCustomerId: foreignId,
+        relationshipType: 'GUARDIAN',
+      })
+      .expect(404);
+
+    // 5. Search by C/O name, family member name, and normalized mobile, verifying accountRole distinction
+    const searchByCoRes = await request(app.getHttpServer())
+      .get('/api/v1/customers/search?q=Mohammed%20Pasha')
+      .set('Authorization', `Bearer ${regA.accessToken}`)
+      .set(CONTEXT_HEADERS.ORGANIZATION_ID, orgAId)
+      .expect(200);
+    const coItems = (
+      searchByCoRes.body as ApiSuccessResponse<{
+        items: Array<{ id: string; accountRole: string }>;
+      }>
+    ).data.items;
+    expect(coItems.find((i) => i.id === fatherId)?.accountRole).toBe(
+      'PRIMARY_ACCOUNT_HOLDER',
+    );
+    expect(coItems.find((i) => i.id === son.member.id)?.accountRole).toBe(
+      'FAMILY_MEMBER',
+    );
+
+    // Searching by family member name ("Ahmed") returns Father too!
+    const searchByFamilyName = await request(app.getHttpServer())
+      .get('/api/v1/customers/search?q=Ahmed')
+      .set('Authorization', `Bearer ${regA.accessToken}`)
+      .set(CONTEXT_HEADERS.ORGANIZATION_ID, orgAId)
+      .expect(200);
+    expect(
+      (
+        searchByFamilyName.body as ApiSuccessResponse<{
+          items: Array<{ id: string }>;
+        }>
+      ).data.items.some((i) => i.id === fatherId),
+    ).toBe(true);
+
+    // Searching by alternative mobile ("9845111333") finds Father
+    const searchAltMobile = await request(app.getHttpServer())
+      .get('/api/v1/customers/search?q=%2B91%209845111333')
+      .set('Authorization', `Bearer ${regA.accessToken}`)
+      .set(CONTEXT_HEADERS.ORGANIZATION_ID, orgAId)
+      .expect(200);
+    expect(
+      (
+        searchAltMobile.body as ApiSuccessResponse<{
+          items: Array<{ id: string }>;
+        }>
+      ).data.items.some((i) => i.id === fatherId),
+    ).toBe(true);
+
+    // 6. Promote Son to Independent Account Holder without losing family relationship history
+    await request(app.getHttpServer())
+      .patch(`/api/v1/customers/${son.member.id}/primary-account-holder`)
+      .set('Authorization', `Bearer ${regA.accessToken}`)
+      .set(CONTEXT_HEADERS.ORGANIZATION_ID, orgAId)
+      .send({
+        primaryAccountHolderId: null,
+        reason: 'Son became adult independent customer',
+      })
+      .expect(200);
+
+    const sonFamilyAfterPromo = await request(app.getHttpServer())
+      .get(`/api/v1/customers/${son.member.id}/family`)
+      .set('Authorization', `Bearer ${regA.accessToken}`)
+      .set(CONTEXT_HEADERS.ORGANIZATION_ID, orgAId)
+      .expect(200);
+    const sonFamData = (
+      sonFamilyAfterPromo.body as ApiSuccessResponse<{
+        accountRole: string;
+        primaryAccountHolder: unknown;
+        relationships: Array<{ member: { id: string } }>;
+      }>
+    ).data;
+    expect(sonFamData.accountRole).toBe('INDEPENDENT');
+    expect(sonFamData.primaryAccountHolder).toBeNull();
+    expect(sonFamData.relationships.some((r) => r.member.id === fatherId)).toBe(
+      true,
+    );
+
+    // 7. Removing relationship preserves both profiles completely
+    await request(app.getHttpServer())
+      .delete(`/api/v1/customers/${fatherId}/family/${otherRelId}`)
+      .set('Authorization', `Bearer ${regA.accessToken}`)
+      .set(CONTEXT_HEADERS.ORGANIZATION_ID, orgAId)
+      .expect(200);
+
+    await request(app.getHttpServer())
+      .get(`/api/v1/customers/${soloId}`)
+      .set('Authorization', `Bearer ${regA.accessToken}`)
+      .set(CONTEXT_HEADERS.ORGANIZATION_ID, orgAId)
+      .expect(200);
+
+    // 8. Unauthorized user cannot mutate family links or access linked private notes
+    const viewerRoleRes = await request(app.getHttpServer())
+      .post('/api/v1/roles')
+      .set('Authorization', `Bearer ${regA.accessToken}`)
+      .set(CONTEXT_HEADERS.ORGANIZATION_ID, orgAId)
+      .send({
+        code: 'FAMILY_READER',
+        name: 'Family Reader',
+        scope: 'BRANCH',
+        permissionKeys: [OPTICA_PERMISSIONS.CUSTOMERS_READ],
+      })
+      .expect(201);
+    const viewerRoleId = (
+      viewerRoleRes.body as ApiSuccessResponse<{ id: string }>
+    ).data.id;
+
+    const invRes = await request(app.getHttpServer())
+      .post('/api/v1/auth/invitations')
+      .set('Authorization', `Bearer ${regA.accessToken}`)
+      .set(CONTEXT_HEADERS.ORGANIZATION_ID, orgAId)
+      .send({
+        email: readStaffEmail,
+        roleId: viewerRoleId,
+        branchIds: [branchAId],
+      })
+      .expect(201);
+    const invToken = (invRes.body as ApiSuccessResponse<{ token: string }>).data
+      .token;
+
+    const accRes = await request(app.getHttpServer())
+      .post('/api/v1/auth/invitations/accept')
+      .send({
+        token: invToken,
+        firstName: 'Reader',
+        lastName: 'Staff',
+        password: 'StaffPassword#2026',
+      })
+      .expect(200);
+    const readerToken = (accRes.body as ApiSuccessResponse<AuthPayload>).data
+      .accessToken;
+
+    await request(app.getHttpServer())
+      .post(`/api/v1/customers/${fatherId}/family/link`)
+      .set('Authorization', `Bearer ${readerToken}`)
+      .set(CONTEXT_HEADERS.ORGANIZATION_ID, orgAId)
+      .set(CONTEXT_HEADERS.BRANCH_ID, branchAId)
+      .send({
+        relatedCustomerId: soloId,
+        relationshipType: 'OTHER',
+        relationshipDescription: 'Test',
+      })
+      .expect(403);
+
+    await request(app.getHttpServer())
+      .get(`/api/v1/customers/${fatherId}/notes`)
+      .set('Authorization', `Bearer ${readerToken}`)
+      .set(CONTEXT_HEADERS.ORGANIZATION_ID, orgAId)
+      .set(CONTEXT_HEADERS.BRANCH_ID, branchAId)
+      .expect(403);
+  });
 });

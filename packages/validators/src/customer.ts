@@ -32,6 +32,77 @@ export const CUSTOMER_ADDRESS_TYPES = ['HOME', 'OFFICE', 'OTHER'] as const;
 
 export const CUSTOMER_CONTACT_TYPES = ['PHONE', 'EMAIL', 'WHATSAPP'] as const;
 
+export const CUSTOMER_RELATIONSHIP_TYPES = [
+  'FATHER',
+  'MOTHER',
+  'SON',
+  'DAUGHTER',
+  'HUSBAND',
+  'WIFE',
+  'BROTHER',
+  'SISTER',
+  'GUARDIAN',
+  'DEPENDENT',
+  'OTHER',
+] as const;
+
+export const CUSTOMER_ACCOUNT_ROLES = [
+  'PRIMARY_ACCOUNT_HOLDER',
+  'FAMILY_MEMBER',
+  'INDEPENDENT',
+] as const;
+
+export const CUSTOMER_RELATIONSHIP_LABELS: Record<
+  (typeof CUSTOMER_RELATIONSHIP_TYPES)[number],
+  string
+> = {
+  FATHER: 'Father',
+  MOTHER: 'Mother',
+  SON: 'Son',
+  DAUGHTER: 'Daughter',
+  HUSBAND: 'Husband',
+  WIFE: 'Wife',
+  BROTHER: 'Brother',
+  SISTER: 'Sister',
+  GUARDIAN: 'Guardian',
+  DEPENDENT: 'Dependent',
+  OTHER: 'Other',
+};
+
+export function getInverseRelationshipLabel(
+  type: (typeof CUSTOMER_RELATIONSHIP_TYPES)[number],
+  relatedGender?: string | null,
+): string {
+  switch (type) {
+    case 'FATHER':
+    case 'MOTHER':
+      if (relatedGender === 'MALE') return 'Son';
+      if (relatedGender === 'FEMALE') return 'Daughter';
+      return 'Child';
+    case 'SON':
+    case 'DAUGHTER':
+      if (relatedGender === 'MALE') return 'Father';
+      if (relatedGender === 'FEMALE') return 'Mother';
+      return 'Parent';
+    case 'HUSBAND':
+      return 'Wife';
+    case 'WIFE':
+      return 'Husband';
+    case 'BROTHER':
+    case 'SISTER':
+      if (relatedGender === 'MALE') return 'Brother';
+      if (relatedGender === 'FEMALE') return 'Sister';
+      return 'Sibling';
+    case 'GUARDIAN':
+      return 'Dependent';
+    case 'DEPENDENT':
+      return 'Guardian';
+    case 'OTHER':
+    default:
+      return 'Family / Linked';
+  }
+}
+
 export const MARKETING_CONSENT_STATUSES = [
   'NOT_GIVEN',
   'OPTED_IN',
@@ -161,6 +232,8 @@ export const createCustomerSchema = z.object({
   category: z.enum(CUSTOMER_CATEGORIES).default('REGULAR'),
   customCategoryLabel: optionalTrimmed(80),
   source: optionalTrimmed(80),
+  careOfName: optionalTrimmed(200),
+  primaryAccountHolderId: z.string().uuid().optional(),
   address: customerAddressSchema.optional(),
   initialNote: optionalTrimmed(2000),
   consents: customerConsentSchema.optional(),
@@ -186,8 +259,33 @@ export const customerTagSchema = z.object({
   description: optionalTrimmed(255),
 });
 
+export const customerRelationshipSchema = z
+  .object({
+    relatedCustomerId: z.string().uuid('Must be a valid customer UUID'),
+    relationshipType: z.enum(CUSTOMER_RELATIONSHIP_TYPES),
+    relationshipDescription: optionalTrimmed(200),
+    isPrimaryContact: z.boolean().default(false),
+    isAuthorizedRepresentative: z.boolean().default(false),
+    linkAsPrimaryAccountDependent: z.boolean().default(false),
+  })
+  .superRefine((data, ctx) => {
+    if (
+      data.relationshipType === 'OTHER' &&
+      !data.relationshipDescription?.trim()
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['relationshipDescription'],
+        message: 'Description is required when relationship type is OTHER',
+      });
+    }
+  });
+
 export type CustomerAddressInput = z.infer<typeof customerAddressSchema>;
 export type CustomerConsentInput = z.infer<typeof customerConsentSchema>;
 export type CreateCustomerFormInput = z.infer<typeof createCustomerSchema>;
 export type CustomerNoteInput = z.infer<typeof customerNoteSchema>;
 export type CustomerTagInput = z.infer<typeof customerTagSchema>;
+export type CustomerRelationshipInput = z.infer<
+  typeof customerRelationshipSchema
+>;

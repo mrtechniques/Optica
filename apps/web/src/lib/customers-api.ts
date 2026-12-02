@@ -30,6 +30,21 @@ export interface CustomerListItem {
   customCategoryLabel: string | null;
   status: 'ACTIVE' | 'INACTIVE' | 'MERGED';
   source: string | null;
+  careOfName: string | null;
+  primaryAccountHolderId: string | null;
+  primaryAccountHolder: {
+    id: string;
+    customerNumber: string;
+    displayName: string;
+  } | null;
+  accountRole: 'PRIMARY_ACCOUNT_HOLDER' | 'FAMILY_MEMBER' | 'INDEPENDENT';
+  familyMemberCount: number;
+  linkedFamilySummary: Array<{
+    id: string;
+    customerNumber: string;
+    displayName: string;
+    relationshipType: string;
+  }>;
   createdBranch: { id: string; code: string; name: string } | null;
   lastInteractionAt: string | null;
   createdAt: string;
@@ -120,6 +135,50 @@ export interface CustomerConsentHistoryItem {
   actor: { id: string; firstName: string; lastName: string } | null;
 }
 
+export interface FamilyMemberSummary {
+  id: string;
+  customerNumber: string;
+  firstName: string;
+  lastName: string | null;
+  displayName: string;
+  primaryPhone: string | null;
+  gender: 'MALE' | 'FEMALE' | 'OTHER' | 'PREFER_NOT_TO_SAY' | null;
+  dateOfBirth: string | null;
+  category: string;
+  status: string;
+  careOfName: string | null;
+  primaryAccountHolderId?: string | null;
+}
+
+export interface CustomerFamilyRelationshipItem {
+  relationshipId: string;
+  direction: 'OUTGOING' | 'INCOMING';
+  relationshipType: string;
+  displayRelationship: string;
+  relationshipDescription: string | null;
+  isPrimaryContact: boolean;
+  isAuthorizedRepresentative: boolean;
+  member: FamilyMemberSummary;
+}
+
+export interface CustomerFamilyOverviewResponse {
+  customerId: string;
+  customerNumber: string;
+  displayName: string;
+  accountRole: 'PRIMARY_ACCOUNT_HOLDER' | 'FAMILY_MEMBER' | 'INDEPENDENT';
+  careOfName: string | null;
+  primaryAccountHolder: {
+    id: string;
+    customerNumber: string;
+    displayName: string;
+    primaryPhone: string | null;
+    category: string;
+    status: string;
+  } | null;
+  accountDependents: FamilyMemberSummary[];
+  relationships: CustomerFamilyRelationshipItem[];
+}
+
 export interface CustomerDetailResponse {
   id: string;
   organizationId: string;
@@ -137,6 +196,19 @@ export interface CustomerDetailResponse {
   customCategoryLabel: string | null;
   status: 'ACTIVE' | 'INACTIVE' | 'MERGED';
   source: string | null;
+  careOfName: string | null;
+  primaryAccountHolderId: string | null;
+  accountRole: 'PRIMARY_ACCOUNT_HOLDER' | 'FAMILY_MEMBER' | 'INDEPENDENT';
+  primaryAccountHolder: {
+    id: string;
+    customerNumber: string;
+    displayName: string;
+    primaryPhone: string | null;
+    category: string;
+    status: string;
+  } | null;
+  accountDependents: FamilyMemberSummary[];
+  familyMembers: CustomerFamilyRelationshipItem[];
   createdAt: string;
   updatedAt: string;
   lastInteractionAt: string | null;
@@ -415,6 +487,55 @@ export const customersApi = {
       method: 'POST',
       body: payload,
     }),
+
+  getFamily: (customerId: string) =>
+    apiRequest<CustomerFamilyOverviewResponse>(
+      `/customers/${customerId}/family`,
+    ),
+
+  linkFamilyMember: (
+    customerId: string,
+    payload: {
+      relatedCustomerId: string;
+      relationshipType: string;
+      relationshipDescription?: string;
+      isPrimaryContact?: boolean;
+      isAuthorizedRepresentative?: boolean;
+      linkAsPrimaryAccountDependent?: boolean;
+    },
+  ) =>
+    apiRequest(`/customers/${customerId}/family/link`, {
+      method: 'POST',
+      body: payload,
+    }),
+
+  registerFamilyMember: (
+    customerId: string,
+    payload: Record<string, unknown>,
+  ) =>
+    apiRequest<{ member: FamilyMemberSummary }>(`/customers/${customerId}/family/register`, {
+      method: 'POST',
+      body: payload,
+    }),
+
+  updatePrimaryAccountHolder: (
+    customerId: string,
+    payload: {
+      primaryAccountHolderId: string | null;
+      careOfName?: string | null;
+      reason?: string;
+    },
+  ) =>
+    apiRequest(`/customers/${customerId}/primary-account-holder`, {
+      method: 'PATCH',
+      body: payload,
+    }),
+
+  removeFamilyRelationship: (customerId: string, relationshipId: string) =>
+    apiRequest<{ removed: boolean }>(
+      `/customers/${customerId}/family/${relationshipId}`,
+      { method: 'DELETE' },
+    ),
 
   previewImport: (payload: {
     fileName?: string;

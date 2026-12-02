@@ -69,6 +69,47 @@ export class CustomerSearchService {
         { email: { contains: rawQ, mode: 'insensitive' } },
         { primaryPhone: { contains: rawQ, mode: 'insensitive' } },
         { secondaryPhone: { contains: rawQ, mode: 'insensitive' } },
+        { careOfName: { contains: rawQ, mode: 'insensitive' } },
+        {
+          primaryAccountHolder: {
+            deletedAt: null,
+            OR: [
+              { displayName: { contains: rawQ, mode: 'insensitive' } },
+              { firstName: { contains: rawQ, mode: 'insensitive' } },
+              { lastName: { contains: rawQ, mode: 'insensitive' } },
+            ],
+          },
+        },
+        {
+          relationshipsFrom: {
+            some: {
+              organizationId,
+              relatedCustomer: {
+                deletedAt: null,
+                OR: [
+                  { displayName: { contains: rawQ, mode: 'insensitive' } },
+                  { firstName: { contains: rawQ, mode: 'insensitive' } },
+                  { lastName: { contains: rawQ, mode: 'insensitive' } },
+                ],
+              },
+            },
+          },
+        },
+        {
+          relationshipsTo: {
+            some: {
+              organizationId,
+              customer: {
+                deletedAt: null,
+                OR: [
+                  { displayName: { contains: rawQ, mode: 'insensitive' } },
+                  { firstName: { contains: rawQ, mode: 'insensitive' } },
+                  { lastName: { contains: rawQ, mode: 'insensitive' } },
+                ],
+              },
+            },
+          },
+        },
       ];
 
       if (normalizedEmail) {
@@ -147,12 +188,42 @@ export class CustomerSearchService {
           customCategoryLabel: true,
           status: true,
           source: true,
+          careOfName: true,
+          primaryAccountHolderId: true,
+          primaryAccountHolder: {
+            select: { id: true, customerNumber: true, displayName: true },
+          },
           createdBranchId: true,
           lastInteractionAt: true,
           createdAt: true,
           updatedAt: true,
           createdBranch: {
             select: { id: true, code: true, name: true },
+          },
+          _count: {
+            select: {
+              accountDependents: true,
+              relationshipsFrom: true,
+              relationshipsTo: true,
+            },
+          },
+          relationshipsFrom: {
+            take: 3,
+            select: {
+              relationshipType: true,
+              relatedCustomer: {
+                select: { id: true, customerNumber: true, displayName: true },
+              },
+            },
+          },
+          relationshipsTo: {
+            take: 3,
+            select: {
+              relationshipType: true,
+              customer: {
+                select: { id: true, customerNumber: true, displayName: true },
+              },
+            },
           },
           tagAssignments: {
             select: {
@@ -165,26 +236,56 @@ export class CustomerSearchService {
       }),
     ]);
 
-    const items = rows.map((row) => ({
-      id: row.id,
-      organizationId: row.organizationId,
-      customerNumber: row.customerNumber,
-      firstName: row.firstName,
-      lastName: row.lastName,
-      displayName: row.displayName,
-      primaryPhone: row.primaryPhone,
-      secondaryPhone: row.secondaryPhone,
-      email: row.email,
-      category: row.category,
-      customCategoryLabel: row.customCategoryLabel,
-      status: row.status,
-      source: row.source,
-      createdBranch: row.createdBranch,
-      lastInteractionAt: row.lastInteractionAt,
-      createdAt: row.createdAt,
-      updatedAt: row.updatedAt,
-      tags: row.tagAssignments.map((ta) => ta.tag),
-    }));
+    const items = rows.map((row) => {
+      const accountRole = row.primaryAccountHolderId
+        ? 'FAMILY_MEMBER'
+        : row._count.accountDependents > 0
+          ? 'PRIMARY_ACCOUNT_HOLDER'
+          : 'INDEPENDENT';
+
+      const linkedFamilySummary = [
+        ...row.relationshipsFrom.map((r) => ({
+          id: r.relatedCustomer.id,
+          customerNumber: r.relatedCustomer.customerNumber,
+          displayName: r.relatedCustomer.displayName,
+          relationshipType: r.relationshipType,
+        })),
+        ...row.relationshipsTo.map((r) => ({
+          id: r.customer.id,
+          customerNumber: r.customer.customerNumber,
+          displayName: r.customer.displayName,
+          relationshipType: r.relationshipType,
+        })),
+      ].slice(0, 4);
+
+      return {
+        id: row.id,
+        organizationId: row.organizationId,
+        customerNumber: row.customerNumber,
+        firstName: row.firstName,
+        lastName: row.lastName,
+        displayName: row.displayName,
+        primaryPhone: row.primaryPhone,
+        secondaryPhone: row.secondaryPhone,
+        email: row.email,
+        category: row.category,
+        customCategoryLabel: row.customCategoryLabel,
+        status: row.status,
+        source: row.source,
+        careOfName: row.careOfName,
+        primaryAccountHolderId: row.primaryAccountHolderId,
+        primaryAccountHolder: row.primaryAccountHolder,
+        accountRole,
+        familyMemberCount:
+          row._count.relationshipsFrom + row._count.relationshipsTo,
+        linkedFamilySummary,
+        createdBranch: row.createdBranch,
+        lastInteractionAt: row.lastInteractionAt,
+        createdAt: row.createdAt,
+        updatedAt: row.updatedAt,
+        tags: row.tagAssignments.map((ta) => ta.tag),
+      };
+    });
 
     return {
       items,

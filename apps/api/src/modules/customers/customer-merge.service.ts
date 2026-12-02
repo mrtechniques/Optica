@@ -256,6 +256,61 @@ export class CustomerMergeService {
         }
       }
 
+      // Safely transfer primary account dependents from source to survivor
+      await tx.customer.updateMany({
+        where: {
+          organizationId: context.organizationId,
+          primaryAccountHolderId: source.id,
+          id: { not: surviving.id },
+        },
+        data: { primaryAccountHolderId: surviving.id },
+      });
+
+      // Safely transfer or deduplicate family relationships involving source
+      const sourceRelationships = await tx.customerRelationship.findMany({
+        where: {
+          organizationId: context.organizationId,
+          OR: [{ customerId: source.id }, { relatedCustomerId: source.id }],
+        },
+      });
+
+      for (const rel of sourceRelationships) {
+        const nextCustomerId =
+          rel.customerId === source.id ? surviving.id : rel.customerId;
+        const nextRelatedId =
+          rel.relatedCustomerId === source.id
+            ? surviving.id
+            : rel.relatedCustomerId;
+
+        if (nextCustomerId === nextRelatedId) {
+          await tx.customerRelationship.delete({ where: { id: rel.id } });
+          continue;
+        }
+
+        const duplicateRel = await tx.customerRelationship.findUnique({
+          where: {
+            organizationId_customerId_relatedCustomerId_relationshipType: {
+              organizationId: context.organizationId,
+              customerId: nextCustomerId,
+              relatedCustomerId: nextRelatedId,
+              relationshipType: rel.relationshipType,
+            },
+          },
+        });
+
+        if (duplicateRel && duplicateRel.id !== rel.id) {
+          await tx.customerRelationship.delete({ where: { id: rel.id } });
+        } else {
+          await tx.customerRelationship.update({
+            where: { id: rel.id },
+            data: {
+              customerId: nextCustomerId,
+              relatedCustomerId: nextRelatedId,
+            },
+          });
+        }
+      }
+
       const survivor = await tx.customer.update({
         where: { id: surviving.id },
         data: {

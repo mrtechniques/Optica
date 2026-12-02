@@ -107,6 +107,7 @@ All errors are caught by `AllExceptionsFilter` and formatted uniformly:
 - **Activity & Internal Notes**: `GET /api/v1/customers/:customerId/activity`, `POST /api/v1/customers/:customerId/interactions`, `GET /api/v1/customers/:customerId/notes`, `POST /api/v1/customers/:customerId/notes`.
 - **Tags & Consents**: `GET /api/v1/customers/tags`, `POST /api/v1/customers/tags`, `POST /api/v1/customers/:customerId/tags`, `DELETE /api/v1/customers/:customerId/tags/:tagId`, `GET /api/v1/customers/:customerId/consents`, `PATCH /api/v1/customers/:customerId/consents`.
 - **Import, Export & Safe Merge**: `POST /api/v1/customers/import`, `GET /api/v1/customers/import/:jobId`, `POST /api/v1/customers/import/:jobId/confirm`, `GET /api/v1/customers/export` (formula-injection safe CSV excluding internal notes), `GET /api/v1/customers/:customerId/merge-preview`, `POST /api/v1/customers/:customerId/merge`.
+- **Family Relationships, Account Holder & C/O**: `GET /api/v1/customers/:customerId/family`, `POST /api/v1/customers/:customerId/family/link`, `POST /api/v1/customers/:customerId/family/register`, `PATCH /api/v1/customers/:customerId/primary-account-holder`, `DELETE /api/v1/customers/:customerId/family/:relationshipId`.
 
 ## Cookie & CORS Security Conventions
 

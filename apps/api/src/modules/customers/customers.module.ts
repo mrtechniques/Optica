@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { CustomerActivityService } from './customer-activity.service';
 import { CustomerDuplicateService } from './customer-duplicate.service';
 import { CustomerExportService } from './customer-export.service';
+import { CustomerFamilyService } from './customer-family.service';
 import { CustomerImportService } from './customer-import.service';
 import { CustomerMergeService } from './customer-merge.service';
 import { CustomerNumberService } from './customer-number.service';
@@ -16,6 +17,7 @@ import { CustomersService } from './customers.service';
     CustomerDuplicateService,
     CustomerSearchService,
     CustomerActivityService,
+    CustomerFamilyService,
     CustomerImportService,
     CustomerExportService,
     CustomerMergeService,
@@ -26,6 +28,7 @@ import { CustomersService } from './customers.service';
     CustomerSearchService,
     CustomerDuplicateService,
     CustomerActivityService,
+    CustomerFamilyService,
     CustomerNumberService,
   ],
 })

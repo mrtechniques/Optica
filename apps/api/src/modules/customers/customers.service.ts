@@ -6,6 +6,8 @@ import {
 } from '@nestjs/common';
 import { OPTICA_PERMISSIONS } from '@optica/shared';
 import {
+  CUSTOMER_RELATIONSHIP_LABELS,
+  getInverseRelationshipLabel,
   normalizeEmailAddress,
   normalizePhoneNumber,
 } from '@optica/validators';
@@ -109,6 +111,30 @@ export class CustomersService {
       });
     }
 
+    if (dto.primaryAccountHolderId) {
+      const holder = await this.prisma.customer.findFirst({
+        where: {
+          id: dto.primaryAccountHolderId,
+          organizationId: context.organizationId,
+          deletedAt: null,
+        },
+        select: { id: true, status: true, primaryAccountHolderId: true },
+      });
+      if (!holder) {
+        throw new NotFoundException(
+          'Primary account holder not found in organization',
+        );
+      }
+      if (holder.status === 'MERGED') {
+        throw new ConflictException('Primary account holder is merged');
+      }
+      if (holder.primaryAccountHolderId) {
+        throw new BadRequestException(
+          'Selected customer already depends on another primary account holder',
+        );
+      }
+    }
+
     const marketingOptIn = Boolean(
       dto.consents?.smsMarketing ||
       dto.consents?.emailMarketing ||
@@ -145,6 +171,8 @@ export class CustomersService {
           customCategoryLabel: dto.customCategoryLabel?.trim() || null,
           status: 'ACTIVE',
           source: dto.source?.trim() || 'WALK_IN',
+          careOfName: dto.careOfName?.trim() || null,
+          primaryAccountHolderId: dto.primaryAccountHolderId ?? null,
           createdBranchId: context.activeBranchId ?? null,
           createdById: context.userId,
           updatedById: context.userId,
@@ -286,6 +314,76 @@ export class CustomersService {
         mergedIntoCustomer: {
           select: { id: true, customerNumber: true, displayName: true },
         },
+        primaryAccountHolder: {
+          select: {
+            id: true,
+            customerNumber: true,
+            displayName: true,
+            primaryPhone: true,
+            category: true,
+            status: true,
+          },
+        },
+        accountDependents: {
+          where: { deletedAt: null, status: { not: 'MERGED' } },
+          select: {
+            id: true,
+            customerNumber: true,
+            firstName: true,
+            lastName: true,
+            displayName: true,
+            primaryPhone: true,
+            gender: true,
+            dateOfBirth: true,
+            category: true,
+            status: true,
+            careOfName: true,
+          },
+        },
+        relationshipsFrom: {
+          where: { relatedCustomer: { deletedAt: null } },
+          orderBy: { createdAt: 'asc' },
+          include: {
+            relatedCustomer: {
+              select: {
+                id: true,
+                customerNumber: true,
+                firstName: true,
+                lastName: true,
+                displayName: true,
+                primaryPhone: true,
+                gender: true,
+                dateOfBirth: true,
+                category: true,
+                status: true,
+                careOfName: true,
+                primaryAccountHolderId: true,
+              },
+            },
+          },
+        },
+        relationshipsTo: {
+          where: { customer: { deletedAt: null } },
+          orderBy: { createdAt: 'asc' },
+          include: {
+            customer: {
+              select: {
+                id: true,
+                customerNumber: true,
+                firstName: true,
+                lastName: true,
+                displayName: true,
+                primaryPhone: true,
+                gender: true,
+                dateOfBirth: true,
+                category: true,
+                status: true,
+                careOfName: true,
+                primaryAccountHolderId: true,
+              },
+            },
+          },
+        },
         contacts: {
           orderBy: [{ isPrimary: 'desc' }, { createdAt: 'asc' }],
         },
@@ -344,8 +442,48 @@ export class CustomersService {
       throw new NotFoundException('Customer not found');
     }
 
+    const accountDependents = customer.accountDependents ?? [];
+    const relationshipsFrom = customer.relationshipsFrom ?? [];
+    const relationshipsTo = customer.relationshipsTo ?? [];
+    const accountRole = customer.primaryAccountHolderId
+      ? 'FAMILY_MEMBER'
+      : accountDependents.length > 0
+        ? 'PRIMARY_ACCOUNT_HOLDER'
+        : 'INDEPENDENT';
+
+    const familyMembers = [
+      ...relationshipsFrom.map((r) => ({
+        relationshipId: r.id,
+        direction: 'OUTGOING' as const,
+        relationshipType: r.relationshipType,
+        displayRelationship:
+          r.relationshipType === 'OTHER' && r.relationshipDescription
+            ? r.relationshipDescription
+            : CUSTOMER_RELATIONSHIP_LABELS[r.relationshipType],
+        relationshipDescription: r.relationshipDescription,
+        isPrimaryContact: r.isPrimaryContact,
+        isAuthorizedRepresentative: r.isAuthorizedRepresentative,
+        member: r.relatedCustomer,
+      })),
+      ...relationshipsTo.map((r) => ({
+        relationshipId: r.id,
+        direction: 'INCOMING' as const,
+        relationshipType: r.relationshipType,
+        displayRelationship: getInverseRelationshipLabel(
+          r.relationshipType,
+          r.customer.gender,
+        ),
+        relationshipDescription: r.relationshipDescription,
+        isPrimaryContact: r.isPrimaryContact,
+        isAuthorizedRepresentative: r.isAuthorizedRepresentative,
+        member: r.customer,
+      })),
+    ];
+
     return {
       ...customer,
+      accountRole,
+      familyMembers,
       tags: customer.tagAssignments.map((ta) => ({
         assignmentId: ta.id,
         assignedAt: ta.createdAt,
@@ -439,6 +577,9 @@ export class CustomersService {
             : {}),
           ...(dto.source !== undefined
             ? { source: dto.source?.trim() || null }
+            : {}),
+          ...(dto.careOfName !== undefined
+            ? { careOfName: dto.careOfName?.trim() || null }
             : {}),
           updatedById: context.userId,
         },

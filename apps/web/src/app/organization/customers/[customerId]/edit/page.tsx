@@ -71,6 +71,7 @@ function EditCustomerContent() {
             category: customer.category,
             customCategoryLabel: customer.customCategoryLabel ?? '',
             source: customer.source ?? 'WALK_IN',
+            careOfName: customer.careOfName ?? '',
           }}
           onSuccess={(id) => router.push(`/organization/customers/${id}`)}
         />

@@ -22,6 +22,7 @@ import {
   CUSTOMER_CATEGORIES,
   CUSTOMER_CONTACT_TYPES,
   CUSTOMER_GENDERS,
+  CUSTOMER_RELATIONSHIP_TYPES,
 } from '@optica/validators';
 
 export class CustomerAddressDto {
@@ -271,6 +272,17 @@ export class CreateCustomerDto {
   @MaxLength(80)
   source?: string;
 
+  @ApiPropertyOptional({ example: 'C/O Mohammed Sheikh' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  careOfName?: string;
+
+  @ApiPropertyOptional({ description: 'Optional primary account holder UUID' })
+  @IsOptional()
+  @IsUUID()
+  primaryAccountHolderId?: string;
+
   @ApiPropertyOptional({ type: CustomerAddressDto })
   @IsOptional()
   @ValidateNested()
@@ -378,6 +390,12 @@ export class UpdateCustomerDto {
   @IsString()
   @MaxLength(80)
   source?: string | null;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  careOfName?: string | null;
 }
 
 export class UpdateCustomerStatusDto {
@@ -665,6 +683,143 @@ export class MergeCustomerDto {
   @ApiProperty({ default: true })
   @IsBoolean()
   confirm!: boolean;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(255)
+  reason?: string;
+}
+
+export class LinkFamilyMemberDto {
+  @ApiProperty({ description: 'Existing customer UUID in same organization' })
+  @IsUUID()
+  relatedCustomerId!: string;
+
+  @ApiProperty({ enum: CUSTOMER_RELATIONSHIP_TYPES })
+  @IsIn(CUSTOMER_RELATIONSHIP_TYPES)
+  relationshipType!: (typeof CUSTOMER_RELATIONSHIP_TYPES)[number];
+
+  @ApiPropertyOptional({
+    description:
+      'Required free-text description when relationshipType is OTHER',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  relationshipDescription?: string;
+
+  @ApiPropertyOptional({ default: false })
+  @IsOptional()
+  @IsBoolean()
+  isPrimaryContact?: boolean;
+
+  @ApiPropertyOptional({ default: false })
+  @IsOptional()
+  @IsBoolean()
+  isAuthorizedRepresentative?: boolean;
+
+  @ApiPropertyOptional({ default: false })
+  @IsOptional()
+  @IsBoolean()
+  linkAsPrimaryAccountDependent?: boolean;
+}
+
+export class RegisterFamilyMemberDto {
+  @ApiProperty({ example: 'Ahmed' })
+  @IsString()
+  @MinLength(1)
+  @MaxLength(120)
+  firstName!: string;
+
+  @ApiPropertyOptional({ example: 'Sheikh' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  lastName?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsDateString()
+  dateOfBirth?: string;
+
+  @ApiPropertyOptional({ enum: CUSTOMER_GENDERS })
+  @IsOptional()
+  @IsIn(CUSTOMER_GENDERS)
+  gender?: (typeof CUSTOMER_GENDERS)[number];
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(30)
+  primaryPhone?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsEmail()
+  @MaxLength(320)
+  email?: string;
+
+  @ApiPropertyOptional({ example: 'Mohammed Sheikh' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  careOfName?: string;
+
+  @ApiPropertyOptional({ enum: CUSTOMER_CATEGORIES, default: 'FAMILY' })
+  @IsOptional()
+  @IsIn(CUSTOMER_CATEGORIES)
+  category?: (typeof CUSTOMER_CATEGORIES)[number];
+
+  @ApiProperty({ enum: CUSTOMER_RELATIONSHIP_TYPES })
+  @IsIn(CUSTOMER_RELATIONSHIP_TYPES)
+  relationshipType!: (typeof CUSTOMER_RELATIONSHIP_TYPES)[number];
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  relationshipDescription?: string;
+
+  @ApiPropertyOptional({ default: true })
+  @IsOptional()
+  @IsBoolean()
+  setAsPrimaryAccountDependent?: boolean;
+
+  @ApiPropertyOptional({ default: false })
+  @IsOptional()
+  @IsBoolean()
+  isPrimaryContact?: boolean;
+
+  @ApiPropertyOptional({ default: false })
+  @IsOptional()
+  @IsBoolean()
+  isAuthorizedRepresentative?: boolean;
+
+  @ApiPropertyOptional({ default: false })
+  @IsOptional()
+  @IsBoolean()
+  confirmDuplicate?: boolean;
+}
+
+export class UpdatePrimaryAccountHolderDto {
+  @ApiPropertyOptional({
+    nullable: true,
+    description:
+      'Target primary account holder UUID, or null to become an independent account holder',
+  })
+  @IsOptional()
+  @IsUUID()
+  primaryAccountHolderId?: string | null;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    description: 'Optional C/O name override or null to clear',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  careOfName?: string | null;
 
   @ApiPropertyOptional()
   @IsOptional()

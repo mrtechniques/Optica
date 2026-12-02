@@ -92,3 +92,14 @@
   5. Keep clinical `Patient` / prescription / medical data strictly out of CRM tables; future Clinic module links `Patient` to `Customer` via optional CRM relation.
   6. Neutralize leading spreadsheet formula characters (`=`, `+`, `-`, `@`, `\t`, `\r`) with a leading single quote during CSV export and exclude internal notes.
 - **Consequences**: Customers seamlessly visit multiple branches under one identity, concurrent creation cannot collide on customer numbers, spreadsheet export injection is neutralized, and future Clinic/POS modules have a clean integration boundary.
+
+## ADR-0011: Family Customer Relationships, C/O Tracking & Transaction Identity Separation (Module 04)
+- **Date**: 2026-12-03
+- **Status**: Accepted
+- **Context**: Optical retail and clinics serve households where a primary account holder (e.g., father) may register dependents (son, daughter, spouse), pay for or order eyewear for them, and later dependents visit independently or become primary account holders, while each person requires independent clinical prescriptions and eyewear history.
+- **Decision**:
+  1. Model explicit organization-scoped `CustomerRelationship` rows (`FATHER`, `MOTHER`, `SON`, `DAUGHTER`, `HUSBAND`, `WIFE`, `BROTHER`, `SISTER`, `GUARDIAN`, `DEPENDENT`, `OTHER` + `relationshipDescription`, `isPrimaryContact`, `isAuthorizedRepresentative`) alongside `Customer.careOfName` and optional `Customer.primaryAccountHolderId` in migration `0005_module04_family_co_relationships`.
+  2. Enforce `customer_id <> related_customer_id` at both PostgreSQL (`CHECK` constraints) and service levels, block duplicate forward/inverse relationships (`409`), allow multi-parent/spouse/guardian graphs without artificial single-parent caps, and block nested/circular primary account holder chains (`max depth = 1`).
+  3. Keep every family member as an independent `Customer` record with their own `CUS-xxxxxx` customer number so promoting a dependent to an independent account holder (`primaryAccountHolderId = null`) or deleting a relationship never deletes profiles or breaks history.
+  4. Never infer legal guardianship from `careOfName` or kinship alone, and keep future transaction roles (`accountHolder` / `payer` / `orderingPerson` vs `wearer` / `beneficiary` vs `patient` vs `guardian`) strictly separate.
+- **Consequences**: Search distinguishes primary account holders, family members, and independent customers seamlessly while keeping clinical prescriptions, purchases, and permissions strictly attributable to the right individual.

@@ -30,6 +30,7 @@ interface CustomerFormValues {
   category: (typeof CUSTOMER_CATEGORIES)[number];
   customCategoryLabel?: string;
   source?: string;
+  careOfName?: string;
   addressLine1?: string;
   addressLine2?: string;
   city?: string;
@@ -90,6 +91,7 @@ export function CustomerForm({
       category: defaultValues?.category ?? 'REGULAR',
       customCategoryLabel: defaultValues?.customCategoryLabel ?? '',
       source: defaultValues?.source ?? 'WALK_IN',
+      careOfName: defaultValues?.careOfName ?? '',
       addressLine1: defaultValues?.addressLine1 ?? '',
       addressLine2: defaultValues?.addressLine2 ?? '',
       city: defaultValues?.city ?? '',
@@ -129,6 +131,7 @@ export function CustomerForm({
       category: values.category,
       customCategoryLabel: values.customCategoryLabel?.trim() || undefined,
       source: values.source?.trim() || undefined,
+      careOfName: values.careOfName?.trim() || undefined,
       ...(hasAddress
         ? {
             address: {
@@ -415,6 +418,11 @@ export function CustomerForm({
             label="Date of Birth"
             type="date"
             {...register('dateOfBirth')}
+          />
+          <TextInput
+            label="C/O Name (Optional)"
+            placeholder="e.g. C/O Mohammed Sheikh (does not grant legal guardianship)"
+            {...register('careOfName')}
           />
         </div>
       </div>
