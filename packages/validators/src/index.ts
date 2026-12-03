@@ -16,3 +16,4 @@ export * from './organization';
 export * from './branch';
 export * from './role';
 export * from './customer';
+export * from './product-inventory';

@@ -65,3 +65,23 @@ SubscriptionPlan 1──* Subscription *──1 Organization 1──* ModuleActi
 - **Customer Ownership Model**: `Customer` records belong strictly to `Organization` (`organizationId`), never to a single `Branch`. `createdBranchId` records registration origin only without limiting visibility at sibling branches.
 - **Transaction-Safe Customer Numbers**: `CustomerNumberSequence` uses atomic PostgreSQL `INSERT ... ON CONFLICT ("organization_id") DO UPDATE ... RETURNING` to allocate `CUS-000001`-formatted identifiers safely under concurrent registrations.
 - **Logical Clinical & Transaction Identity Boundary**: `Customer` holds billing/CRM/family/C/O identity only. Clinical eye exams, refraction, prescriptions, and `Patient` identities live in the future Clinic module; future Sales, Orders, Appointments, and Prescriptions must separately reference `accountHolderCustomerId` / `payerCustomerId`, `orderingCustomerId`, `wearerCustomerId` / `beneficiaryCustomerId`, `patientId`, and explicit `guardianOrAuthorizedRepresentativeId` rather than conflating a payer/father's prescription or clinical history with a dependent/child.
+
+
+## Module 05 — Product Catalogue & Optical Inventory Schema (`0006_module05_catalog_inventory`)
+
+- **Organization-Shared Catalogue**:
+  - `CatalogSequence`: Concurrency-safe atomic numbering per organization (`PRD-000001`, `SKU-000001`, `TRF-000001`) via PostgreSQL `INSERT ... ON CONFLICT DO UPDATE`.
+  - `ProductCategory`: Hierarchical two-level (or nested via `parentId`) org-scoped categories with `productType` hint and configurable optical defaults (`seed-defaults`).
+  - `Manufacturer` & `Brand`: Organization-scoped optical manufacturers and brands (`Brand.manufacturerId` optional FK).
+  - `Product`: Core optical product record storing `productCode`, `productType` (`SPECTACLE_FRAME`, `OPHTHALMIC_LENS`, `CONTACT_LENS`, `SUNGLASSES`, `READING_GLASSES`, `ACCESSORY`, `OPTICAL_CARE`, `OTHER`), `inventoryUnit`, batch/expiry flags, optional Indian GST/HSN metadata (`hsnCode`, `gstRate`, `taxCategory`, `isPriceTaxInclusive`) without hardcoded statutory rates, warranty terms, and type-validated JSONB `specifications`.
+  - `ProductAttributeValue`: Indexed attribute triples for fast optical spec search/filtering.
+  - `ProductVariant`: Multi-variant sellable SKUs (`(organizationId, sku)` unique, optional barcode unique within org, JSONB attributes, decimal `purchaseCost`/`sellingPrice`/`retailPrice`/`wholesalePrice`/`mrp`).
+  - `BranchProductPrice`: Optional branch-level price override (`(branchId, variantId)` unique) preserving org-wide SKU identity while allowing branch pricing flexibility.
+  - `ProductImportJob`: Audited bulk CSV preview & confirmation tracking.
+- **Branch-Specific Optical Inventory & Transfers**:
+  - `BranchInventory`: One row per `(branchId, variantId)` storing `quantityOnHand`, `reservedQuantity`, `availableQuantity`, Weighted Average Cost (`averageUnitCost`, `totalValuation`), `minimumStock`, `reorderLevel`, and optional `maximumStock`. Backed by PostgreSQL `CHECK` constraints enforcing `quantity_on_hand >= 0`, `reserved_quantity >= 0`, and `available_quantity >= 0`.
+  - `InventoryBatch`: Lot/expiry tracking for contact lenses, solutions, and eye care consumables (`batchNumber`, `manufacturingDate`, `expiryDate`, `quantityReceived`, `quantityAvailable`, `status`), backed by non-negative `quantity_available >= 0` `CHECK` constraint.
+  - `InventoryMovement`: Immutable append-only ledger recording every quantity delta, pre/post quantities, unit cost, total cost, reference entity/number, reason, actor, and timestamp.
+  - `StockAdjustment`: Auditable manual increase, decrease, damage, expiry, opening stock, and physical count correction records linked to ledger movements.
+  - `StockTransfer` & `StockTransferItem`: Inter-branch stock transfer state machine (`DRAFT` → `PENDING_APPROVAL` → `APPROVED` → `DISPATCHED` → `PARTIALLY_RECEIVED` / `RECEIVED` / `CANCELLED`), with `CHECK (source_branch_id <> destination_branch_id)`, partial receipts, damaged/shortage tracking, and transfer cost carry-forward.
+- **Future Module Integration Boundaries**: `Sales & POS` deducts/reserves via `InventoryMovementService` + `BranchInventory`, `Purchases & Suppliers` posts `PURCHASE_RECEIPT` inbound WAC cost + batches, `Orders & Laboratories` links lab/spectacle lens fulfillment movements without direct balance mutation, and `Accounting & Finance` consumes valuation & cost-of-goods events without duplicating inter-branch transfers as revenue/expense.

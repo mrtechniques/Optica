@@ -3,6 +3,7 @@
 import { OPTICA_PERMISSIONS } from '@optica/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  Boxes,
   Building2,
   ChevronRight,
   GitBranch,
@@ -11,6 +12,7 @@ import {
   Loader2,
   LogOut,
   Menu,
+  Package,
   Settings,
   Shield,
   UserCheck,
@@ -160,6 +162,14 @@ export function WorkspaceShell({
     ctx?.isOwner ||
     ctx?.isSuperAdmin ||
     permissions.has(OPTICA_PERMISSIONS.CUSTOMERS_READ);
+  const canViewProducts =
+    ctx?.isOwner ||
+    ctx?.isSuperAdmin ||
+    permissions.has(OPTICA_PERMISSIONS.PRODUCTS_READ);
+  const canViewInventory =
+    ctx?.isOwner ||
+    ctx?.isSuperAdmin ||
+    permissions.has(OPTICA_PERMISSIONS.INVENTORY_READ);
 
   const navItems = [
     ...(canViewOrg
@@ -188,6 +198,26 @@ export function WorkspaceShell({
             label: 'Customers',
             href: '/organization/customers',
             icon: UserCheck,
+            exact: false,
+          },
+        ]
+      : []),
+    ...(canViewProducts
+      ? [
+          {
+            label: 'Products',
+            href: '/organization/products',
+            icon: Package,
+            exact: false,
+          },
+        ]
+      : []),
+    ...(canViewInventory
+      ? [
+          {
+            label: 'Inventory',
+            href: '/organization/inventory',
+            icon: Boxes,
             exact: false,
           },
         ]

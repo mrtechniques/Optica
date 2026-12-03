@@ -22,7 +22,9 @@ import { RolesModule } from './core/roles/roles.module';
 import { UsersModule } from './core/users/users.module';
 import { DatabaseModule } from './database/database.module';
 import { HealthModule } from './health/health.module';
+import { CatalogModule } from './modules/catalog/catalog.module';
 import { CustomersModule } from './modules/customers/customers.module';
+import { InventoryModule } from './modules/inventory/inventory.module';
 
 @Module({
   imports: [
@@ -44,6 +46,8 @@ import { CustomersModule } from './modules/customers/customers.module';
     RolesModule,
     UsersModule,
     CustomersModule,
+    CatalogModule,
+    InventoryModule,
     HealthModule,
   ],
   providers: [

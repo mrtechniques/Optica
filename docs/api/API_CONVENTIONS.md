@@ -109,6 +109,21 @@ All errors are caught by `AllExceptionsFilter` and formatted uniformly:
 - **Import, Export & Safe Merge**: `POST /api/v1/customers/import`, `GET /api/v1/customers/import/:jobId`, `POST /api/v1/customers/import/:jobId/confirm`, `GET /api/v1/customers/export` (formula-injection safe CSV excluding internal notes), `GET /api/v1/customers/:customerId/merge-preview`, `POST /api/v1/customers/:customerId/merge`.
 - **Family Relationships, Account Holder & C/O**: `GET /api/v1/customers/:customerId/family`, `POST /api/v1/customers/:customerId/family/link`, `POST /api/v1/customers/:customerId/family/register`, `PATCH /api/v1/customers/:customerId/primary-account-holder`, `DELETE /api/v1/customers/:customerId/family/:relationshipId`.
 
+## Module 05 Product Catalogue & Optical Inventory Endpoints
+
+- **Categories, Brands & Manufacturers**:
+  - `GET /api/v1/product-categories`, `POST /api/v1/product-categories/seed-defaults`, `POST /api/v1/product-categories`, `PATCH /api/v1/product-categories/:categoryId`
+  - `GET /api/v1/brands`, `POST /api/v1/brands`, `PATCH /api/v1/brands/:brandId`, `GET /api/v1/manufacturers`, `POST /api/v1/manufacturers`, `PATCH /api/v1/manufacturers/:manufacturerId`
+- **Products, Variants, Branch Pricing & CSV**:
+  - `GET /api/v1/products`, `GET /api/v1/products/search`, `POST /api/v1/products`, `GET /api/v1/products/:productId`, `PATCH /api/v1/products/:productId`, `PATCH /api/v1/products/:productId/status`
+  - `GET /api/v1/products/:productId/variants`, `POST /api/v1/products/:productId/variants`, `PATCH /api/v1/products/:productId/variants/:variantId`, `GET /api/v1/products/variants/:variantId`, `PUT /api/v1/products/variants/:variantId/branch-price`
+  - `POST /api/v1/products/import`, `GET /api/v1/products/import/:jobId`, `POST /api/v1/products/import/:jobId/confirm`, `GET /api/v1/products/export`
+- **Branch Inventory, Ledger, Batches, Transfers & Valuation**:
+  - `GET /api/v1/inventory`, `GET /api/v1/inventory/summary`, `GET /api/v1/inventory/:variantId`, `POST /api/v1/inventory/opening-stock`, `GET /api/v1/inventory/low-stock`, `GET /api/v1/inventory/valuation`
+  - `GET /api/v1/inventory/adjustments`, `POST /api/v1/inventory/adjustments`, `GET /api/v1/inventory/movements`
+  - `GET /api/v1/inventory/batches`, `POST /api/v1/inventory/batches`, `GET /api/v1/inventory/expiring`
+  - `GET /api/v1/inventory/transfers`, `POST /api/v1/inventory/transfers`, `GET /api/v1/inventory/transfers/:transferId`, `PATCH /api/v1/inventory/transfers/:transferId`, `POST /api/v1/inventory/transfers/:transferId/submit`, `POST /api/v1/inventory/transfers/:transferId/approve`, `POST /api/v1/inventory/transfers/:transferId/dispatch`, `POST /api/v1/inventory/transfers/:transferId/receive`, `POST /api/v1/inventory/transfers/:transferId/cancel`
+
 ## Cookie & CORS Security Conventions
 
 - Browser auth tokens are issued as `HttpOnly` cookies (`optica_access_token`, `optica_refresh_token`) alongside explicit CORS origin allowlisting (`CORS_ORIGINS`, `credentials: true`).

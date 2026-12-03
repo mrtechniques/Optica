@@ -103,3 +103,26 @@
   3. Keep every family member as an independent `Customer` record with their own `CUS-xxxxxx` customer number so promoting a dependent to an independent account holder (`primaryAccountHolderId = null`) or deleting a relationship never deletes profiles or breaks history.
   4. Never infer legal guardianship from `careOfName` or kinship alone, and keep future transaction roles (`accountHolder` / `payer` / `orderingPerson` vs `wearer` / `beneficiary` vs `patient` vs `guardian`) strictly separate.
 - **Consequences**: Search distinguishes primary account holders, family members, and independent customers seamlessly while keeping clinical prescriptions, purchases, and permissions strictly attributable to the right individual.
+
+
+---
+
+## ADR-0011: Organization-Wide Optical Product Catalogue with Type-Specific Specification Validation & Configurable GST/HSN
+- **Status**: Accepted (Module 05)
+- **Context**: Multi-branch optical businesses sell frames, ophthalmic lenses, contact lenses, sunglasses, reading glasses, solutions, and accessories across all branches under shared brand and SKU identities while sometimes applying branch-specific retail prices and Indian GST/HSN rules.
+- **Decision**:
+  - Model `ProductCategory`, `Manufacturer`, `Brand`, `Product`, and `ProductVariant` under `Organization`, using `BranchProductPrice` overrides indexed by `(branchId, variantId)` when a branch deviates from base variant pricing.
+  - Validate optical `specifications` JSON strictly by `productType` in `@optica/validators`, mirroring key attributes into `ProductAttributeValue`.
+  - Keep `hsnCode`, `gstRate`, `taxCategory`, and `isPriceTaxInclusive` optional and configurable without hardcoding statutory GST slabs.
+- **Consequences**: Catalog updates propagate across all authorized branches immediately without duplicate SKUs, and downstream GST invoicing receives accurate configurable tax metadata.
+
+---
+
+## ADR-0012: Branch-Scoped Optical Inventory with PostgreSQL Row Locks, Immutable Movement Ledger, Weighted Average Cost Valuation, and Batch Expiry Safety
+- **Status**: Accepted (Module 05)
+- **Context**: Concurrent retail adjustments, inter-branch transfers, and future POS/GRN operations require strict race safety, exact valuation, batch expiry enforcement, and auditability across branches.
+- **Decision**:
+  - Funnel all stock mutations through `InventoryMovementService.applyStockMutation` inside PostgreSQL transactions using `INSERT ... ON CONFLICT DO NOTHING` followed by `SELECT ... FOR UPDATE` on `branch_inventories` and `inventory_batches`, paired with database `CHECK` constraints prohibiting negative quantities.
+  - Compute Weighted Average Cost (`averageUnitCost`, `totalValuation`) with `Prisma.Decimal` on every inbound costed receipt/adjustment and record immutable `InventoryMovement` rows for every delta.
+  - Reject saleable outbound issues or transfer submissions/dispatches referencing `EXPIRED` batches while permitting explicit `EXPIRY` write-offs, and enforce strict destination-branch authorization plus single-receipt limits on `StockTransfer`.
+- **Consequences**: Inventory balances cannot drift under concurrent requests, expired consumables cannot leave via normal sales/transfers, and inter-branch movements stay reconciled between source and destination branches without distorting financial revenue.
