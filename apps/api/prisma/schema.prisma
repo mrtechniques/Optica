@@ -143,6 +143,7 @@ enum TaxCategory {
 enum MovementType {
   OPENING_STOCK
   PURCHASE_RECEIPT
+  PURCHASE_RETURN
   SALE
   SALE_RETURN
   STOCK_ADJUSTMENT
@@ -187,6 +188,89 @@ enum ProductImportStatus {
   FAILED
 }
 
+enum SupplierType {
+  MANUFACTURER
+  DISTRIBUTOR
+  WHOLESALER
+  IMPORTER
+  SERVICE_PROVIDER
+  OTHER
+}
+
+enum SupplierStatus {
+  ACTIVE
+  INACTIVE
+  BLOCKED
+}
+
+enum SupplierAddressType {
+  REGISTERED
+  BILLING
+  SHIPPING
+  WAREHOUSE
+  OTHER
+}
+
+enum PurchaseOrderStatus {
+  DRAFT
+  PENDING_APPROVAL
+  APPROVED
+  PARTIALLY_RECEIVED
+  FULLY_RECEIVED
+  REJECTED
+  CANCELLED
+  CLOSED
+}
+
+enum PurchaseOrderApprovalAction {
+  SUBMITTED
+  APPROVED
+  REJECTED
+  REOPENED
+  CANCELLED
+}
+
+enum GrnStatus {
+  DRAFT
+  PENDING_INSPECTION
+  ACCEPTED
+  PARTIALLY_ACCEPTED
+  REJECTED
+  CANCELLED
+}
+
+enum PurchaseReturnStatus {
+  DRAFT
+  PENDING_APPROVAL
+  APPROVED
+  DISPATCHED
+  CONFIRMED_BY_SUPPLIER
+  REJECTED
+  CANCELLED
+}
+
+enum PurchaseReturnCondition {
+  DAMAGED
+  DEFECTIVE
+  WRONG_ITEM
+  EXCESS_QUANTITY
+  EXPIRED
+  OTHER
+}
+
+enum SupplierInvoiceStatus {
+  RECORDED
+  VERIFIED
+  DISPUTED
+  CANCELLED
+}
+
+enum AccountingExportStatus {
+  NOT_EXPORTED
+  READY_FOR_POSTING
+  POSTED
+}
+
 model User {
   id              String     @id @default(uuid()) @db.Uuid
   email           String     @unique @db.VarChar(320)
@@ -203,33 +287,45 @@ model User {
   updatedAt       DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt       DateTime?  @map("deleted_at") @db.Timestamptz(6)
 
-  memberships             OrganizationMembership[]
-  ownedOrganizations      OrganizationOwner[]
-  userBranches            UserBranch[]
-  userRoles               UserRole[]
-  sessions                UserSession[]
-  passwordResetTokens     PasswordResetToken[]
-  emailVerificationTokens EmailVerificationToken[]
-  sentInvitations         OrganizationInvitation[] @relation("InvitedByUser")
-  managedBranches         Branch[]                 @relation("BranchManager")
-  createdRoles            Role[]                   @relation("RoleCreatedBy")
-  loginHistory            LoginHistory[]
-  auditLogs               AuditLog[]               @relation("AuditActor")
-  createdCustomers        Customer[]               @relation("CustomerCreatedBy")
-  updatedCustomers        Customer[]               @relation("CustomerUpdatedBy")
-  authoredCustomerNotes   CustomerNote[]           @relation("CustomerNoteAuthor")
-  customerInteractions    CustomerInteraction[]    @relation("CustomerInteractionActor")
-  customerConsentUpdates       CustomerConsentHistory[] @relation("ConsentUpdatedBy")
-  customerImportJobs           CustomerImportJob[]      @relation("CustomerImportCreatedBy")
-  createdCustomerRelationships CustomerRelationship[]   @relation("CustomerRelationshipCreatedBy")
-  inventoryMovements           InventoryMovement[]      @relation("InventoryMovementActor")
-  stockAdjustments             StockAdjustment[]        @relation("StockAdjustmentActor")
-  requestedTransfers           StockTransfer[]          @relation("StockTransferRequestedBy")
-  approvedTransfers            StockTransfer[]          @relation("StockTransferApprovedBy")
-  dispatchedTransfers          StockTransfer[]          @relation("StockTransferDispatchedBy")
-  receivedTransfers            StockTransfer[]          @relation("StockTransferReceivedBy")
-  cancelledTransfers           StockTransfer[]          @relation("StockTransferCancelledBy")
-  productImportJobs            ProductImportJob[]       @relation("ProductImportCreatedBy")
+  memberships                  OrganizationMembership[]
+  ownedOrganizations           OrganizationOwner[]
+  userBranches                 UserBranch[]
+  userRoles                    UserRole[]
+  sessions                     UserSession[]
+  passwordResetTokens          PasswordResetToken[]
+  emailVerificationTokens      EmailVerificationToken[]
+  sentInvitations              OrganizationInvitation[]       @relation("InvitedByUser")
+  managedBranches              Branch[]                       @relation("BranchManager")
+  createdRoles                 Role[]                         @relation("RoleCreatedBy")
+  loginHistory                 LoginHistory[]
+  auditLogs                    AuditLog[]                     @relation("AuditActor")
+  createdCustomers             Customer[]                     @relation("CustomerCreatedBy")
+  updatedCustomers             Customer[]                     @relation("CustomerUpdatedBy")
+  authoredCustomerNotes        CustomerNote[]                 @relation("CustomerNoteAuthor")
+  customerInteractions         CustomerInteraction[]          @relation("CustomerInteractionActor")
+  customerConsentUpdates       CustomerConsentHistory[]       @relation("ConsentUpdatedBy")
+  customerImportJobs           CustomerImportJob[]            @relation("CustomerImportCreatedBy")
+  createdCustomerRelationships CustomerRelationship[]         @relation("CustomerRelationshipCreatedBy")
+  inventoryMovements           InventoryMovement[]            @relation("InventoryMovementActor")
+  stockAdjustments             StockAdjustment[]              @relation("StockAdjustmentActor")
+  requestedTransfers           StockTransfer[]                @relation("StockTransferRequestedBy")
+  approvedTransfers            StockTransfer[]                @relation("StockTransferApprovedBy")
+  dispatchedTransfers          StockTransfer[]                @relation("StockTransferDispatchedBy")
+  receivedTransfers            StockTransfer[]                @relation("StockTransferReceivedBy")
+  cancelledTransfers           StockTransfer[]                @relation("StockTransferCancelledBy")
+  productImportJobs            ProductImportJob[]             @relation("ProductImportCreatedBy")
+  requestedPurchaseOrders      PurchaseOrder[]                @relation("PurchaseOrderRequestedBy")
+  approvedPurchaseOrders       PurchaseOrder[]                @relation("PurchaseOrderApprovedBy")
+  rejectedPurchaseOrders       PurchaseOrder[]                @relation("PurchaseOrderRejectedBy")
+  poApprovalActions            PurchaseOrderApprovalHistory[] @relation("PoApprovalActor")
+  receivedGrns                 GoodsReceivedNote[]            @relation("GrnReceivedBy")
+  inspectedGrns                GoodsReceivedNote[]            @relation("GrnInspectedBy")
+  acceptedGrns                 GoodsReceivedNote[]            @relation("GrnAcceptedBy")
+  createdPurchaseReturns       PurchaseReturn[]               @relation("PurchaseReturnCreatedBy")
+  approvedPurchaseReturns      PurchaseReturn[]               @relation("PurchaseReturnApprovedBy")
+  dispatchedPurchaseReturns    PurchaseReturn[]               @relation("PurchaseReturnDispatchedBy")
+  createdSupplierInvoices      SupplierInvoice[]              @relation("SupplierInvoiceCreatedBy")
+  verifiedSupplierInvoices     SupplierInvoice[]              @relation("SupplierInvoiceVerifiedBy")
 
   @@index([status])
   @@map("users")
@@ -260,48 +356,62 @@ model Organization {
   currencyCode            String             @default("INR") @map("currency_code") @db.VarChar(3)
   timezone                String             @default("Asia/Kolkata") @db.VarChar(64)
   financialYearStartMonth Int                @default(4) @map("financial_year_start_month")
+  allowPoSelfApproval     Boolean            @default(false) @map("allow_po_self_approval")
   status                  OrganizationStatus @default(ACTIVE)
   createdAt               DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt               DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt               DateTime?          @map("deleted_at") @db.Timestamptz(6)
 
-  defaultBranch     Branch?                  @relation("OrganizationDefaultBranch", fields: [defaultBranchId], references: [id], onDelete: SetNull)
-  memberships       OrganizationMembership[]
-  owners            OrganizationOwner[]
-  branches          Branch[]
-  userBranches      UserBranch[]
-  roles             Role[]
-  userRoles         UserRole[]
-  subscription      Subscription?
-  moduleActivations        ModuleActivation[]
-  invitations              OrganizationInvitation[]
-  auditLogs                AuditLog[]
-  customers                Customer[]
-  customerNumberSequence   CustomerNumberSequence?
-  customerContacts         CustomerContact[]
-  customerAddresses        CustomerAddress[]
-  customerTags             CustomerTag[]
-  customerTagAssignments   CustomerTagAssignment[]
-  customerNotes            CustomerNote[]
-  customerInteractions     CustomerInteraction[]
-  customerConsents         CustomerConsent[]
-  customerConsentHistory   CustomerConsentHistory[]
-  customerImportJobs       CustomerImportJob[]
-  customerRelationships    CustomerRelationship[]
-  catalogSequences         CatalogSequence[]
-  productCategories        ProductCategory[]
-  manufacturers            Manufacturer[]
-  brands                   Brand[]
-  products                 Product[]
-  productAttributes        ProductAttributeValue[]
-  productVariants          ProductVariant[]
-  branchProductPrices      BranchProductPrice[]
-  branchInventories        BranchInventory[]
-  inventoryBatches         InventoryBatch[]
-  inventoryMovements       InventoryMovement[]
-  stockAdjustments         StockAdjustment[]
-  stockTransfers           StockTransfer[]
-  productImportJobs        ProductImportJob[]
+  defaultBranch           Branch?                        @relation("OrganizationDefaultBranch", fields: [defaultBranchId], references: [id], onDelete: SetNull)
+  memberships             OrganizationMembership[]
+  owners                  OrganizationOwner[]
+  branches                Branch[]
+  userBranches            UserBranch[]
+  roles                   Role[]
+  userRoles               UserRole[]
+  subscription            Subscription?
+  moduleActivations       ModuleActivation[]
+  invitations             OrganizationInvitation[]
+  auditLogs               AuditLog[]
+  customers               Customer[]
+  customerNumberSequence  CustomerNumberSequence?
+  customerContacts        CustomerContact[]
+  customerAddresses       CustomerAddress[]
+  customerTags            CustomerTag[]
+  customerTagAssignments  CustomerTagAssignment[]
+  customerNotes           CustomerNote[]
+  customerInteractions    CustomerInteraction[]
+  customerConsents        CustomerConsent[]
+  customerConsentHistory  CustomerConsentHistory[]
+  customerImportJobs      CustomerImportJob[]
+  customerRelationships   CustomerRelationship[]
+  catalogSequences        CatalogSequence[]
+  productCategories       ProductCategory[]
+  manufacturers           Manufacturer[]
+  brands                  Brand[]
+  products                Product[]
+  productAttributes       ProductAttributeValue[]
+  productVariants         ProductVariant[]
+  branchProductPrices     BranchProductPrice[]
+  branchInventories       BranchInventory[]
+  inventoryBatches        InventoryBatch[]
+  inventoryMovements      InventoryMovement[]
+  stockAdjustments        StockAdjustment[]
+  stockTransfers          StockTransfer[]
+  productImportJobs       ProductImportJob[]
+  suppliers               Supplier[]
+  supplierContacts        SupplierContact[]
+  supplierAddresses       SupplierAddress[]
+  supplierProductMappings SupplierProductMapping[]
+  supplierDocuments       SupplierDocument[]
+  purchaseOrders          PurchaseOrder[]
+  purchaseOrderItems      PurchaseOrderItem[]
+  poApprovalHistory       PurchaseOrderApprovalHistory[]
+  goodsReceivedNotes      GoodsReceivedNote[]
+  goodsReceivedNoteItems  GoodsReceivedNoteItem[]
+  purchaseReturns         PurchaseReturn[]
+  purchaseReturnItems     PurchaseReturnItem[]
+  supplierInvoices        SupplierInvoice[]
 
   @@index([status])
   @@map("organizations")
@@ -391,6 +501,10 @@ model Branch {
   stockAdjustments        StockAdjustment[]
   outgoingTransfers       StockTransfer[]          @relation("TransferSourceBranch")
   incomingTransfers       StockTransfer[]          @relation("TransferDestinationBranch")
+  purchaseOrders          PurchaseOrder[]
+  goodsReceivedNotes      GoodsReceivedNote[]
+  purchaseReturns         PurchaseReturn[]
+  supplierInvoices        SupplierInvoice[]
 
   @@unique([organizationId, code])
   @@index([organizationId, isActive])
@@ -698,23 +812,23 @@ model Customer {
   updatedAt                  DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt                  DateTime?        @map("deleted_at") @db.Timestamptz(6)
 
-  organization       Organization             @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  createdBranch      Branch?                  @relation("CustomerCreatedBranch", fields: [createdBranchId], references: [id], onDelete: SetNull)
-  createdBy          User?                    @relation("CustomerCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
-  updatedBy          User?                    @relation("CustomerUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
-  mergedIntoCustomer    Customer?                @relation("CustomerMergedInto", fields: [mergedIntoCustomerId], references: [id], onDelete: SetNull)
-  mergedCustomers       Customer[]               @relation("CustomerMergedInto")
-  primaryAccountHolder  Customer?                @relation("CustomerPrimaryAccountHolder", fields: [primaryAccountHolderId], references: [id], onDelete: SetNull)
-  accountDependents     Customer[]               @relation("CustomerPrimaryAccountHolder")
-  relationshipsFrom     CustomerRelationship[]   @relation("CustomerRelationshipSource")
-  relationshipsTo       CustomerRelationship[]   @relation("CustomerRelationshipTarget")
-  contacts              CustomerContact[]
-  addresses          CustomerAddress[]
-  tagAssignments     CustomerTagAssignment[]
-  notes              CustomerNote[]
-  interactions       CustomerInteraction[]
-  consent            CustomerConsent?
-  consentHistory     CustomerConsentHistory[]
+  organization         Organization             @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  createdBranch        Branch?                  @relation("CustomerCreatedBranch", fields: [createdBranchId], references: [id], onDelete: SetNull)
+  createdBy            User?                    @relation("CustomerCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedBy            User?                    @relation("CustomerUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+  mergedIntoCustomer   Customer?                @relation("CustomerMergedInto", fields: [mergedIntoCustomerId], references: [id], onDelete: SetNull)
+  mergedCustomers      Customer[]               @relation("CustomerMergedInto")
+  primaryAccountHolder Customer?                @relation("CustomerPrimaryAccountHolder", fields: [primaryAccountHolderId], references: [id], onDelete: SetNull)
+  accountDependents    Customer[]               @relation("CustomerPrimaryAccountHolder")
+  relationshipsFrom    CustomerRelationship[]   @relation("CustomerRelationshipSource")
+  relationshipsTo      CustomerRelationship[]   @relation("CustomerRelationshipTarget")
+  contacts             CustomerContact[]
+  addresses            CustomerAddress[]
+  tagAssignments       CustomerTagAssignment[]
+  notes                CustomerNote[]
+  interactions         CustomerInteraction[]
+  consent              CustomerConsent?
+  consentHistory       CustomerConsentHistory[]
 
   @@unique([organizationId, customerNumber])
   @@index([organizationId, status, createdAt])
@@ -904,25 +1018,25 @@ model CustomerConsentHistory {
 }
 
 model CustomerImportJob {
-  id            String               @id @default(uuid()) @db.Uuid
-  organizationId String              @map("organization_id") @db.Uuid
-  branchId      String?              @map("branch_id") @db.Uuid
-  createdById   String?              @map("created_by_id") @db.Uuid
-  fileName      String               @map("file_name") @db.VarChar(255)
-  status        CustomerImportStatus @default(PREVIEW)
-  totalRows     Int                  @default(0) @map("total_rows")
-  validRows     Int                  @default(0) @map("valid_rows")
-  duplicateRows Int                  @default(0) @map("duplicate_rows")
-  errorRows     Int                  @default(0) @map("error_rows")
-  importedRows  Int                  @default(0) @map("imported_rows")
-  skippedRows   Int                  @default(0) @map("skipped_rows")
-  columnMapping Json?                @map("column_mapping")
-  summary       Json?
-  errorReport   Json?                @map("error_report")
-  previewRows   Json?                @map("preview_rows")
-  createdAt     DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
-  completedAt   DateTime?            @map("completed_at") @db.Timestamptz(6)
-  updatedAt     DateTime             @updatedAt @map("updated_at") @db.Timestamptz(6)
+  id             String               @id @default(uuid()) @db.Uuid
+  organizationId String               @map("organization_id") @db.Uuid
+  branchId       String?              @map("branch_id") @db.Uuid
+  createdById    String?              @map("created_by_id") @db.Uuid
+  fileName       String               @map("file_name") @db.VarChar(255)
+  status         CustomerImportStatus @default(PREVIEW)
+  totalRows      Int                  @default(0) @map("total_rows")
+  validRows      Int                  @default(0) @map("valid_rows")
+  duplicateRows  Int                  @default(0) @map("duplicate_rows")
+  errorRows      Int                  @default(0) @map("error_rows")
+  importedRows   Int                  @default(0) @map("imported_rows")
+  skippedRows    Int                  @default(0) @map("skipped_rows")
+  columnMapping  Json?                @map("column_mapping")
+  summary        Json?
+  errorReport    Json?                @map("error_report")
+  previewRows    Json?                @map("preview_rows")
+  createdAt      DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  completedAt    DateTime?            @map("completed_at") @db.Timestamptz(6)
+  updatedAt      DateTime             @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   branch       Branch?      @relation(fields: [branchId], references: [id], onDelete: SetNull)
@@ -1073,13 +1187,17 @@ model Product {
   updatedAt              DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt              DateTime?     @map("deleted_at") @db.Timestamptz(6)
 
-  organization    Organization            @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  category        ProductCategory?        @relation("ProductCategoryRel", fields: [categoryId], references: [id], onDelete: SetNull)
-  subcategory     ProductCategory?        @relation("ProductSubcategoryRel", fields: [subcategoryId], references: [id], onDelete: SetNull)
-  brand           Brand?                  @relation(fields: [brandId], references: [id], onDelete: SetNull)
-  manufacturer    Manufacturer?           @relation(fields: [manufacturerId], references: [id], onDelete: SetNull)
-  attributeValues ProductAttributeValue[]
-  variants        ProductVariant[]
+  organization     Organization             @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  category         ProductCategory?         @relation("ProductCategoryRel", fields: [categoryId], references: [id], onDelete: SetNull)
+  subcategory      ProductCategory?         @relation("ProductSubcategoryRel", fields: [subcategoryId], references: [id], onDelete: SetNull)
+  brand            Brand?                   @relation(fields: [brandId], references: [id], onDelete: SetNull)
+  manufacturer     Manufacturer?            @relation(fields: [manufacturerId], references: [id], onDelete: SetNull)
+  attributeValues  ProductAttributeValue[]
+  variants         ProductVariant[]
+  supplierMappings SupplierProductMapping[]
+  poItems          PurchaseOrderItem[]
+  grnItems         GoodsReceivedNoteItem[]
+  returnItems      PurchaseReturnItem[]
 
   @@unique([organizationId, productCode])
   @@index([organizationId, productType, isActive])
@@ -1125,14 +1243,18 @@ model ProductVariant {
   updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt      DateTime? @map("deleted_at") @db.Timestamptz(6)
 
-  organization   Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  product        Product              @relation(fields: [productId], references: [id], onDelete: Cascade)
-  branchPrices   BranchProductPrice[]
-  inventories    BranchInventory[]
-  batches        InventoryBatch[]
-  movements      InventoryMovement[]
-  adjustments    StockAdjustment[]
-  transferItems  StockTransferItem[]
+  organization     Organization             @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  product          Product                  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  branchPrices     BranchProductPrice[]
+  inventories      BranchInventory[]
+  batches          InventoryBatch[]
+  movements        InventoryMovement[]
+  adjustments      StockAdjustment[]
+  transferItems    StockTransferItem[]
+  supplierMappings SupplierProductMapping[]
+  poItems          PurchaseOrderItem[]
+  grnItems         GoodsReceivedNoteItem[]
+  returnItems      PurchaseReturnItem[]
 
   @@unique([organizationId, sku])
   @@index([organizationId, barcode])
@@ -1207,12 +1329,14 @@ model InventoryBatch {
   createdAt            DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt            DateTime    @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  organization  Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  branch        Branch              @relation(fields: [branchId], references: [id], onDelete: Cascade)
-  variant       ProductVariant      @relation(fields: [variantId], references: [id], onDelete: Cascade)
+  organization  Organization            @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  branch        Branch                  @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  variant       ProductVariant          @relation(fields: [variantId], references: [id], onDelete: Cascade)
   movements     InventoryMovement[]
   adjustments   StockAdjustment[]
   transferItems StockTransferItem[]
+  grnItems      GoodsReceivedNoteItem[]
+  returnItems   PurchaseReturnItem[]
 
   @@unique([branchId, variantId, batchNumber])
   @@index([organizationId, branchId, expiryDate])
@@ -1319,17 +1443,17 @@ model StockTransfer {
 }
 
 model StockTransferItem {
-  id                String          @id @default(uuid()) @db.Uuid
-  transferId        String          @map("transfer_id") @db.Uuid
-  variantId         String          @map("variant_id") @db.Uuid
-  batchId           String?         @map("batch_id") @db.Uuid
-  requestedQuantity Decimal         @map("requested_quantity") @db.Decimal(14, 3)
-  dispatchedQuantity Decimal        @default(0) @map("dispatched_quantity") @db.Decimal(14, 3)
-  receivedQuantity  Decimal         @default(0) @map("received_quantity") @db.Decimal(14, 3)
-  damagedQuantity   Decimal         @default(0) @map("damaged_quantity") @db.Decimal(14, 3)
-  shortageQuantity  Decimal         @default(0) @map("shortage_quantity") @db.Decimal(14, 3)
-  unitCost          Decimal         @default(0) @map("unit_cost") @db.Decimal(14, 2)
-  notes             String?         @db.VarChar(500)
+  id                 String  @id @default(uuid()) @db.Uuid
+  transferId         String  @map("transfer_id") @db.Uuid
+  variantId          String  @map("variant_id") @db.Uuid
+  batchId            String? @map("batch_id") @db.Uuid
+  requestedQuantity  Decimal @map("requested_quantity") @db.Decimal(14, 3)
+  dispatchedQuantity Decimal @default(0) @map("dispatched_quantity") @db.Decimal(14, 3)
+  receivedQuantity   Decimal @default(0) @map("received_quantity") @db.Decimal(14, 3)
+  damagedQuantity    Decimal @default(0) @map("damaged_quantity") @db.Decimal(14, 3)
+  shortageQuantity   Decimal @default(0) @map("shortage_quantity") @db.Decimal(14, 3)
+  unitCost           Decimal @default(0) @map("unit_cost") @db.Decimal(14, 2)
+  notes              String? @db.VarChar(500)
 
   transfer StockTransfer   @relation(fields: [transferId], references: [id], onDelete: Cascade)
   variant  ProductVariant  @relation(fields: [variantId], references: [id], onDelete: Restrict)
@@ -1364,4 +1488,459 @@ model ProductImportJob {
 
   @@index([organizationId, createdAt])
   @@map("product_import_jobs")
+}
+
+model Supplier {
+  id                         String         @id @default(uuid()) @db.Uuid
+  organizationId             String         @map("organization_id") @db.Uuid
+  supplierCode               String         @map("supplier_code") @db.VarChar(60)
+  supplierName               String         @map("supplier_name") @db.VarChar(200)
+  legalName                  String?        @map("legal_name") @db.VarChar(250)
+  displayName                String?        @map("display_name") @db.VarChar(200)
+  supplierType               SupplierType   @default(DISTRIBUTOR) @map("supplier_type")
+  primaryContactName         String?        @map("primary_contact_name") @db.VarChar(160)
+  email                      String?        @db.VarChar(320)
+  phone                      String?        @db.VarChar(30)
+  alternatePhone             String?        @map("alternate_phone") @db.VarChar(30)
+  website                    String?        @db.VarChar(255)
+  gstin                      String?        @db.VarChar(20)
+  pan                        String?        @db.VarChar(20)
+  businessRegistrationNumber String?        @map("business_registration_number") @db.VarChar(100)
+  billingAddress             String?        @map("billing_address") @db.VarChar(500)
+  shippingAddress            String?        @map("shipping_address") @db.VarChar(500)
+  city                       String?        @db.VarChar(100)
+  state                      String?        @db.VarChar(100)
+  stateCode                  String?        @map("state_code") @db.VarChar(4)
+  pincode                    String?        @db.VarChar(20)
+  country                    String         @default("India") @db.VarChar(80)
+  paymentTermsDays           Int            @default(30) @map("payment_terms_days")
+  creditLimit                Decimal?       @map("credit_limit") @db.Decimal(16, 2)
+  openingBalance             Decimal        @default(0) @map("opening_balance") @db.Decimal(16, 2)
+  notes                      String?        @db.Text
+  status                     SupplierStatus @default(ACTIVE)
+  blockedReason              String?        @map("blocked_reason") @db.VarChar(500)
+  blockedAt                  DateTime?      @map("blocked_at") @db.Timestamptz(6)
+  blockedById                String?        @map("blocked_by_id") @db.Uuid
+  createdById                String?        @map("created_by_id") @db.Uuid
+  updatedById                String?        @map("updated_by_id") @db.Uuid
+  createdAt                  DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                  DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt                  DateTime?      @map("deleted_at") @db.Timestamptz(6)
+
+  organization       Organization             @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  contacts           SupplierContact[]
+  addresses          SupplierAddress[]
+  productMappings    SupplierProductMapping[]
+  documents          SupplierDocument[]
+  purchaseOrders     PurchaseOrder[]
+  goodsReceivedNotes GoodsReceivedNote[]
+  purchaseReturns    PurchaseReturn[]
+  supplierInvoices   SupplierInvoice[]
+
+  @@unique([organizationId, supplierCode])
+  @@index([organizationId, status])
+  @@index([organizationId, supplierType])
+  @@index([organizationId, gstin])
+  @@index([organizationId, supplierName])
+  @@map("suppliers")
+}
+
+model SupplierContact {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  supplierId     String   @map("supplier_id") @db.Uuid
+  name           String   @db.VarChar(160)
+  designation    String?  @db.VarChar(120)
+  email          String?  @db.VarChar(320)
+  phone          String?  @db.VarChar(30)
+  alternatePhone String?  @map("alternate_phone") @db.VarChar(30)
+  isPrimary      Boolean  @default(false) @map("is_primary")
+  notes          String?  @db.VarChar(500)
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  supplier     Supplier     @relation(fields: [supplierId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, supplierId])
+  @@map("supplier_contacts")
+}
+
+model SupplierAddress {
+  id             String              @id @default(uuid()) @db.Uuid
+  organizationId String              @map("organization_id") @db.Uuid
+  supplierId     String              @map("supplier_id") @db.Uuid
+  addressType    SupplierAddressType @default(BILLING) @map("address_type")
+  addressLine1   String              @map("address_line1") @db.VarChar(255)
+  addressLine2   String?             @map("address_line2") @db.VarChar(255)
+  city           String              @db.VarChar(100)
+  district       String?             @db.VarChar(100)
+  state          String              @db.VarChar(100)
+  stateCode      String?             @map("state_code") @db.VarChar(4)
+  pincode        String              @db.VarChar(20)
+  country        String              @default("India") @db.VarChar(80)
+  isDefault      Boolean             @default(false) @map("is_default")
+  createdAt      DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  supplier     Supplier     @relation(fields: [supplierId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, supplierId])
+  @@map("supplier_addresses")
+}
+
+model SupplierProductMapping {
+  id                    String        @id @default(uuid()) @db.Uuid
+  organizationId        String        @map("organization_id") @db.Uuid
+  supplierId            String        @map("supplier_id") @db.Uuid
+  productId             String        @map("product_id") @db.Uuid
+  productVariantId      String?       @map("product_variant_id") @db.Uuid
+  supplierProductCode   String        @map("supplier_product_code") @db.VarChar(100)
+  supplierProductName   String?       @map("supplier_product_name") @db.VarChar(240)
+  supplierBarcode       String?       @map("supplier_barcode") @db.VarChar(100)
+  purchaseUnit          InventoryUnit @default(PIECE) @map("purchase_unit")
+  unitConversionFactor  Decimal       @default(1) @map("unit_conversion_factor") @db.Decimal(14, 4)
+  minimumOrderQuantity  Decimal       @default(1) @map("minimum_order_quantity") @db.Decimal(14, 3)
+  lastPurchasePrice     Decimal?      @map("last_purchase_price") @db.Decimal(14, 2)
+  standardPurchasePrice Decimal?      @map("standard_purchase_price") @db.Decimal(14, 2)
+  leadTimeDays          Int?          @map("lead_time_days")
+  isPreferred           Boolean       @default(false) @map("is_preferred")
+  isActive              Boolean       @default(true) @map("is_active")
+  createdAt             DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt             DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization       Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  supplier           Supplier            @relation(fields: [supplierId], references: [id], onDelete: Cascade)
+  product            Product             @relation(fields: [productId], references: [id], onDelete: Restrict)
+  productVariant     ProductVariant?     @relation(fields: [productVariantId], references: [id], onDelete: Restrict)
+  purchaseOrderItems PurchaseOrderItem[]
+
+  @@unique([supplierId, productVariantId])
+  @@unique([supplierId, supplierProductCode])
+  @@index([organizationId, supplierId])
+  @@index([organizationId, productId, productVariantId])
+  @@map("supplier_product_mappings")
+}
+
+model SupplierDocument {
+  id                String   @id @default(uuid()) @db.Uuid
+  organizationId    String   @map("organization_id") @db.Uuid
+  supplierId        String   @map("supplier_id") @db.Uuid
+  title             String   @db.VarChar(200)
+  documentType      String   @map("document_type") @db.VarChar(80)
+  documentReference String   @map("document_reference") @db.VarChar(200)
+  externalUrl       String?  @map("external_url") @db.VarChar(500)
+  notes             String?  @db.VarChar(500)
+  uploadedById      String?  @map("uploaded_by_id") @db.Uuid
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  supplier     Supplier     @relation(fields: [supplierId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, supplierId])
+  @@map("supplier_documents")
+}
+
+model PurchaseOrder {
+  id                   String              @id @default(uuid()) @db.Uuid
+  organizationId       String              @map("organization_id") @db.Uuid
+  branchId             String              @map("branch_id") @db.Uuid
+  supplierId           String              @map("supplier_id") @db.Uuid
+  purchaseOrderNumber  String              @map("purchase_order_number") @db.VarChar(60)
+  orderDate            DateTime            @map("order_date") @db.Date
+  expectedDeliveryDate DateTime?           @map("expected_delivery_date") @db.Date
+  status               PurchaseOrderStatus @default(DRAFT)
+  currency             String              @default("INR") @db.VarChar(3)
+  subtotal             Decimal             @default(0) @db.Decimal(16, 2)
+  discountAmount       Decimal             @default(0) @map("discount_amount") @db.Decimal(16, 2)
+  taxableAmount        Decimal             @default(0) @map("taxable_amount") @db.Decimal(16, 2)
+  taxAmount            Decimal             @default(0) @map("tax_amount") @db.Decimal(16, 2)
+  cgstAmount           Decimal             @default(0) @map("cgst_amount") @db.Decimal(16, 2)
+  sgstAmount           Decimal             @default(0) @map("sgst_amount") @db.Decimal(16, 2)
+  igstAmount           Decimal             @default(0) @map("igst_amount") @db.Decimal(16, 2)
+  shippingCharges      Decimal             @default(0) @map("shipping_charges") @db.Decimal(16, 2)
+  otherCharges         Decimal             @default(0) @map("other_charges") @db.Decimal(16, 2)
+  grandTotal           Decimal             @default(0) @map("grand_total") @db.Decimal(16, 2)
+  notes                String?             @db.Text
+  internalNotes        String?             @map("internal_notes") @db.Text
+  paymentTerms         String?             @map("payment_terms") @db.VarChar(255)
+  deliveryAddress      String?             @map("delivery_address") @db.VarChar(500)
+  billingAddress       String?             @map("billing_address") @db.VarChar(500)
+  revisionNumber       Int                 @default(1) @map("revision_number")
+  requestedById        String?             @map("requested_by_id") @db.Uuid
+  approvedById         String?             @map("approved_by_id") @db.Uuid
+  approvedAt           DateTime?           @map("approved_at") @db.Timestamptz(6)
+  rejectedById         String?             @map("rejected_by_id") @db.Uuid
+  rejectedAt           DateTime?           @map("rejected_at") @db.Timestamptz(6)
+  rejectionReason      String?             @map("rejection_reason") @db.VarChar(500)
+  closedAt             DateTime?           @map("closed_at") @db.Timestamptz(6)
+  createdAt            DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt            DateTime?           @map("deleted_at") @db.Timestamptz(6)
+
+  organization       Organization                   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  branch             Branch                         @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  supplier           Supplier                       @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  requestedBy        User?                          @relation("PurchaseOrderRequestedBy", fields: [requestedById], references: [id], onDelete: SetNull)
+  approvedBy         User?                          @relation("PurchaseOrderApprovedBy", fields: [approvedById], references: [id], onDelete: SetNull)
+  rejectedBy         User?                          @relation("PurchaseOrderRejectedBy", fields: [rejectedById], references: [id], onDelete: SetNull)
+  items              PurchaseOrderItem[]
+  approvalHistory    PurchaseOrderApprovalHistory[]
+  goodsReceivedNotes GoodsReceivedNote[]
+  purchaseReturns    PurchaseReturn[]
+  supplierInvoices   SupplierInvoice[]
+
+  @@unique([organizationId, purchaseOrderNumber])
+  @@index([organizationId, branchId, status])
+  @@index([organizationId, supplierId, orderDate])
+  @@map("purchase_orders")
+}
+
+model PurchaseOrderItem {
+  id                       String        @id @default(uuid()) @db.Uuid
+  organizationId           String        @map("organization_id") @db.Uuid
+  purchaseOrderId          String        @map("purchase_order_id") @db.Uuid
+  productId                String        @map("product_id") @db.Uuid
+  productVariantId         String        @map("product_variant_id") @db.Uuid
+  supplierProductMappingId String?       @map("supplier_product_mapping_id") @db.Uuid
+  description              String?       @db.VarChar(300)
+  hsnCode                  String?       @map("hsn_code") @db.VarChar(20)
+  orderedQuantity          Decimal       @map("ordered_quantity") @db.Decimal(14, 3)
+  receivedQuantity         Decimal       @default(0) @map("received_quantity") @db.Decimal(14, 3)
+  cancelledQuantity        Decimal       @default(0) @map("cancelled_quantity") @db.Decimal(14, 3)
+  unit                     InventoryUnit @default(PIECE)
+  unitConversionFactor     Decimal       @default(1) @map("unit_conversion_factor") @db.Decimal(14, 4)
+  unitPrice                Decimal       @map("unit_price") @db.Decimal(14, 2)
+  discountPercentage       Decimal       @default(0) @map("discount_percentage") @db.Decimal(5, 2)
+  discountAmount           Decimal       @default(0) @map("discount_amount") @db.Decimal(14, 2)
+  taxableAmount            Decimal       @default(0) @map("taxable_amount") @db.Decimal(14, 2)
+  taxRate                  Decimal       @default(0) @map("tax_rate") @db.Decimal(5, 2)
+  taxAmount                Decimal       @default(0) @map("tax_amount") @db.Decimal(14, 2)
+  cgstAmount               Decimal       @default(0) @map("cgst_amount") @db.Decimal(14, 2)
+  sgstAmount               Decimal       @default(0) @map("sgst_amount") @db.Decimal(14, 2)
+  igstAmount               Decimal       @default(0) @map("igst_amount") @db.Decimal(14, 2)
+  lineTotal                Decimal       @default(0) @map("line_total") @db.Decimal(16, 2)
+  expectedDeliveryDate     DateTime?     @map("expected_delivery_date") @db.Date
+  notes                    String?       @db.VarChar(500)
+
+  organization           Organization            @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  purchaseOrder          PurchaseOrder           @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
+  product                Product                 @relation(fields: [productId], references: [id], onDelete: Restrict)
+  productVariant         ProductVariant          @relation(fields: [productVariantId], references: [id], onDelete: Restrict)
+  supplierProductMapping SupplierProductMapping? @relation(fields: [supplierProductMappingId], references: [id], onDelete: SetNull)
+  grnItems               GoodsReceivedNoteItem[]
+
+  @@index([organizationId, purchaseOrderId])
+  @@index([organizationId, productVariantId])
+  @@map("purchase_order_items")
+}
+
+model PurchaseOrderApprovalHistory {
+  id              String                      @id @default(uuid()) @db.Uuid
+  organizationId  String                      @map("organization_id") @db.Uuid
+  purchaseOrderId String                      @map("purchase_order_id") @db.Uuid
+  action          PurchaseOrderApprovalAction
+  previousStatus  PurchaseOrderStatus         @map("previous_status")
+  newStatus       PurchaseOrderStatus         @map("new_status")
+  performedById   String?                     @map("performed_by_id") @db.Uuid
+  remarks         String?                     @db.VarChar(500)
+  createdAt       DateTime                    @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  organization  Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  purchaseOrder PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
+  performedBy   User?         @relation("PoApprovalActor", fields: [performedById], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, purchaseOrderId, createdAt])
+  @@map("purchase_order_approval_history")
+}
+
+model GoodsReceivedNote {
+  id                         String    @id @default(uuid()) @db.Uuid
+  organizationId             String    @map("organization_id") @db.Uuid
+  branchId                   String    @map("branch_id") @db.Uuid
+  supplierId                 String    @map("supplier_id") @db.Uuid
+  purchaseOrderId            String    @map("purchase_order_id") @db.Uuid
+  grnNumber                  String    @map("grn_number") @db.VarChar(60)
+  receivedDate               DateTime  @map("received_date") @db.Date
+  supplierDeliveryNoteNumber String?   @map("supplier_delivery_note_number") @db.VarChar(120)
+  supplierInvoiceReference   String?   @map("supplier_invoice_reference") @db.VarChar(120)
+  status                     GrnStatus @default(DRAFT)
+  idempotencyKey             String?   @map("idempotency_key") @db.VarChar(120)
+  receivedById               String?   @map("received_by_id") @db.Uuid
+  inspectedById              String?   @map("inspected_by_id") @db.Uuid
+  acceptedById               String?   @map("accepted_by_id") @db.Uuid
+  acceptedAt                 DateTime? @map("accepted_at") @db.Timestamptz(6)
+  rejectedById               String?   @map("rejected_by_id") @db.Uuid
+  rejectedAt                 DateTime? @map("rejected_at") @db.Timestamptz(6)
+  rejectionReason            String?   @map("rejection_reason") @db.VarChar(500)
+  remarks                    String?   @db.Text
+  createdAt                  DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                  DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization     Organization            @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  branch           Branch                  @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  supplier         Supplier                @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  purchaseOrder    PurchaseOrder           @relation(fields: [purchaseOrderId], references: [id], onDelete: Restrict)
+  receivedBy       User?                   @relation("GrnReceivedBy", fields: [receivedById], references: [id], onDelete: SetNull)
+  inspectedBy      User?                   @relation("GrnInspectedBy", fields: [inspectedById], references: [id], onDelete: SetNull)
+  acceptedBy       User?                   @relation("GrnAcceptedBy", fields: [acceptedById], references: [id], onDelete: SetNull)
+  items            GoodsReceivedNoteItem[]
+  purchaseReturns  PurchaseReturn[]
+  supplierInvoices SupplierInvoice[]
+
+  @@unique([organizationId, grnNumber])
+  @@unique([organizationId, idempotencyKey])
+  @@index([organizationId, branchId, status])
+  @@index([organizationId, purchaseOrderId])
+  @@map("goods_received_notes")
+}
+
+model GoodsReceivedNoteItem {
+  id                         String        @id @default(uuid()) @db.Uuid
+  organizationId             String        @map("organization_id") @db.Uuid
+  grnId                      String        @map("grn_id") @db.Uuid
+  purchaseOrderItemId        String        @map("purchase_order_item_id") @db.Uuid
+  productId                  String        @map("product_id") @db.Uuid
+  productVariantId           String        @map("product_variant_id") @db.Uuid
+  inventoryBatchId           String?       @map("inventory_batch_id") @db.Uuid
+  orderedQuantity            Decimal       @map("ordered_quantity") @db.Decimal(14, 3)
+  previouslyReceivedQuantity Decimal       @default(0) @map("previously_received_quantity") @db.Decimal(14, 3)
+  receivedQuantity           Decimal       @map("received_quantity") @db.Decimal(14, 3)
+  acceptedQuantity           Decimal       @default(0) @map("accepted_quantity") @db.Decimal(14, 3)
+  rejectedQuantity           Decimal       @default(0) @map("rejected_quantity") @db.Decimal(14, 3)
+  damagedQuantity            Decimal       @default(0) @map("damaged_quantity") @db.Decimal(14, 3)
+  unit                       InventoryUnit @default(PIECE)
+  unitConversionFactor       Decimal       @default(1) @map("unit_conversion_factor") @db.Decimal(14, 4)
+  batchNumber                String?       @map("batch_number") @db.VarChar(80)
+  manufactureDate            DateTime?     @map("manufacture_date") @db.Date
+  expiryDate                 DateTime?     @map("expiry_date") @db.Date
+  purchaseUnitCost           Decimal       @map("purchase_unit_cost") @db.Decimal(14, 2)
+  rejectionReason            String?       @map("rejection_reason") @db.VarChar(500)
+  remarks                    String?       @db.VarChar(500)
+  createdAt                  DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                  DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization      Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  grn               GoodsReceivedNote @relation(fields: [grnId], references: [id], onDelete: Cascade)
+  purchaseOrderItem PurchaseOrderItem @relation(fields: [purchaseOrderItemId], references: [id], onDelete: Restrict)
+  product           Product           @relation(fields: [productId], references: [id], onDelete: Restrict)
+  productVariant    ProductVariant    @relation(fields: [productVariantId], references: [id], onDelete: Restrict)
+  inventoryBatch    InventoryBatch?   @relation(fields: [inventoryBatchId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, grnId])
+  @@index([organizationId, purchaseOrderItemId])
+  @@map("goods_received_note_items")
+}
+
+model PurchaseReturn {
+  id              String               @id @default(uuid()) @db.Uuid
+  organizationId  String               @map("organization_id") @db.Uuid
+  branchId        String               @map("branch_id") @db.Uuid
+  supplierId      String               @map("supplier_id") @db.Uuid
+  purchaseOrderId String?              @map("purchase_order_id") @db.Uuid
+  grnId           String?              @map("grn_id") @db.Uuid
+  returnNumber    String               @map("return_number") @db.VarChar(60)
+  returnDate      DateTime             @map("return_date") @db.Date
+  reason          String               @db.VarChar(500)
+  status          PurchaseReturnStatus @default(DRAFT)
+  notes           String?              @db.Text
+  totalAmount     Decimal              @default(0) @map("total_amount") @db.Decimal(16, 2)
+  createdById     String?              @map("created_by_id") @db.Uuid
+  approvedById    String?              @map("approved_by_id") @db.Uuid
+  approvedAt      DateTime?            @map("approved_at") @db.Timestamptz(6)
+  dispatchedById  String?              @map("dispatched_by_id") @db.Uuid
+  dispatchedAt    DateTime?            @map("dispatched_at") @db.Timestamptz(6)
+  confirmedAt     DateTime?            @map("confirmed_at") @db.Timestamptz(6)
+  rejectedAt      DateTime?            @map("rejected_at") @db.Timestamptz(6)
+  rejectionReason String?              @map("rejection_reason") @db.VarChar(500)
+  createdAt       DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime             @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization  Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  branch        Branch               @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  supplier      Supplier             @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  purchaseOrder PurchaseOrder?       @relation(fields: [purchaseOrderId], references: [id], onDelete: SetNull)
+  grn           GoodsReceivedNote?   @relation(fields: [grnId], references: [id], onDelete: SetNull)
+  createdBy     User?                @relation("PurchaseReturnCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  approvedBy    User?                @relation("PurchaseReturnApprovedBy", fields: [approvedById], references: [id], onDelete: SetNull)
+  dispatchedBy  User?                @relation("PurchaseReturnDispatchedBy", fields: [dispatchedById], references: [id], onDelete: SetNull)
+  items         PurchaseReturnItem[]
+
+  @@unique([organizationId, returnNumber])
+  @@index([organizationId, branchId, status])
+  @@index([organizationId, supplierId])
+  @@map("purchase_returns")
+}
+
+model PurchaseReturnItem {
+  id                   String                  @id @default(uuid()) @db.Uuid
+  organizationId       String                  @map("organization_id") @db.Uuid
+  purchaseReturnId     String                  @map("purchase_return_id") @db.Uuid
+  productId            String                  @map("product_id") @db.Uuid
+  productVariantId     String                  @map("product_variant_id") @db.Uuid
+  inventoryBatchId     String?                 @map("inventory_batch_id") @db.Uuid
+  quantity             Decimal                 @db.Decimal(14, 3)
+  unit                 InventoryUnit           @default(PIECE)
+  unitConversionFactor Decimal                 @default(1) @map("unit_conversion_factor") @db.Decimal(14, 4)
+  unitCost             Decimal                 @map("unit_cost") @db.Decimal(14, 2)
+  reason               String                  @db.VarChar(255)
+  condition            PurchaseReturnCondition @default(DEFECTIVE)
+  notes                String?                 @db.VarChar(500)
+
+  organization   Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  purchaseReturn PurchaseReturn  @relation(fields: [purchaseReturnId], references: [id], onDelete: Cascade)
+  product        Product         @relation(fields: [productId], references: [id], onDelete: Restrict)
+  productVariant ProductVariant  @relation(fields: [productVariantId], references: [id], onDelete: Restrict)
+  inventoryBatch InventoryBatch? @relation(fields: [inventoryBatchId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, purchaseReturnId])
+  @@map("purchase_return_items")
+}
+
+model SupplierInvoice {
+  id                     String                 @id @default(uuid()) @db.Uuid
+  organizationId         String                 @map("organization_id") @db.Uuid
+  branchId               String                 @map("branch_id") @db.Uuid
+  supplierId             String                 @map("supplier_id") @db.Uuid
+  purchaseOrderId        String?                @map("purchase_order_id") @db.Uuid
+  grnId                  String?                @map("grn_id") @db.Uuid
+  supplierInvoiceNumber  String                 @map("supplier_invoice_number") @db.VarChar(100)
+  invoiceDate            DateTime               @map("invoice_date") @db.Date
+  dueDate                DateTime?              @map("due_date") @db.Date
+  taxableAmount          Decimal                @map("taxable_amount") @db.Decimal(16, 2)
+  taxAmount              Decimal                @default(0) @map("tax_amount") @db.Decimal(16, 2)
+  cgstAmount             Decimal                @default(0) @map("cgst_amount") @db.Decimal(16, 2)
+  sgstAmount             Decimal                @default(0) @map("sgst_amount") @db.Decimal(16, 2)
+  igstAmount             Decimal                @default(0) @map("igst_amount") @db.Decimal(16, 2)
+  discountAmount         Decimal                @default(0) @map("discount_amount") @db.Decimal(16, 2)
+  grandTotal             Decimal                @map("grand_total") @db.Decimal(16, 2)
+  currency               String                 @default("INR") @db.VarChar(3)
+  status                 SupplierInvoiceStatus  @default(RECORDED)
+  accountingExportStatus AccountingExportStatus @default(NOT_EXPORTED) @map("accounting_export_status")
+  accountingReferenceId  String?                @map("accounting_reference_id") @db.VarChar(120)
+  documentReference      String?                @map("document_reference") @db.VarChar(255)
+  hsnSummary             Json?                  @map("hsn_summary")
+  notes                  String?                @db.Text
+  disputeReason          String?                @map("dispute_reason") @db.VarChar(500)
+  createdById            String?                @map("created_by_id") @db.Uuid
+  verifiedById           String?                @map("verified_by_id") @db.Uuid
+  verifiedAt             DateTime?              @map("verified_at") @db.Timestamptz(6)
+  disputedAt             DateTime?              @map("disputed_at") @db.Timestamptz(6)
+  createdAt              DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt              DateTime               @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization  Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  branch        Branch             @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  supplier      Supplier           @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  purchaseOrder PurchaseOrder?     @relation(fields: [purchaseOrderId], references: [id], onDelete: SetNull)
+  grn           GoodsReceivedNote? @relation(fields: [grnId], references: [id], onDelete: SetNull)
+  createdBy     User?              @relation("SupplierInvoiceCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  verifiedBy    User?              @relation("SupplierInvoiceVerifiedBy", fields: [verifiedById], references: [id], onDelete: SetNull)
+
+  @@unique([organizationId, supplierId, supplierInvoiceNumber])
+  @@index([organizationId, branchId, status])
+  @@index([organizationId, accountingExportStatus])
+  @@map("supplier_invoices")
 }

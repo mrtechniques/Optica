@@ -25,6 +25,8 @@ import { HealthModule } from './health/health.module';
 import { CatalogModule } from './modules/catalog/catalog.module';
 import { CustomersModule } from './modules/customers/customers.module';
 import { InventoryModule } from './modules/inventory/inventory.module';
+import { ProcurementModule } from './modules/procurement/procurement.module';
+import { SuppliersModule } from './modules/suppliers/suppliers.module';
 
 @Module({
   imports: [
@@ -48,6 +50,8 @@ import { InventoryModule } from './modules/inventory/inventory.module';
     CustomersModule,
     CatalogModule,
     InventoryModule,
+    SuppliersModule,
+    ProcurementModule,
     HealthModule,
   ],
   providers: [

@@ -162,6 +162,11 @@ export class UpdateOrganizationDto {
   @IsUUID()
   defaultBranchId?: string | null;
 
+  @ApiPropertyOptional({ example: false })
+  @IsOptional()
+  @IsBoolean()
+  allowPoSelfApproval?: boolean;
+
   @ApiPropertyOptional({ enum: ORGANIZATION_STATUSES })
   @IsOptional()
   @IsIn(ORGANIZATION_STATUSES)

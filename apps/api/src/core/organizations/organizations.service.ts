@@ -114,6 +114,7 @@ export class OrganizationsService {
         currencyCode: organization.currencyCode,
         timezone: organization.timezone,
         financialYearStartMonth: organization.financialYearStartMonth,
+        allowPoSelfApproval: organization.allowPoSelfApproval,
         status: organization.status,
         createdAt: organization.createdAt,
         updatedAt: organization.updatedAt,
@@ -275,6 +276,9 @@ export class OrganizationsService {
       ...(dto.timezone !== undefined ? { timezone: dto.timezone.trim() } : {}),
       ...(dto.financialYearStartMonth !== undefined
         ? { financialYearStartMonth: dto.financialYearStartMonth }
+        : {}),
+      ...(dto.allowPoSelfApproval !== undefined
+        ? { allowPoSelfApproval: dto.allowPoSelfApproval }
         : {}),
       ...(dto.isGstRegistered !== undefined
         ? { isGstRegistered: dto.isGstRegistered }

@@ -126,3 +126,15 @@
   - Compute Weighted Average Cost (`averageUnitCost`, `totalValuation`) with `Prisma.Decimal` on every inbound costed receipt/adjustment and record immutable `InventoryMovement` rows for every delta.
   - Reject saleable outbound issues or transfer submissions/dispatches referencing `EXPIRED` batches while permitting explicit `EXPIRY` write-offs, and enforce strict destination-branch authorization plus single-receipt limits on `StockTransfer`.
 - **Consequences**: Inventory balances cannot drift under concurrent requests, expired consumables cannot leave via normal sales/transfers, and inter-branch movements stay reconciled between source and destination branches without distorting financial revenue.
+
+
+---
+
+## ADR-0013: Procurement-to-Inventory Strict Mutation Boundary & Configurable Self-Approval Policy
+- **Status**: Accepted (Module 06)
+- **Context**: In optical retail procurement, premature inventory updates on PO approval or retries of GRN acceptance/return dispatch corrupt stock counts and Weighted Average Cost valuation. Additionally, single-owner shops and multi-branch chains require different PO self-approval policies.
+- **Decision**:
+  - Prohibit direct updates to `BranchInventory` or `InventoryBatch` quantities in `ProcurementModule`; route all inward (`PURCHASE_RECEIPT`) and return (`PURCHASE_RETURN`) quantity mutations exclusively through `InventoryMovementService.applyStockMutation` inside `FOR UPDATE` row-locked transactions protected by GRN `idempotencyKey`.
+  - Enforce `Organization.allowPoSelfApproval` (default `false`) explicitly in `PurchaseOrderApprovalService` and expose it in organization settings.
+  - Isolate `SupplierInvoice` records from Accounting journals via a read-only `getAccountingIntegrationFeed` contract (`READY_FOR_POSTING`).
+- **Consequences**: Stock quantities, WAC valuation, batches, and approval audit logs stay mathematically consistent under partial deliveries, rejections, damaged stock, packaging conversions, and retries.

@@ -35,6 +35,7 @@ export interface OrganizationDetail {
   currencyCode: string;
   timezone: string;
   financialYearStartMonth: number;
+  allowPoSelfApproval?: boolean;
   status: 'ACTIVE' | 'INACTIVE' | 'SUSPENDED' | 'ARCHIVED';
   createdAt: string;
   updatedAt: string;

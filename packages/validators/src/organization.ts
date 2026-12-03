@@ -103,6 +103,7 @@ export const updateOrganizationSchema = z
       .optional()
       .or(z.literal(''))
       .transform((v) => (v === '' ? undefined : v)),
+    allowPoSelfApproval: z.boolean().optional(),
     status: z.enum(ORGANIZATION_STATUSES).optional(),
   })
   .superRefine((data, ctx) => {

@@ -129,3 +129,22 @@ All errors are caught by `AllExceptionsFilter` and formatted uniformly:
 - Browser auth tokens are issued as `HttpOnly` cookies (`optica_access_token`, `optica_refresh_token`) alongside explicit CORS origin allowlisting (`CORS_ORIGINS`, `credentials: true`).
 - Startup validation rejects `COOKIE_SAME_SITE=none` unless `COOKIE_SECURE=true`.
 - Sensitive password hashes and raw reset/verification/invitation tokens are never logged or persisted in plaintext; raw invitation tokens are never returned in `staging` or `production`.
+
+
+## Module 06 Suppliers & Procurement Endpoints
+
+- **Suppliers**:
+  - `GET /api/v1/suppliers`, `GET /api/v1/suppliers/summary`, `POST /api/v1/suppliers`, `GET /api/v1/suppliers/:id`, `PATCH /api/v1/suppliers/:id`, `PATCH /api/v1/suppliers/:id/status`, `DELETE /api/v1/suppliers/:id`
+  - `GET/POST /api/v1/suppliers/:id/contacts`, `PATCH/DELETE /api/v1/suppliers/:id/contacts/:contactId`
+  - `GET/POST /api/v1/suppliers/:id/addresses`, `PATCH/DELETE /api/v1/suppliers/:id/addresses/:addressId`
+  - `GET/POST /api/v1/suppliers/:id/products`, `PATCH /api/v1/suppliers/:id/products/:mappingId`
+  - `POST /api/v1/suppliers/:id/documents`, `GET /api/v1/suppliers/:id/purchase-history`
+- **Purchase Orders & Approvals**:
+  - `GET /api/v1/procurement/dashboard`, `GET/POST /api/v1/procurement/purchase-orders`, `GET/PATCH /api/v1/procurement/purchase-orders/:id`
+  - `POST /api/v1/procurement/purchase-orders/:id/submit`, `POST .../approve`, `POST .../reject`, `POST .../reopen`, `POST .../cancel`, `POST .../close`, `GET .../history`
+- **Goods Received Notes (GRN)**:
+  - `GET/POST /api/v1/procurement/grn`, `GET /api/v1/procurement/grn/:id`, `POST .../submit`, `POST .../accept`, `POST .../reject`
+- **Purchase Returns**:
+  - `GET/POST /api/v1/procurement/returns`, `GET /api/v1/procurement/returns/:id`, `POST .../submit`, `POST .../approve`, `POST .../reject`, `POST .../dispatch`, `POST .../confirm`
+- **Supplier Invoices & Accounting Handoff**:
+  - `GET/POST /api/v1/procurement/invoices`, `GET /api/v1/procurement/invoices/accounting-feed`, `GET/PATCH /api/v1/procurement/invoices/:id`, `POST .../verify`, `POST .../dispute`

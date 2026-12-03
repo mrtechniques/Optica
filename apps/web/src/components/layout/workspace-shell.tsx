@@ -15,6 +15,8 @@ import {
   Package,
   Settings,
   Shield,
+  ShoppingBag,
+  Truck,
   UserCheck,
   Users,
   X,
@@ -170,6 +172,14 @@ export function WorkspaceShell({
     ctx?.isOwner ||
     ctx?.isSuperAdmin ||
     permissions.has(OPTICA_PERMISSIONS.INVENTORY_READ);
+  const canViewSuppliers =
+    ctx?.isOwner ||
+    ctx?.isSuperAdmin ||
+    permissions.has(OPTICA_PERMISSIONS.SUPPLIERS_VIEW);
+  const canViewProcurement =
+    ctx?.isOwner ||
+    ctx?.isSuperAdmin ||
+    permissions.has(OPTICA_PERMISSIONS.PROCUREMENT_VIEW);
 
   const navItems = [
     ...(canViewOrg
@@ -218,6 +228,26 @@ export function WorkspaceShell({
             label: 'Inventory',
             href: '/organization/inventory',
             icon: Boxes,
+            exact: false,
+          },
+        ]
+      : []),
+    ...(canViewSuppliers
+      ? [
+          {
+            label: 'Suppliers',
+            href: '/organization/suppliers',
+            icon: Truck,
+            exact: false,
+          },
+        ]
+      : []),
+    ...(canViewProcurement
+      ? [
+          {
+            label: 'Procurement',
+            href: '/organization/procurement',
+            icon: ShoppingBag,
             exact: false,
           },
         ]

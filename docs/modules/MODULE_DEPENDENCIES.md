@@ -24,3 +24,4 @@ Module access is evaluated in three layers (all enforced on the backend):
 - **Reports & Analytics (`reports`)**: Reads across active modules based on user permissions.
 - **Customer Portal (`customer_portal`)**: Depends on `customers`, `clinic`, `orders`, `sales`.
 - **Notifications (`notifications`)**: Depends on Core. Integrates with `orders`, `inventory`, `sales`, `clinic`.
+- **Suppliers & Procurement (`suppliers`, `purchases`)**: Depends on Core, `catalog`, and `inventory`. Module 06 (`Verified`) delivers organization-wide suppliers, contacts, addresses, packaging-aware product SKU mappings, branch-scoped Purchase Orders with configurable self-approval & approval history, Goods Received Notes (GRN) integrated atomically with `InventoryMovementService` (`PURCHASE_RECEIPT`), Purchase Returns (`PURCHASE_RETURN`), Supplier Invoice records, and read-only payables feed for future `accounting`.

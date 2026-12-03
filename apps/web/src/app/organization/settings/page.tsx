@@ -73,6 +73,7 @@ export default function OrganizationSettingsPage() {
       registrationNumber: '',
       logoUrl: '',
       defaultBranchId: '',
+      allowPoSelfApproval: false,
       status: 'ACTIVE',
     },
   });
@@ -105,6 +106,7 @@ export default function OrganizationSettingsPage() {
       registrationNumber: org.registrationNumber ?? '',
       logoUrl: org.logoUrl ?? '',
       defaultBranchId: org.defaultBranchId ?? '',
+      allowPoSelfApproval: Boolean(org.allowPoSelfApproval),
       status:
         org.status === 'INACTIVE' || org.status === 'SUSPENDED'
           ? org.status
@@ -257,6 +259,18 @@ export default function OrganizationSettingsPage() {
                 {...register('logoUrl')}
               />
             </div>
+
+            <label className="flex items-center gap-2.5 text-sm text-slate-700 pt-2">
+              <input
+                type="checkbox"
+                disabled={!canEdit}
+                className="h-4 w-4 rounded border-slate-300 text-teal-700"
+                {...register('allowPoSelfApproval')}
+              />
+              <span>
+                Allow purchase order self-approval by the creating user
+              </span>
+            </label>
           </div>
 
           <div className="border-t border-slate-100 pt-5 space-y-4">
@@ -301,6 +315,18 @@ export default function OrganizationSettingsPage() {
                 {...register('countryCode')}
               />
             </div>
+
+            <label className="flex items-center gap-2.5 text-sm text-slate-700 pt-2">
+              <input
+                type="checkbox"
+                disabled={!canEdit}
+                className="h-4 w-4 rounded border-slate-300 text-teal-700"
+                {...register('allowPoSelfApproval')}
+              />
+              <span>
+                Allow purchase order self-approval by the creating user
+              </span>
+            </label>
           </div>
 
           <div className="border-t border-slate-100 pt-5 space-y-4">
@@ -362,6 +388,18 @@ export default function OrganizationSettingsPage() {
                 {...register('timezone')}
               />
             </div>
+
+            <label className="flex items-center gap-2.5 text-sm text-slate-700 pt-2">
+              <input
+                type="checkbox"
+                disabled={!canEdit}
+                className="h-4 w-4 rounded border-slate-300 text-teal-700"
+                {...register('allowPoSelfApproval')}
+              />
+              <span>
+                Allow purchase order self-approval by the creating user
+              </span>
+            </label>
           </div>
 
           <div className="border-t border-slate-100 pt-5 space-y-4">
@@ -412,6 +450,18 @@ export default function OrganizationSettingsPage() {
                 </select>
               </div>
             </div>
+
+            <label className="flex items-center gap-2.5 text-sm text-slate-700 pt-2">
+              <input
+                type="checkbox"
+                disabled={!canEdit}
+                className="h-4 w-4 rounded border-slate-300 text-teal-700"
+                {...register('allowPoSelfApproval')}
+              />
+              <span>
+                Allow purchase order self-approval by the creating user
+              </span>
+            </label>
           </div>
 
           {canEdit ? (

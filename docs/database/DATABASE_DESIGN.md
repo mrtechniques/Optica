@@ -85,3 +85,16 @@ SubscriptionPlan 1──* Subscription *──1 Organization 1──* ModuleActi
   - `StockAdjustment`: Auditable manual increase, decrease, damage, expiry, opening stock, and physical count correction records linked to ledger movements.
   - `StockTransfer` & `StockTransferItem`: Inter-branch stock transfer state machine (`DRAFT` → `PENDING_APPROVAL` → `APPROVED` → `DISPATCHED` → `PARTIALLY_RECEIVED` / `RECEIVED` / `CANCELLED`), with `CHECK (source_branch_id <> destination_branch_id)`, partial receipts, damaged/shortage tracking, and transfer cost carry-forward.
 - **Future Module Integration Boundaries**: `Sales & POS` deducts/reserves via `InventoryMovementService` + `BranchInventory`, `Purchases & Suppliers` posts `PURCHASE_RECEIPT` inbound WAC cost + batches, `Orders & Laboratories` links lab/spectacle lens fulfillment movements without direct balance mutation, and `Accounting & Finance` consumes valuation & cost-of-goods events without duplicating inter-branch transfers as revenue/expense.
+
+
+## Module 06 — Suppliers & Procurement Schema (`0007_module06_suppliers_procurement`)
+
+- **Organization Extension**: Added `Organization.allowPoSelfApproval` (`Boolean @default(false)`) and extended `MovementType` enum with `PURCHASE_RETURN`.
+- **Suppliers (`suppliers`, `supplier_contacts`, `supplier_addresses`, `supplier_product_mappings`, `supplier_documents`)**:
+  - Organization-scoped optical suppliers (`MANUFACTURER`, `DISTRIBUTOR`, `WHOLESALER`, `IMPORTER`, `SERVICE_PROVIDER`, `OTHER`), `ACTIVE`/`INACTIVE`/`BLOCKED` statuses, Indian GSTIN/PAN/`stateCode`/PIN code, duplicate GSTIN protection, partial unique indexes enforcing 1 primary contact and 1 default address per supplier, and supplier SKU mappings with explicit `unitConversionFactor` (`CHECK (unit_conversion_factor > 0)`).
+- **Purchase Orders (`purchase_orders`, `purchase_order_items`, `purchase_order_approval_history`)**:
+  - Branch-scoped orders (`PO-000001` via `CatalogSequenceService`), Decimal line & header tax/discount/total breakdown (`subtotal`, `discountAmount`, `taxableAmount`, `cgstAmount`, `sgstAmount`, `igstAmount`, `taxAmount`, `grandTotal`), and immutable `PurchaseOrderApprovalHistory`.
+- **Goods Received Notes (`goods_received_notes`, `goods_received_note_items`)**:
+  - Multi-GRN partial deliveries, `received`/`accepted`/`rejected`/`damaged` quality split (`CHECK` constraints), `idempotencyKey` preventing duplicate stock posting, and batch/expiry allocation linked via `InventoryMovementService.applyStockMutation`.
+- **Purchase Returns (`purchase_returns`, `purchase_return_items`) & Supplier Invoices (`supplier_invoices`)**:
+  - Controlled return dispatch reducing stock via `InventoryMovementService` (`PURCHASE_RETURN`), plus vendor invoice tracking (`RECORDED`, `VERIFIED`, `DISPUTED`, `CANCELLED`) with `accountingExportStatus` for future Accounting & Finance consumption.

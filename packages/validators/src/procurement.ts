@@ -1,0 +1,81 @@
+export const SUPPLIER_TYPES = [
+  'MANUFACTURER',
+  'DISTRIBUTOR',
+  'WHOLESALER',
+  'IMPORTER',
+  'SERVICE_PROVIDER',
+  'OTHER',
+] as const;
+
+export const SUPPLIER_STATUSES = ['ACTIVE', 'INACTIVE', 'BLOCKED'] as const;
+
+export const SUPPLIER_ADDRESS_TYPES = [
+  'REGISTERED',
+  'BILLING',
+  'SHIPPING',
+  'WAREHOUSE',
+  'OTHER',
+] as const;
+
+export const PO_STATUSES = [
+  'DRAFT',
+  'PENDING_APPROVAL',
+  'APPROVED',
+  'PARTIALLY_RECEIVED',
+  'FULLY_RECEIVED',
+  'REJECTED',
+  'CANCELLED',
+  'CLOSED',
+] as const;
+
+export const PO_APPROVAL_ACTIONS = [
+  'SUBMITTED',
+  'APPROVED',
+  'REJECTED',
+  'REOPENED',
+  'CANCELLED',
+] as const;
+
+export const GRN_STATUSES = [
+  'DRAFT',
+  'PENDING_INSPECTION',
+  'ACCEPTED',
+  'PARTIALLY_ACCEPTED',
+  'REJECTED',
+  'CANCELLED',
+] as const;
+
+export const PURCHASE_RETURN_STATUSES = [
+  'DRAFT',
+  'PENDING_APPROVAL',
+  'APPROVED',
+  'DISPATCHED',
+  'CONFIRMED_BY_SUPPLIER',
+  'REJECTED',
+  'CANCELLED',
+] as const;
+
+export const PURCHASE_RETURN_CONDITIONS = [
+  'DAMAGED',
+  'DEFECTIVE',
+  'WRONG_ITEM',
+  'EXCESS_QUANTITY',
+  'EXPIRED',
+  'OTHER',
+] as const;
+
+export const SUPPLIER_INVOICE_STATUSES = [
+  'RECORDED',
+  'VERIFIED',
+  'DISPUTED',
+  'CANCELLED',
+] as const;
+
+export const ACCOUNTING_EXPORT_STATUSES = [
+  'NOT_EXPORTED',
+  'READY_FOR_POSTING',
+  'POSTED',
+] as const;
+
+export const INDIAN_STATE_CODE_REGEX = /^(0[1-9]|[12][0-9]|3[0-8]|97|99)$/;
+export const INDIAN_PINCODE_REGEX = /^[1-9][0-9]{5}$/;
