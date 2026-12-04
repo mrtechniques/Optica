@@ -472,6 +472,137 @@ enum ClinicalDocumentType {
   OTHER
 }
 
+enum SpectacleOrderType {
+  FULL_SPECTACLE
+  FRAME_ONLY
+  LENS_ONLY
+  REPLACEMENT_LENS
+  REPAIR
+  SUNGLASSES
+  CONTACT_LENS
+  OTHER
+}
+
+enum SpectacleOrderSource {
+  IN_HOUSE_PRESCRIPTION
+  EXTERNAL_PRESCRIPTION
+  NO_PRESCRIPTION
+  EXISTING_CUSTOMER_ORDER
+}
+
+enum SpectacleOrderStatus {
+  DRAFT
+  CONFIRMED
+  FRAME_PENDING
+  FRAME_RESERVED
+  MEASUREMENTS_PENDING
+  READY_FOR_LAB
+  SENT_TO_LAB
+  LAB_PROCESSING
+  LAB_COMPLETED
+  RECEIVED_FROM_LAB
+  QUALITY_CHECK
+  ASSEMBLY
+  READY_FOR_COLLECTION
+  PARTIALLY_DELIVERED
+  DELIVERED
+  ON_HOLD
+  CANCELLED
+  REMAKE_REQUESTED
+  REMAKE_IN_PROGRESS
+  CLOSED
+}
+
+enum SpectacleOrderItemType {
+  FRAME
+  RIGHT_LENS
+  LEFT_LENS
+  LENS_PAIR
+  ACCESSORY
+  SERVICE
+  OTHER
+}
+
+enum LensCategory {
+  SINGLE_VISION
+  BIFOCAL
+  PROGRESSIVE
+  OCCUPATIONAL
+  READING
+  COMPUTER
+  PLANO
+  OTHER
+}
+
+enum LaboratoryStatus {
+  ACTIVE
+  INACTIVE
+  BLOCKED
+}
+
+enum LaboratoryOrderStatus {
+  DRAFT
+  READY_TO_DISPATCH
+  DISPATCHED
+  ACKNOWLEDGED
+  PROCESSING
+  ON_HOLD
+  COMPLETED
+  PARTIALLY_RECEIVED
+  RECEIVED
+  REJECTED
+  CANCELLED
+}
+
+enum QualityInspectionOverallStatus {
+  PASSED
+  FAILED
+  CONDITIONAL_PASS
+  REQUIRES_REWORK
+}
+
+enum QualityCheckItemStatus {
+  PASS
+  FAIL
+  NOT_APPLICABLE
+  NOT_CHECKED
+}
+
+enum AssemblyFittingStatus {
+  PENDING
+  IN_PROGRESS
+  COMPLETED
+  REQUIRES_REWORK
+}
+
+enum DeliveryMethod {
+  STORE_COLLECTION
+  HOME_DELIVERY
+  COURIER
+  OTHER
+}
+
+enum RemakeReason {
+  WRONG_POWER
+  WRONG_AXIS
+  WRONG_PD
+  WRONG_FITTING_HEIGHT
+  COATING_DEFECT
+  LENS_DAMAGE
+  FRAME_DAMAGE
+  CUSTOMER_DISCOMFORT
+  PRESCRIPTION_CHANGE
+  OTHER
+}
+
+enum RemakeResponsibility {
+  LABORATORY
+  OPTICA
+  SUPPLIER
+  CUSTOMER
+  UNDETERMINED
+}
+
 model User {
   id              String     @id @default(uuid()) @db.Uuid
   email           String     @unique @db.VarChar(320)
@@ -555,6 +686,17 @@ model User {
   enteredExternalPrescriptions ExternalPrescription[]         @relation("ExternalRxEnteredBy")
   verifiedExternalPrescriptions ExternalPrescription[]        @relation("ExternalRxVerifiedBy")
   uploadedClinicalDocuments    ClinicalDocument[]             @relation("ClinicalDocUploadedBy")
+  assignedSpectacleOrders      SpectacleOrder[]               @relation("SpectacleOrderAssignedStaff")
+  createdSpectacleOrders       SpectacleOrder[]               @relation("SpectacleOrderCreatedBy")
+  updatedSpectacleOrders       SpectacleOrder[]               @relation("SpectacleOrderUpdatedBy")
+  dispatchedLabOrders          LaboratoryOrder[]              @relation("LabOrderDispatchedBy")
+  receivedLabOrders            LaboratoryOrder[]              @relation("LabOrderReceivedBy")
+  labOrderHistoryActions       LaboratoryOrderHistory[]       @relation("LabOrderHistoryActor")
+  performedQualityInspections  SpectacleQualityInspection[]   @relation("QualityInspectionBy")
+  assembledSpectacles          SpectacleAssembly[]            @relation("SpectacleAssembledBy")
+  deliveredSpectacles          SpectacleDelivery[]            @relation("SpectacleDeliveredBy")
+  createdSpectacleRemakes      SpectacleRemake[]              @relation("SpectacleRemakeCreatedBy")
+  approvedSpectacleRemakes     SpectacleRemake[]              @relation("SpectacleRemakeApprovedBy")
 
   @@index([status])
   @@map("users")
@@ -667,6 +809,23 @@ model Organization {
   prescriptionItems       PrescriptionItem[]
   externalPrescriptions   ExternalPrescription[]
   clinicalDocuments       ClinicalDocument[]
+  spectacleSequences      SpectacleSequence[]
+  opticalLaboratories     OpticalLaboratory[]
+  spectacleOrders         SpectacleOrder[]
+  spectacleOrderItems     SpectacleOrderItem[]
+  spectacleFrameSelections SpectacleFrameSelection[]
+  lensConfigurations      LensConfiguration[]
+  spectacleRxSnapshots    SpectaclePrescriptionSnapshot[]
+  fittingMeasurements     SpectacleFittingMeasurement[]
+  laboratoryOrders        LaboratoryOrder[]
+  laboratoryOrderItems    LaboratoryOrderItem[]
+  laboratoryOrderHistory  LaboratoryOrderHistory[]
+  qualityInspections      SpectacleQualityInspection[]
+  qualityCheckItems       SpectacleQualityCheckItem[]
+  spectacleAssemblies     SpectacleAssembly[]
+  spectacleDeliveries     SpectacleDelivery[]
+  spectacleRemakes        SpectacleRemake[]
+  spectacleWarranties     SpectacleWarranty[]
 
   @@index([status])
   @@map("organizations")
@@ -772,6 +931,11 @@ model Branch {
   clinicalEncounters      ClinicalEncounter[]
   prescriptions           Prescription[]
   externalPrescriptions   ExternalPrescription[]
+  spectacleOrders         SpectacleOrder[]
+  laboratoryOrders        LaboratoryOrder[]
+  qualityInspections      SpectacleQualityInspection[]
+  spectacleAssemblies     SpectacleAssembly[]
+  spectacleDeliveries     SpectacleDelivery[]
 
   @@unique([organizationId, code])
   @@index([organizationId, isActive])
@@ -1111,6 +1275,11 @@ model Customer {
   representedPatients  PatientRepresentative[]  @relation("RepresentativeCustomer")
   bookedAppointments   Appointment[]            @relation("AppointmentBookingCustomer")
   guardianAppointments Appointment[]            @relation("AppointmentGuardianCustomer")
+  spectacleOrdersAcct  SpectacleOrder[]         @relation("SpectacleOrderAccountCustomer")
+  spectacleOrdersPayer SpectacleOrder[]         @relation("SpectacleOrderPayerCustomer")
+  spectacleOrdersOrd   SpectacleOrder[]         @relation("SpectacleOrderOrderingCustomer")
+  spectacleOrdersWear  SpectacleOrder[]         @relation("SpectacleOrderWearerCustomer")
+  spectacleDeliveries  SpectacleDelivery[]      @relation("SpectacleDeliveryCustomer")
 
   @@unique([organizationId, customerNumber])
   @@index([organizationId, status, createdAt])
@@ -1827,6 +1996,7 @@ model Supplier {
   goodsReceivedNotes GoodsReceivedNote[]
   purchaseReturns    PurchaseReturn[]
   supplierInvoices   SupplierInvoice[]
+  opticalLaboratories OpticalLaboratory[]
 
   @@unique([organizationId, supplierCode])
   @@index([organizationId, status])
@@ -2423,6 +2593,7 @@ model Sale {
   exchangeForReturn  SalesReturn?        @relation("SalesReturnExchangeSale")
   refunds            SaleRefund[]
   prescription       Prescription?       @relation(fields: [prescriptionId], references: [id], onDelete: SetNull)
+  spectacleOrders    SpectacleOrder[]
 
   @@unique([organizationId, saleNumber])
   @@unique([organizationId, idempotencyKey])
@@ -2746,6 +2917,7 @@ model Patient {
   prescriptions         Prescription[]
   externalPrescriptions ExternalPrescription[]
   clinicalDocuments     ClinicalDocument[]
+  spectacleOrders       SpectacleOrder[]
 
   @@unique([organizationId, patientNumber])
   @@index([organizationId, status, createdAt])
@@ -3010,6 +3182,7 @@ model Prescription {
   amendsPrescription   Prescription?      @relation("PrescriptionAmendment")
   items                PrescriptionItem[]
   sales                Sale[]
+  spectacleOrders      SpectacleOrder[]
 
   @@unique([organizationId, prescriptionNumber])
   @@index([organizationId, patientId, status])
@@ -3066,6 +3239,7 @@ model ExternalPrescription {
   patient      Patient      @relation(fields: [patientId], references: [id], onDelete: Restrict)
   enteredBy    User?        @relation("ExternalRxEnteredBy", fields: [enteredById], references: [id], onDelete: SetNull)
   verifiedBy   User?        @relation("ExternalRxVerifiedBy", fields: [verifiedById], references: [id], onDelete: SetNull)
+  spectacleOrders SpectacleOrder[]
 
   @@index([organizationId, patientId, verificationStatus])
   @@map("external_prescriptions")
@@ -3090,4 +3264,478 @@ model ClinicalDocument {
 
   @@index([organizationId, patientId])
   @@map("clinical_documents")
+}
+
+model SpectacleSequence {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  sequenceKey    String   @map("sequence_key") @db.VarChar(120)
+  prefix         String   @db.VarChar(32)
+  lastValue      Int      @default(0) @map("last_value")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, sequenceKey])
+  @@map("spectacle_sequences")
+}
+
+model OpticalLaboratory {
+  id                     String           @id @default(uuid()) @db.Uuid
+  organizationId         String           @map("organization_id") @db.Uuid
+  supplierId             String?          @map("supplier_id") @db.Uuid
+  laboratoryCode         String           @map("laboratory_code") @db.VarChar(40)
+  name                   String           @db.VarChar(200)
+  legalName              String?          @map("legal_name") @db.VarChar(200)
+  contactPerson          String?          @map("contact_person") @db.VarChar(160)
+  phone                  String?          @db.VarChar(30)
+  email                  String?          @db.VarChar(320)
+  address                String?          @db.VarChar(500)
+  city                   String?          @db.VarChar(100)
+  state                  String?          @db.VarChar(100)
+  pincode                String?          @db.VarChar(20)
+  gstin                  String?          @db.VarChar(20)
+  supportedLensTypes     Json?            @map("supported_lens_types")
+  supportedServices      Json?            @map("supported_services")
+  standardTurnaroundDays Int              @default(5) @map("standard_turnaround_days")
+  paymentTermsDays       Int              @default(30) @map("payment_terms_days")
+  notes                  String?          @db.Text
+  status                 LaboratoryStatus @default(ACTIVE)
+  createdAt              DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt              DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt              DateTime?        @map("deleted_at") @db.Timestamptz(6)
+
+  organization       Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  supplier           Supplier?           @relation(fields: [supplierId], references: [id], onDelete: SetNull)
+  lensConfigurations LensConfiguration[]
+  laboratoryOrders   LaboratoryOrder[]
+
+  @@unique([organizationId, laboratoryCode])
+  @@index([organizationId, status])
+  @@map("optical_laboratories")
+}
+
+model SpectacleOrder {
+  id                     String               @id @default(uuid()) @db.Uuid
+  organizationId         String               @map("organization_id") @db.Uuid
+  branchId               String               @map("branch_id") @db.Uuid
+  orderNumber            String               @map("order_number") @db.VarChar(40)
+  saleId                 String?              @map("sale_id") @db.Uuid
+  invoiceId              String?              @map("invoice_id") @db.Uuid
+  customerId             String?              @map("customer_id") @db.Uuid
+  payerCustomerId        String?              @map("payer_customer_id") @db.Uuid
+  orderingCustomerId     String?              @map("ordering_customer_id") @db.Uuid
+  wearerCustomerId       String?              @map("wearer_customer_id") @db.Uuid
+  patientId              String?              @map("patient_id") @db.Uuid
+  prescriptionId         String?              @map("prescription_id") @db.Uuid
+  externalPrescriptionId String?              @map("external_prescription_id") @db.Uuid
+  orderType              SpectacleOrderType   @default(FULL_SPECTACLE) @map("order_type")
+  orderSource            SpectacleOrderSource @default(IN_HOUSE_PRESCRIPTION) @map("order_source")
+  status                 SpectacleOrderStatus @default(DRAFT)
+  priority               String               @default("NORMAL") @db.VarChar(20)
+  orderDate              DateTime             @default(now()) @map("order_date") @db.Timestamptz(6)
+  expectedCompletionDate DateTime?            @map("expected_completion_date") @db.Date
+  actualCompletionDate   DateTime?            @map("actual_completion_date") @db.Date
+  deliveryDate           DateTime?            @map("delivery_date") @db.Timestamptz(6)
+  assignedStaffId        String?              @map("assigned_staff_id") @db.Uuid
+  notes                  String?              @db.Text
+  internalNotes          String?              @map("internal_notes") @db.Text
+  createdById            String?              @map("created_by_id") @db.Uuid
+  updatedById            String?              @map("updated_by_id") @db.Uuid
+  createdAt              DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt              DateTime             @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt              DateTime?            @map("deleted_at") @db.Timestamptz(6)
+
+  organization         Organization                  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  branch               Branch                        @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  sale                 Sale?                         @relation(fields: [saleId], references: [id], onDelete: SetNull)
+  customer             Customer?                     @relation("SpectacleOrderAccountCustomer", fields: [customerId], references: [id], onDelete: SetNull)
+  payerCustomer        Customer?                     @relation("SpectacleOrderPayerCustomer", fields: [payerCustomerId], references: [id], onDelete: SetNull)
+  orderingCustomer     Customer?                     @relation("SpectacleOrderOrderingCustomer", fields: [orderingCustomerId], references: [id], onDelete: SetNull)
+  wearerCustomer       Customer?                     @relation("SpectacleOrderWearerCustomer", fields: [wearerCustomerId], references: [id], onDelete: SetNull)
+  patient              Patient?                      @relation(fields: [patientId], references: [id], onDelete: SetNull)
+  prescription         Prescription?                 @relation(fields: [prescriptionId], references: [id], onDelete: SetNull)
+  externalPrescription ExternalPrescription?         @relation(fields: [externalPrescriptionId], references: [id], onDelete: SetNull)
+  assignedStaff        User?                         @relation("SpectacleOrderAssignedStaff", fields: [assignedStaffId], references: [id], onDelete: SetNull)
+  createdBy            User?                         @relation("SpectacleOrderCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedBy            User?                         @relation("SpectacleOrderUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+  items                SpectacleOrderItem[]
+  frameSelection       SpectacleFrameSelection?
+  lensConfigurations   LensConfiguration[]
+  prescriptionSnapshot SpectaclePrescriptionSnapshot?
+  fittingMeasurements  SpectacleFittingMeasurement[]
+  laboratoryOrders     LaboratoryOrder[]
+  qualityInspections   SpectacleQualityInspection[]
+  assembly             SpectacleAssembly?
+  deliveries           SpectacleDelivery[]
+  remakes              SpectacleRemake[]
+  warranties           SpectacleWarranty[]
+
+  @@unique([organizationId, orderNumber])
+  @@index([organizationId, branchId, status, orderDate])
+  @@index([organizationId, patientId])
+  @@map("spectacle_orders")
+}
+
+model SpectacleOrderItem {
+  id                String                 @id @default(uuid()) @db.Uuid
+  organizationId    String                 @map("organization_id") @db.Uuid
+  orderId           String                 @map("order_id") @db.Uuid
+  itemType          SpectacleOrderItemType @map("item_type")
+  productId         String?                @map("product_id") @db.Uuid
+  productVariantId  String?                @map("product_variant_id") @db.Uuid
+  description       String                 @db.VarChar(255)
+  quantity          Decimal                @default(1) @db.Decimal(14, 3)
+  unitPrice         Decimal                @default(0) @map("unit_price") @db.Decimal(14, 2)
+  costPriceSnapshot Decimal                @default(0) @map("cost_price_snapshot") @db.Decimal(14, 2)
+  notes             String?                @db.VarChar(500)
+  createdAt         DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime               @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization       Organization          @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  order              SpectacleOrder        @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  lensConfigurations LensConfiguration[]
+  labOrderItems      LaboratoryOrderItem[]
+
+  @@index([orderId])
+  @@map("spectacle_order_items")
+}
+
+model SpectacleFrameSelection {
+  id                  String   @id @default(uuid()) @db.Uuid
+  organizationId      String   @map("organization_id") @db.Uuid
+  orderId             String   @unique @map("order_id") @db.Uuid
+  productId           String   @map("product_id") @db.Uuid
+  productVariantId    String   @map("product_variant_id") @db.Uuid
+  frameBrandSnapshot  String?  @map("frame_brand_snapshot") @db.VarChar(120)
+  modelSnapshot       String   @map("model_snapshot") @db.VarChar(200)
+  frameType           String?  @map("frame_type") @db.VarChar(60)
+  material            String?  @db.VarChar(60)
+  colour              String?  @db.VarChar(60)
+  eyeSize             String?  @map("eye_size") @db.VarChar(20)
+  bridgeSize          String?  @map("bridge_size") @db.VarChar(20)
+  templeLength        String?  @map("temple_length") @db.VarChar(20)
+  frameA              Decimal? @map("frame_a") @db.Decimal(6, 2)
+  frameB              Decimal? @map("frame_b") @db.Decimal(6, 2)
+  effectiveDiameter   Decimal? @map("effective_diameter") @db.Decimal(6, 2)
+  isReserved          Boolean  @default(false) @map("is_reserved")
+  isConsumed          Boolean  @default(false) @map("is_consumed")
+  selectedAt          DateTime @default(now()) @map("selected_at") @db.Timestamptz(6)
+  selectedById        String?  @map("selected_by_id") @db.Uuid
+  notes               String?  @db.VarChar(500)
+
+  organization Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  order        SpectacleOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@map("spectacle_frame_selections")
+}
+
+model LensConfiguration {
+  id                       String        @id @default(uuid()) @db.Uuid
+  organizationId           String        @map("organization_id") @db.Uuid
+  orderId                  String        @map("order_id") @db.Uuid
+  orderItemId              String?       @map("order_item_id") @db.Uuid
+  eye                      EyeLaterality @default(OU)
+  lensCategory             LensCategory  @map("lens_category")
+  lensDesign               String?       @map("lens_design") @db.VarChar(120)
+  lensMaterial             String?       @map("lens_material") @db.VarChar(120)
+  refractiveIndex          String?       @map("refractive_index") @db.VarChar(20)
+  lensBrand                String?       @map("lens_brand") @db.VarChar(120)
+  lensModel                String?       @map("lens_model") @db.VarChar(120)
+  coating                  String?       @db.VarChar(120)
+  tint                     String?       @db.VarChar(80)
+  photochromic             Boolean       @default(false)
+  blueFilter               Boolean       @default(false) @map("blue_filter")
+  polarised                Boolean       @default(false)
+  baseCurve                Decimal?      @map("base_curve") @db.Decimal(5, 2)
+  diameter                 Decimal?      @db.Decimal(5, 2)
+  edgeThickness            Decimal?      @map("edge_thickness") @db.Decimal(5, 2)
+  centerThickness          Decimal?      @map("center_thickness") @db.Decimal(5, 2)
+  supplierProductMappingId String?       @map("supplier_product_mapping_id") @db.Uuid
+  labId                    String?       @map("lab_id") @db.Uuid
+  purchaseCost             Decimal       @default(0) @map("purchase_cost") @db.Decimal(14, 2)
+  sellingPrice             Decimal       @default(0) @map("selling_price") @db.Decimal(14, 2)
+  notes                    String?       @db.VarChar(500)
+  createdAt                DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization  Organization          @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  order         SpectacleOrder        @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  orderItem     SpectacleOrderItem?   @relation(fields: [orderItemId], references: [id], onDelete: SetNull)
+  laboratory    OpticalLaboratory?    @relation(fields: [labId], references: [id], onDelete: SetNull)
+  labOrderItems LaboratoryOrderItem[]
+
+  @@index([orderId])
+  @@map("lens_configurations")
+}
+
+model SpectaclePrescriptionSnapshot {
+  id                       String    @id @default(uuid()) @db.Uuid
+  organizationId           String    @map("organization_id") @db.Uuid
+  orderId                  String    @unique @map("order_id") @db.Uuid
+  patientId                String?   @map("patient_id") @db.Uuid
+  prescriptionId           String?   @map("prescription_id") @db.Uuid
+  externalPrescriptionId   String?   @map("external_prescription_id") @db.Uuid
+  sourceType               String    @map("source_type") @db.VarChar(40)
+  sourceVerificationStatus String?   @map("source_verification_status") @db.VarChar(40)
+  prescribingClinicianName String?   @map("prescribing_clinician_name") @db.VarChar(200)
+  externalPrescriberName   String?   @map("external_prescriber_name") @db.VarChar(200)
+  prescriptionIssuedDate   DateTime? @map("prescription_issued_date") @db.Date
+  prescriptionExpiryDate   DateTime? @map("prescription_expiry_date") @db.Date
+  odSnapshot               Json?     @map("od_snapshot")
+  osSnapshot               Json?     @map("os_snapshot")
+  dispensingOverrides      Json?     @map("dispensing_overrides")
+  createdAt                DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  organization Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  order        SpectacleOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@map("spectacle_prescription_snapshots")
+}
+
+model SpectacleFittingMeasurement {
+  id                String         @id @default(uuid()) @db.Uuid
+  organizationId    String         @map("organization_id") @db.Uuid
+  orderId           String         @map("order_id") @db.Uuid
+  eye               EyeLaterality?
+  measurementCode   String         @map("measurement_code") @db.VarChar(60)
+  measurementValue  String         @map("measurement_value") @db.VarChar(60)
+  unit              String         @default("mm") @db.VarChar(20)
+  measurementMethod String?        @map("measurement_method") @db.VarChar(80)
+  version           Int            @default(1)
+  recordedById      String?        @map("recorded_by_id") @db.Uuid
+  recordedAt        DateTime       @default(now()) @map("recorded_at") @db.Timestamptz(6)
+  notes             String?        @db.VarChar(500)
+
+  organization Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  order        SpectacleOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId, measurementCode])
+  @@map("spectacle_fitting_measurements")
+}
+
+model LaboratoryOrder {
+  id                 String                @id @default(uuid()) @db.Uuid
+  organizationId     String                @map("organization_id") @db.Uuid
+  branchId           String                @map("branch_id") @db.Uuid
+  orderId            String                @map("order_id") @db.Uuid
+  labId              String                @map("lab_id") @db.Uuid
+  labOrderNumber     String                @map("lab_order_number") @db.VarChar(40)
+  dispatchDate       DateTime?             @map("dispatch_date") @db.Timestamptz(6)
+  expectedReturnDate DateTime?             @map("expected_return_date") @db.Date
+  actualReturnDate   DateTime?             @map("actual_return_date") @db.Timestamptz(6)
+  status             LaboratoryOrderStatus @default(DRAFT)
+  supplierReference  String?               @map("supplier_reference") @db.VarChar(120)
+  deliveryReference  String?               @map("delivery_reference") @db.VarChar(120)
+  purchaseOrderId    String?               @map("purchase_order_id") @db.Uuid
+  notes              String?               @db.Text
+  dispatchedById     String?               @map("dispatched_by_id") @db.Uuid
+  receivedById       String?               @map("received_by_id") @db.Uuid
+  createdAt          DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime              @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization       Organization                 @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  branch             Branch                       @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  spectacleOrder     SpectacleOrder               @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  laboratory         OpticalLaboratory            @relation(fields: [labId], references: [id], onDelete: Restrict)
+  dispatchedBy       User?                        @relation("LabOrderDispatchedBy", fields: [dispatchedById], references: [id], onDelete: SetNull)
+  receivedBy         User?                        @relation("LabOrderReceivedBy", fields: [receivedById], references: [id], onDelete: SetNull)
+  items              LaboratoryOrderItem[]
+  history            LaboratoryOrderHistory[]
+  qualityInspections SpectacleQualityInspection[]
+  remakesOriginal    SpectacleRemake[]            @relation("RemakeOriginalLabOrder")
+  remakesReplacement SpectacleRemake[]            @relation("RemakeReplacementLabOrder")
+
+  @@unique([organizationId, labOrderNumber])
+  @@index([organizationId, branchId, status])
+  @@index([orderId])
+  @@map("laboratory_orders")
+}
+
+model LaboratoryOrderItem {
+  id                          String        @id @default(uuid()) @db.Uuid
+  organizationId              String        @map("organization_id") @db.Uuid
+  laboratoryOrderId           String        @map("laboratory_order_id") @db.Uuid
+  spectacleOrderItemId        String?       @map("spectacle_order_item_id") @db.Uuid
+  lensConfigurationId         String?       @map("lens_configuration_id") @db.Uuid
+  eye                         EyeLaterality @default(OU)
+  lensSpecificationsSnapshot  Json          @map("lens_specifications_snapshot")
+  prescriptionSnapshot        Json?         @map("prescription_snapshot")
+  fittingMeasurementsSnapshot Json?         @map("fitting_measurements_snapshot")
+  quantity                    Decimal       @default(1) @db.Decimal(14, 3)
+  unitCost                    Decimal       @default(0) @map("unit_cost") @db.Decimal(14, 2)
+  status                      String        @default("PENDING") @db.VarChar(30)
+  receivedQuantity            Decimal       @default(0) @map("received_quantity") @db.Decimal(14, 3)
+  rejectedQuantity            Decimal       @default(0) @map("rejected_quantity") @db.Decimal(14, 3)
+  rejectionReason             String?       @map("rejection_reason") @db.VarChar(500)
+  notes                       String?       @db.VarChar(500)
+
+  organization       Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  laboratoryOrder    LaboratoryOrder     @relation(fields: [laboratoryOrderId], references: [id], onDelete: Cascade)
+  spectacleOrderItem SpectacleOrderItem? @relation(fields: [spectacleOrderItemId], references: [id], onDelete: SetNull)
+  lensConfiguration  LensConfiguration?  @relation(fields: [lensConfigurationId], references: [id], onDelete: SetNull)
+
+  @@index([laboratoryOrderId])
+  @@map("laboratory_order_items")
+}
+
+model LaboratoryOrderHistory {
+  id                String                 @id @default(uuid()) @db.Uuid
+  organizationId    String                 @map("organization_id") @db.Uuid
+  laboratoryOrderId String                 @map("laboratory_order_id") @db.Uuid
+  previousStatus    LaboratoryOrderStatus? @map("previous_status")
+  newStatus         LaboratoryOrderStatus  @map("new_status")
+  action            String                 @db.VarChar(80)
+  remarks           String?                @db.VarChar(500)
+  performedById     String?                @map("performed_by_id") @db.Uuid
+  createdAt         DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  organization    Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  laboratoryOrder LaboratoryOrder @relation(fields: [laboratoryOrderId], references: [id], onDelete: Cascade)
+  performedBy     User?           @relation("LabOrderHistoryActor", fields: [performedById], references: [id], onDelete: SetNull)
+
+  @@index([laboratoryOrderId, createdAt])
+  @@map("laboratory_order_history")
+}
+
+model SpectacleQualityInspection {
+  id                String                         @id @default(uuid()) @db.Uuid
+  organizationId    String                         @map("organization_id") @db.Uuid
+  branchId          String                         @map("branch_id") @db.Uuid
+  orderId           String                         @map("order_id") @db.Uuid
+  laboratoryOrderId String?                        @map("laboratory_order_id") @db.Uuid
+  inspectionNumber  String                         @map("inspection_number") @db.VarChar(40)
+  inspectedById     String?                        @map("inspected_by_id") @db.Uuid
+  inspectionDate    DateTime                       @default(now()) @map("inspection_date") @db.Timestamptz(6)
+  overallStatus     QualityInspectionOverallStatus @map("overall_status")
+  isOverridden      Boolean                        @default(false) @map("is_overridden")
+  overrideReason    String?                        @map("override_reason") @db.VarChar(500)
+  remarks           String?                        @db.Text
+  createdAt         DateTime                       @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  organization    Organization                @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  branch          Branch                      @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  order           SpectacleOrder              @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  laboratoryOrder LaboratoryOrder?            @relation(fields: [laboratoryOrderId], references: [id], onDelete: SetNull)
+  inspectedBy     User?                       @relation("QualityInspectionBy", fields: [inspectedById], references: [id], onDelete: SetNull)
+  checkItems      SpectacleQualityCheckItem[]
+
+  @@unique([organizationId, inspectionNumber])
+  @@index([orderId])
+  @@map("spectacle_quality_inspections")
+}
+
+model SpectacleQualityCheckItem {
+  id             String                 @id @default(uuid()) @db.Uuid
+  organizationId String                 @map("organization_id") @db.Uuid
+  inspectionId   String                 @map("inspection_id") @db.Uuid
+  checkCode      String                 @map("check_code") @db.VarChar(60)
+  checkLabel     String                 @map("check_label") @db.VarChar(160)
+  expectedValue  String?                @map("expected_value") @db.VarChar(120)
+  measuredValue  String?                @map("measured_value") @db.VarChar(120)
+  status         QualityCheckItemStatus @default(NOT_CHECKED)
+  remarks        String?                @db.VarChar(300)
+
+  organization Organization               @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  inspection   SpectacleQualityInspection @relation(fields: [inspectionId], references: [id], onDelete: Cascade)
+
+  @@index([inspectionId])
+  @@map("spectacle_quality_check_items")
+}
+
+model SpectacleAssembly {
+  id                   String                @id @default(uuid()) @db.Uuid
+  organizationId       String                @map("organization_id") @db.Uuid
+  branchId             String                @map("branch_id") @db.Uuid
+  orderId              String                @unique @map("order_id") @db.Uuid
+  assembledById        String?               @map("assembled_by_id") @db.Uuid
+  assemblyDate         DateTime              @default(now()) @map("assembly_date") @db.Timestamptz(6)
+  fittingStatus        AssemblyFittingStatus @default(PENDING) @map("fitting_status")
+  adjustmentNotes      String?               @map("adjustment_notes") @db.Text
+  finalInspectionNotes String?               @map("final_inspection_notes") @db.Text
+  completedAt          DateTime?             @map("completed_at") @db.Timestamptz(6)
+  createdAt            DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime              @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  branch       Branch         @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  order        SpectacleOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  assembledBy  User?          @relation("SpectacleAssembledBy", fields: [assembledById], references: [id], onDelete: SetNull)
+
+  @@map("spectacle_assemblies")
+}
+
+model SpectacleDelivery {
+  id                          String         @id @default(uuid()) @db.Uuid
+  organizationId              String         @map("organization_id") @db.Uuid
+  branchId                    String         @map("branch_id") @db.Uuid
+  orderId                     String         @map("order_id") @db.Uuid
+  deliveredToCustomerId       String?        @map("delivered_to_customer_id") @db.Uuid
+  deliveredToRepresentativeId String?        @map("delivered_to_representative_id") @db.Uuid
+  deliveryMethod              DeliveryMethod @default(STORE_COLLECTION) @map("delivery_method")
+  deliveryDate                DateTime       @default(now()) @map("delivery_date") @db.Timestamptz(6)
+  deliveredById               String?        @map("delivered_by_id") @db.Uuid
+  receivedByName              String?        @map("received_by_name") @db.VarChar(200)
+  customerAcknowledgement     Boolean        @default(true) @map("customer_acknowledgement")
+  notes                       String?        @db.VarChar(500)
+  status                      String         @default("COMPLETED") @db.VarChar(30)
+  createdAt                   DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  organization        Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  branch              Branch         @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  order               SpectacleOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  deliveredToCustomer Customer?      @relation("SpectacleDeliveryCustomer", fields: [deliveredToCustomerId], references: [id], onDelete: SetNull)
+  deliveredBy         User?          @relation("SpectacleDeliveredBy", fields: [deliveredById], references: [id], onDelete: SetNull)
+
+  @@index([orderId])
+  @@map("spectacle_deliveries")
+}
+
+model SpectacleRemake {
+  id                           String               @id @default(uuid()) @db.Uuid
+  organizationId               String               @map("organization_id") @db.Uuid
+  orderId                      String               @map("order_id") @db.Uuid
+  remakeNumber                 String               @map("remake_number") @db.VarChar(40)
+  originalLaboratoryOrderId    String?              @map("original_laboratory_order_id") @db.Uuid
+  replacementLaboratoryOrderId String?              @map("replacement_laboratory_order_id") @db.Uuid
+  remakeReason                 RemakeReason         @map("remake_reason")
+  defectCategory               String?              @map("defect_category") @db.VarChar(120)
+  responsibility               RemakeResponsibility @default(UNDETERMINED)
+  status                       String               @default("REQUESTED") @db.VarChar(30)
+  cost                         Decimal              @default(0) @db.Decimal(14, 2)
+  notes                        String?              @db.Text
+  createdById                  String?              @map("created_by_id") @db.Uuid
+  approvedById                 String?              @map("approved_by_id") @db.Uuid
+  createdAt                    DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                    DateTime             @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization               Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  order                      SpectacleOrder   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  originalLaboratoryOrder    LaboratoryOrder? @relation("RemakeOriginalLabOrder", fields: [originalLaboratoryOrderId], references: [id], onDelete: SetNull)
+  replacementLaboratoryOrder LaboratoryOrder? @relation("RemakeReplacementLabOrder", fields: [replacementLaboratoryOrderId], references: [id], onDelete: SetNull)
+  createdBy                  User?            @relation("SpectacleRemakeCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  approvedBy                 User?            @relation("SpectacleRemakeApprovedBy", fields: [approvedById], references: [id], onDelete: SetNull)
+
+  @@unique([organizationId, remakeNumber])
+  @@index([orderId])
+  @@map("spectacle_remakes")
+}
+
+model SpectacleWarranty {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  orderId        String   @map("order_id") @db.Uuid
+  coverageType   String   @map("coverage_type") @db.VarChar(80)
+  startDate      DateTime @map("start_date") @db.Date
+  expiryDate     DateTime @map("expiry_date") @db.Date
+  terms          String?  @db.Text
+  status         String   @default("ACTIVE") @db.VarChar(30)
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  organization Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  order        SpectacleOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId])
+  @@map("spectacle_warranties")
 }

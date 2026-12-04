@@ -6,7 +6,9 @@ import {
   Boxes,
   Building2,
   ChevronRight,
+  FlaskConical,
   GitBranch,
+  Glasses,
   KeyRound,
   LayoutDashboard,
   Loader2,
@@ -198,6 +200,11 @@ export function WorkspaceShell({
     permissions.has(OPTICA_PERMISSIONS.CLINIC_VIEW_DASHBOARD) ||
     permissions.has(OPTICA_PERMISSIONS.CLINIC_VIEW_APPOINTMENTS) ||
     permissions.has(OPTICA_PERMISSIONS.CLINIC_READ);
+  const canViewOrders =
+    ctx?.isOwner ||
+    ctx?.isSuperAdmin ||
+    permissions.has(OPTICA_PERMISSIONS.SPECTACLE_ORDERS_VIEW) ||
+    permissions.has(OPTICA_PERMISSIONS.ORDERS_READ);
 
   const navItems = [
     ...(canViewOrg
@@ -296,6 +303,22 @@ export function WorkspaceShell({
             label: 'Clinic',
             href: '/organization/clinic',
             icon: Stethoscope,
+            exact: false,
+          },
+        ]
+      : []),
+    ...(canViewOrders
+      ? [
+          {
+            label: 'Spectacle Orders',
+            href: '/organization/orders',
+            icon: Glasses,
+            exact: false,
+          },
+          {
+            label: 'Laboratories',
+            href: '/organization/labs',
+            icon: FlaskConical,
             exact: false,
           },
         ]
