@@ -13,9 +13,11 @@ import {
   LogOut,
   Menu,
   Package,
+  Receipt,
   Settings,
   Shield,
   ShoppingBag,
+  ShoppingCart,
   Truck,
   UserCheck,
   Users,
@@ -180,6 +182,15 @@ export function WorkspaceShell({
     ctx?.isOwner ||
     ctx?.isSuperAdmin ||
     permissions.has(OPTICA_PERMISSIONS.PROCUREMENT_VIEW);
+  const canViewSales =
+    ctx?.isOwner ||
+    ctx?.isSuperAdmin ||
+    permissions.has(OPTICA_PERMISSIONS.SALES_READ);
+  const canUsePos =
+    ctx?.isOwner ||
+    ctx?.isSuperAdmin ||
+    permissions.has(OPTICA_PERMISSIONS.SALES_CHECKOUT) ||
+    permissions.has(OPTICA_PERMISSIONS.SALES_CREATE);
 
   const navItems = [
     ...(canViewOrg
@@ -248,6 +259,26 @@ export function WorkspaceShell({
             label: 'Procurement',
             href: '/organization/procurement',
             icon: ShoppingBag,
+            exact: false,
+          },
+        ]
+      : []),
+    ...(canUsePos
+      ? [
+          {
+            label: 'POS',
+            href: '/organization/pos',
+            icon: ShoppingCart,
+            exact: false,
+          },
+        ]
+      : []),
+    ...(canViewSales
+      ? [
+          {
+            label: 'Sales',
+            href: '/organization/sales',
+            icon: Receipt,
             exact: false,
           },
         ]

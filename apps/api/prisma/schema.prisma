@@ -271,6 +271,91 @@ enum AccountingExportStatus {
   POSTED
 }
 
+enum SaleType {
+  RETAIL
+  CLINIC_BILLED
+  QUOTATION_CONVERTED
+  EXCHANGE
+}
+
+enum SaleStatus {
+  DRAFT
+  CONFIRMED
+  COMPLETED
+  CANCELLED
+  VOIDED
+}
+
+enum SalePaymentStatus {
+  UNPAID
+  PARTIAL
+  PAID
+  REFUNDED
+  PARTIALLY_REFUNDED
+}
+
+enum QuotationStatus {
+  DRAFT
+  SENT
+  ACCEPTED
+  REJECTED
+  EXPIRED
+  CONVERTED
+}
+
+enum InvoiceType {
+  TAX_INVOICE
+  BILL_OF_SUPPLY
+  RETAIL_INVOICE
+  CREDIT_NOTE
+}
+
+enum SalesInvoiceStatus {
+  ISSUED
+  CANCELLED
+  VOIDED
+  CREDIT_NOTED
+}
+
+enum SalePaymentMethod {
+  CASH
+  UPI
+  CARD
+  BANK_TRANSFER
+  CHEQUE
+  CREDIT
+  OTHER
+}
+
+enum PaymentRecordStatus {
+  RECORDED
+  CONFIRMED
+  FAILED
+  REVERSED
+}
+
+enum SalesReturnStatus {
+  DRAFT
+  APPROVED
+  COMPLETED
+  REJECTED
+  CANCELLED
+}
+
+enum SalesReturnReason {
+  CUSTOMER_CHANGED_MIND
+  DEFECTIVE
+  WRONG_ITEM
+  SIZE_FIT_ISSUE
+  EXCHANGE
+  OTHER
+}
+
+enum SalesDiscountType {
+  PERCENTAGE
+  FIXED_AMOUNT
+}
+
 model User {
   id              String     @id @default(uuid()) @db.Uuid
   email           String     @unique @db.VarChar(320)
@@ -326,6 +411,17 @@ model User {
   dispatchedPurchaseReturns    PurchaseReturn[]               @relation("PurchaseReturnDispatchedBy")
   createdSupplierInvoices      SupplierInvoice[]              @relation("SupplierInvoiceCreatedBy")
   verifiedSupplierInvoices     SupplierInvoice[]              @relation("SupplierInvoiceVerifiedBy")
+  createdQuotations            SalesQuotation[]               @relation("QuotationCreatedBy")
+  updatedQuotations            SalesQuotation[]               @relation("QuotationUpdatedBy")
+  createdSales                 Sale[]                         @relation("SaleCreatedBy")
+  updatedSales                 Sale[]                         @relation("SaleUpdatedBy")
+  voidedSales                  Sale[]                         @relation("SaleVoidedBy")
+  discountApprovedSales        Sale[]                         @relation("SaleDiscountApprovedBy")
+  createdSalesInvoices         SalesInvoice[]                 @relation("SalesInvoiceCreatedBy")
+  recordedSalePayments         SalePayment[]                  @relation("SalePaymentRecordedBy")
+  createdSalesReturns          SalesReturn[]                  @relation("SalesReturnCreatedBy")
+  approvedSalesReturns         SalesReturn[]                  @relation("SalesReturnApprovedBy")
+  issuedSaleRefunds            SaleRefund[]                   @relation("SaleRefundIssuedBy")
 
   @@index([status])
   @@map("users")
@@ -412,6 +508,17 @@ model Organization {
   purchaseReturns         PurchaseReturn[]
   purchaseReturnItems     PurchaseReturnItem[]
   supplierInvoices        SupplierInvoice[]
+  salesSequences          SalesSequence[]
+  salesQuotations         SalesQuotation[]
+  salesQuotationItems     SalesQuotationItem[]
+  sales                   Sale[]
+  saleItems               SaleItem[]
+  salesInvoices           SalesInvoice[]
+  salePayments            SalePayment[]
+  paymentAllocations      PaymentAllocation[]
+  salesReturns            SalesReturn[]
+  salesReturnItems        SalesReturnItem[]
+  saleRefunds             SaleRefund[]
 
   @@index([status])
   @@map("organizations")
@@ -505,6 +612,12 @@ model Branch {
   goodsReceivedNotes      GoodsReceivedNote[]
   purchaseReturns         PurchaseReturn[]
   supplierInvoices        SupplierInvoice[]
+  salesQuotations         SalesQuotation[]
+  sales                   Sale[]
+  salesInvoices           SalesInvoice[]
+  salePayments            SalePayment[]
+  salesReturns            SalesReturn[]
+  saleRefunds             SaleRefund[]
 
   @@unique([organizationId, code])
   @@index([organizationId, isActive])
@@ -829,6 +942,17 @@ model Customer {
   interactions         CustomerInteraction[]
   consent              CustomerConsent?
   consentHistory       CustomerConsentHistory[]
+  quotationsAsAccount  SalesQuotation[]         @relation("QuotationAccountCustomer")
+  quotationsAsPayer    SalesQuotation[]         @relation("QuotationPayerCustomer")
+  quotationsAsWearer   SalesQuotation[]         @relation("QuotationWearerCustomer")
+  quotationsAsOrderer  SalesQuotation[]         @relation("QuotationOrderingCustomer")
+  quotationItemWearer  SalesQuotationItem[]     @relation("QuotationItemWearer")
+  salesAsAccount       Sale[]                   @relation("SaleAccountCustomer")
+  salesAsPayer         Sale[]                   @relation("SalePayerCustomer")
+  salesAsWearer        Sale[]                   @relation("SaleWearerCustomer")
+  salesAsOrderer       Sale[]                   @relation("SaleOrderingCustomer")
+  saleItemWearer       SaleItem[]               @relation("SaleItemWearer")
+  salePayments         SalePayment[]
 
   @@unique([organizationId, customerNumber])
   @@index([organizationId, status, createdAt])
@@ -1198,6 +1322,9 @@ model Product {
   poItems          PurchaseOrderItem[]
   grnItems         GoodsReceivedNoteItem[]
   returnItems      PurchaseReturnItem[]
+  quotationItems   SalesQuotationItem[]
+  saleItems        SaleItem[]
+  salesReturnItems SalesReturnItem[]
 
   @@unique([organizationId, productCode])
   @@index([organizationId, productType, isActive])
@@ -1255,6 +1382,9 @@ model ProductVariant {
   poItems          PurchaseOrderItem[]
   grnItems         GoodsReceivedNoteItem[]
   returnItems      PurchaseReturnItem[]
+  quotationItems   SalesQuotationItem[]
+  saleItems        SaleItem[]
+  salesReturnItems SalesReturnItem[]
 
   @@unique([organizationId, sku])
   @@index([organizationId, barcode])
@@ -1335,8 +1465,11 @@ model InventoryBatch {
   movements     InventoryMovement[]
   adjustments   StockAdjustment[]
   transferItems StockTransferItem[]
-  grnItems      GoodsReceivedNoteItem[]
-  returnItems   PurchaseReturnItem[]
+  grnItems         GoodsReceivedNoteItem[]
+  returnItems      PurchaseReturnItem[]
+  quotationItems   SalesQuotationItem[]
+  saleItems        SaleItem[]
+  salesReturnItems SalesReturnItem[]
 
   @@unique([branchId, variantId, batchNumber])
   @@index([organizationId, branchId, expiryDate])
@@ -1943,4 +2076,445 @@ model SupplierInvoice {
   @@index([organizationId, branchId, status])
   @@index([organizationId, accountingExportStatus])
   @@map("supplier_invoices")
+}
+
+model SalesSequence {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  sequenceKey    String   @map("sequence_key") @db.VarChar(120)
+  prefix         String   @db.VarChar(32)
+  lastValue      Int      @default(0) @map("last_value")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, sequenceKey])
+  @@map("sales_sequences")
+}
+
+model SalesQuotation {
+  id                 String             @id @default(uuid()) @db.Uuid
+  organizationId     String             @map("organization_id") @db.Uuid
+  branchId           String             @map("branch_id") @db.Uuid
+  quotationNumber    String             @map("quotation_number") @db.VarChar(40)
+  status             QuotationStatus    @default(DRAFT)
+  customerId         String?            @map("customer_id") @db.Uuid
+  payerCustomerId    String?            @map("payer_customer_id") @db.Uuid
+  wearerCustomerId   String?            @map("wearer_customer_id") @db.Uuid
+  orderingCustomerId String?            @map("ordering_customer_id") @db.Uuid
+  buyerState         String?            @map("buyer_state") @db.VarChar(100)
+  buyerGstin         String?            @map("buyer_gstin") @db.VarChar(20)
+  isGstBill          Boolean            @default(false) @map("is_gst_bill")
+  isInterState       Boolean            @default(false) @map("is_inter_state")
+  discountType       SalesDiscountType? @map("discount_type")
+  discountValue      Decimal            @default(0) @map("discount_value") @db.Decimal(14, 2)
+  discountAmount     Decimal            @default(0) @map("discount_amount") @db.Decimal(14, 2)
+  discountReason     String?            @map("discount_reason") @db.VarChar(255)
+  subtotal           Decimal            @default(0) @db.Decimal(16, 2)
+  taxableAmount      Decimal            @default(0) @map("taxable_amount") @db.Decimal(16, 2)
+  cgstAmount         Decimal            @default(0) @map("cgst_amount") @db.Decimal(16, 2)
+  sgstAmount         Decimal            @default(0) @map("sgst_amount") @db.Decimal(16, 2)
+  igstAmount         Decimal            @default(0) @map("igst_amount") @db.Decimal(16, 2)
+  cessAmount         Decimal            @default(0) @map("cess_amount") @db.Decimal(16, 2)
+  taxAmount          Decimal            @default(0) @map("tax_amount") @db.Decimal(16, 2)
+  roundOffAmount     Decimal            @default(0) @map("round_off_amount") @db.Decimal(10, 2)
+  grandTotal         Decimal            @default(0) @map("grand_total") @db.Decimal(16, 2)
+  validUntil         DateTime?          @map("valid_until") @db.Date
+  notes              String?            @db.Text
+  convertedAt        DateTime?          @map("converted_at") @db.Timestamptz(6)
+  createdById        String?            @map("created_by_id") @db.Uuid
+  updatedById        String?            @map("updated_by_id") @db.Uuid
+  createdAt          DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization     Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  branch           Branch               @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  customer         Customer?            @relation("QuotationAccountCustomer", fields: [customerId], references: [id], onDelete: SetNull)
+  payerCustomer    Customer?            @relation("QuotationPayerCustomer", fields: [payerCustomerId], references: [id], onDelete: SetNull)
+  wearerCustomer   Customer?            @relation("QuotationWearerCustomer", fields: [wearerCustomerId], references: [id], onDelete: SetNull)
+  orderingCustomer Customer?            @relation("QuotationOrderingCustomer", fields: [orderingCustomerId], references: [id], onDelete: SetNull)
+  createdBy        User?                @relation("QuotationCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedBy        User?                @relation("QuotationUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+  items            SalesQuotationItem[]
+  convertedSale    Sale?                @relation("QuotationConvertedSale")
+
+  @@unique([organizationId, quotationNumber])
+  @@index([organizationId, branchId, status])
+  @@index([organizationId, customerId])
+  @@map("sales_quotations")
+}
+
+model SalesQuotationItem {
+  id                  String             @id @default(uuid()) @db.Uuid
+  organizationId      String             @map("organization_id") @db.Uuid
+  quotationId         String             @map("quotation_id") @db.Uuid
+  productId           String             @map("product_id") @db.Uuid
+  variantId           String?            @map("variant_id") @db.Uuid
+  batchId             String?            @map("batch_id") @db.Uuid
+  wearerCustomerId    String?            @map("wearer_customer_id") @db.Uuid
+  productNameSnapshot String             @map("product_name_snapshot") @db.VarChar(255)
+  skuSnapshot         String?            @map("sku_snapshot") @db.VarChar(80)
+  barcodeSnapshot     String?            @map("barcode_snapshot") @db.VarChar(120)
+  hsnCodeSnapshot     String?            @map("hsn_code_snapshot") @db.VarChar(20)
+  taxCategorySnapshot String?            @map("tax_category_snapshot") @db.VarChar(40)
+  isPriceTaxInclusive Boolean            @default(true) @map("is_price_tax_inclusive")
+  quantity            Decimal            @db.Decimal(14, 3)
+  unitPrice           Decimal            @map("unit_price") @db.Decimal(14, 2)
+  originalUnitPrice   Decimal            @map("original_unit_price") @db.Decimal(14, 2)
+  isPriceOverridden   Boolean            @default(false) @map("is_price_overridden")
+  discountType        SalesDiscountType? @map("discount_type")
+  discountValue       Decimal            @default(0) @map("discount_value") @db.Decimal(14, 2)
+  discountAmount      Decimal            @default(0) @map("discount_amount") @db.Decimal(14, 2)
+  discountReason      String?            @map("discount_reason") @db.VarChar(255)
+  gstRate             Decimal            @default(0) @map("gst_rate") @db.Decimal(6, 2)
+  cgstRate            Decimal            @default(0) @map("cgst_rate") @db.Decimal(6, 2)
+  sgstRate            Decimal            @default(0) @map("sgst_rate") @db.Decimal(6, 2)
+  igstRate            Decimal            @default(0) @map("igst_rate") @db.Decimal(6, 2)
+  cessRate            Decimal            @default(0) @map("cess_rate") @db.Decimal(6, 2)
+  taxableAmount       Decimal            @default(0) @map("taxable_amount") @db.Decimal(16, 2)
+  cgstAmount          Decimal            @default(0) @map("cgst_amount") @db.Decimal(16, 2)
+  sgstAmount          Decimal            @default(0) @map("sgst_amount") @db.Decimal(16, 2)
+  igstAmount          Decimal            @default(0) @map("igst_amount") @db.Decimal(16, 2)
+  cessAmount          Decimal            @default(0) @map("cess_amount") @db.Decimal(16, 2)
+  taxAmount           Decimal            @default(0) @map("tax_amount") @db.Decimal(16, 2)
+  lineTotal           Decimal            @default(0) @map("line_total") @db.Decimal(16, 2)
+  notes               String?            @db.VarChar(500)
+  createdAt           DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization   Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  quotation      SalesQuotation  @relation(fields: [quotationId], references: [id], onDelete: Cascade)
+  product        Product         @relation(fields: [productId], references: [id], onDelete: Restrict)
+  variant        ProductVariant? @relation(fields: [variantId], references: [id], onDelete: Restrict)
+  batch          InventoryBatch? @relation(fields: [batchId], references: [id], onDelete: SetNull)
+  wearerCustomer Customer?       @relation("QuotationItemWearer", fields: [wearerCustomerId], references: [id], onDelete: SetNull)
+
+  @@index([quotationId])
+  @@map("sales_quotation_items")
+}
+
+model Sale {
+  id                     String                 @id @default(uuid()) @db.Uuid
+  organizationId         String                 @map("organization_id") @db.Uuid
+  branchId               String                 @map("branch_id") @db.Uuid
+  saleNumber             String                 @map("sale_number") @db.VarChar(40)
+  saleType               SaleType               @default(RETAIL) @map("sale_type")
+  status                 SaleStatus             @default(DRAFT)
+  paymentStatus          SalePaymentStatus      @default(UNPAID) @map("payment_status")
+  quotationId            String?                @unique @map("quotation_id") @db.Uuid
+  customerId             String?                @map("customer_id") @db.Uuid
+  payerCustomerId        String?                @map("payer_customer_id") @db.Uuid
+  wearerCustomerId       String?                @map("wearer_customer_id") @db.Uuid
+  orderingCustomerId     String?                @map("ordering_customer_id") @db.Uuid
+  walkInName             String?                @map("walk_in_name") @db.VarChar(200)
+  walkInPhone            String?                @map("walk_in_phone") @db.VarChar(30)
+  buyerState             String?                @map("buyer_state") @db.VarChar(100)
+  buyerGstin             String?                @map("buyer_gstin") @db.VarChar(20)
+  isGstBill              Boolean                @default(false) @map("is_gst_bill")
+  isInterState           Boolean                @default(false) @map("is_inter_state")
+  allowCreditSale        Boolean                @default(false) @map("allow_credit_sale")
+  dueDate                DateTime?              @map("due_date") @db.Date
+  discountType           SalesDiscountType?     @map("discount_type")
+  discountValue          Decimal                @default(0) @map("discount_value") @db.Decimal(14, 2)
+  discountAmount         Decimal                @default(0) @map("discount_amount") @db.Decimal(14, 2)
+  discountReason         String?                @map("discount_reason") @db.VarChar(255)
+  discountApprovedById   String?                @map("discount_approved_by_id") @db.Uuid
+  subtotal               Decimal                @default(0) @db.Decimal(16, 2)
+  taxableAmount          Decimal                @default(0) @map("taxable_amount") @db.Decimal(16, 2)
+  cgstAmount             Decimal                @default(0) @map("cgst_amount") @db.Decimal(16, 2)
+  sgstAmount             Decimal                @default(0) @map("sgst_amount") @db.Decimal(16, 2)
+  igstAmount             Decimal                @default(0) @map("igst_amount") @db.Decimal(16, 2)
+  cessAmount             Decimal                @default(0) @map("cess_amount") @db.Decimal(16, 2)
+  taxAmount              Decimal                @default(0) @map("tax_amount") @db.Decimal(16, 2)
+  roundOffAmount         Decimal                @default(0) @map("round_off_amount") @db.Decimal(10, 2)
+  grandTotal             Decimal                @default(0) @map("grand_total") @db.Decimal(16, 2)
+  paidAmount             Decimal                @default(0) @map("paid_amount") @db.Decimal(16, 2)
+  balanceDue             Decimal                @default(0) @map("balance_due") @db.Decimal(16, 2)
+  refundedAmount         Decimal                @default(0) @map("refunded_amount") @db.Decimal(16, 2)
+  currency               String                 @default("INR") @db.VarChar(3)
+  idempotencyKey         String?                @map("idempotency_key") @db.VarChar(120)
+  accountingExportStatus AccountingExportStatus @default(NOT_EXPORTED) @map("accounting_export_status")
+  accountingReferenceId  String?                @map("accounting_reference_id") @db.VarChar(120)
+  notes                  String?                @db.Text
+  voidReason             String?                @map("void_reason") @db.VarChar(500)
+  voidedAt               DateTime?              @map("voided_at") @db.Timestamptz(6)
+  voidedById             String?                @map("voided_by_id") @db.Uuid
+  completedAt            DateTime?              @map("completed_at") @db.Timestamptz(6)
+  createdById            String?                @map("created_by_id") @db.Uuid
+  updatedById            String?                @map("updated_by_id") @db.Uuid
+  createdAt              DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt              DateTime               @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization       Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  branch             Branch              @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  quotation          SalesQuotation?     @relation("QuotationConvertedSale", fields: [quotationId], references: [id], onDelete: SetNull)
+  customer           Customer?           @relation("SaleAccountCustomer", fields: [customerId], references: [id], onDelete: SetNull)
+  payerCustomer      Customer?           @relation("SalePayerCustomer", fields: [payerCustomerId], references: [id], onDelete: SetNull)
+  wearerCustomer     Customer?           @relation("SaleWearerCustomer", fields: [wearerCustomerId], references: [id], onDelete: SetNull)
+  orderingCustomer   Customer?           @relation("SaleOrderingCustomer", fields: [orderingCustomerId], references: [id], onDelete: SetNull)
+  discountApprovedBy User?               @relation("SaleDiscountApprovedBy", fields: [discountApprovedById], references: [id], onDelete: SetNull)
+  voidedBy           User?               @relation("SaleVoidedBy", fields: [voidedById], references: [id], onDelete: SetNull)
+  createdBy          User?               @relation("SaleCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedBy          User?               @relation("SaleUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+  items              SaleItem[]
+  invoices           SalesInvoice[]
+  paymentAllocations PaymentAllocation[]
+  returns            SalesReturn[]
+  exchangeForReturn  SalesReturn?        @relation("SalesReturnExchangeSale")
+  refunds            SaleRefund[]
+
+  @@unique([organizationId, saleNumber])
+  @@unique([organizationId, idempotencyKey])
+  @@index([organizationId, branchId, status, createdAt])
+  @@index([organizationId, customerId])
+  @@index([organizationId, paymentStatus])
+  @@index([organizationId, accountingExportStatus])
+  @@map("sales")
+}
+
+model SaleItem {
+  id                  String             @id @default(uuid()) @db.Uuid
+  organizationId      String             @map("organization_id") @db.Uuid
+  saleId              String             @map("sale_id") @db.Uuid
+  productId           String             @map("product_id") @db.Uuid
+  variantId           String?            @map("variant_id") @db.Uuid
+  batchId             String?            @map("batch_id") @db.Uuid
+  wearerCustomerId    String?            @map("wearer_customer_id") @db.Uuid
+  productNameSnapshot String             @map("product_name_snapshot") @db.VarChar(255)
+  skuSnapshot         String?            @map("sku_snapshot") @db.VarChar(80)
+  barcodeSnapshot     String?            @map("barcode_snapshot") @db.VarChar(120)
+  hsnCodeSnapshot     String?            @map("hsn_code_snapshot") @db.VarChar(20)
+  taxCategorySnapshot String?            @map("tax_category_snapshot") @db.VarChar(40)
+  isPriceTaxInclusive Boolean            @default(true) @map("is_price_tax_inclusive")
+  quantity            Decimal            @db.Decimal(14, 3)
+  returnedQuantity    Decimal            @default(0) @map("returned_quantity") @db.Decimal(14, 3)
+  unitPrice           Decimal            @map("unit_price") @db.Decimal(14, 2)
+  originalUnitPrice   Decimal            @map("original_unit_price") @db.Decimal(14, 2)
+  isPriceOverridden   Boolean            @default(false) @map("is_price_overridden")
+  discountType        SalesDiscountType? @map("discount_type")
+  discountValue       Decimal            @default(0) @map("discount_value") @db.Decimal(14, 2)
+  discountAmount      Decimal            @default(0) @map("discount_amount") @db.Decimal(14, 2)
+  discountReason      String?            @map("discount_reason") @db.VarChar(255)
+  gstRate             Decimal            @default(0) @map("gst_rate") @db.Decimal(6, 2)
+  cgstRate            Decimal            @default(0) @map("cgst_rate") @db.Decimal(6, 2)
+  sgstRate            Decimal            @default(0) @map("sgst_rate") @db.Decimal(6, 2)
+  igstRate            Decimal            @default(0) @map("igst_rate") @db.Decimal(6, 2)
+  cessRate            Decimal            @default(0) @map("cess_rate") @db.Decimal(6, 2)
+  taxableAmount       Decimal            @default(0) @map("taxable_amount") @db.Decimal(16, 2)
+  cgstAmount          Decimal            @default(0) @map("cgst_amount") @db.Decimal(16, 2)
+  sgstAmount          Decimal            @default(0) @map("sgst_amount") @db.Decimal(16, 2)
+  igstAmount          Decimal            @default(0) @map("igst_amount") @db.Decimal(16, 2)
+  cessAmount          Decimal            @default(0) @map("cess_amount") @db.Decimal(16, 2)
+  taxAmount           Decimal            @default(0) @map("tax_amount") @db.Decimal(16, 2)
+  lineTotal           Decimal            @default(0) @map("line_total") @db.Decimal(16, 2)
+  notes               String?            @db.VarChar(500)
+  createdAt           DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization   Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  sale           Sale              @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  product        Product           @relation(fields: [productId], references: [id], onDelete: Restrict)
+  variant        ProductVariant?   @relation(fields: [variantId], references: [id], onDelete: Restrict)
+  batch          InventoryBatch?   @relation(fields: [batchId], references: [id], onDelete: SetNull)
+  wearerCustomer Customer?         @relation("SaleItemWearer", fields: [wearerCustomerId], references: [id], onDelete: SetNull)
+  returnItems    SalesReturnItem[]
+
+  @@index([saleId])
+  @@index([organizationId, productId])
+  @@map("sale_items")
+}
+
+model SalesInvoice {
+  id                     String                 @id @default(uuid()) @db.Uuid
+  organizationId         String                 @map("organization_id") @db.Uuid
+  branchId               String                 @map("branch_id") @db.Uuid
+  saleId                 String?                @map("sale_id") @db.Uuid
+  salesReturnId          String?                @unique @map("sales_return_id") @db.Uuid
+  invoiceNumber          String                 @map("invoice_number") @db.VarChar(50)
+  financialYear          String                 @map("financial_year") @db.VarChar(16)
+  invoiceType            InvoiceType            @map("invoice_type")
+  status                 SalesInvoiceStatus     @default(ISSUED)
+  issuedAt               DateTime               @default(now()) @map("issued_at") @db.Timestamptz(6)
+  sellerSnapshot         Json                   @map("seller_snapshot")
+  buyerSnapshot          Json                   @map("buyer_snapshot")
+  lineItemsSnapshot      Json                   @map("line_items_snapshot")
+  hsnSummarySnapshot     Json?                  @map("hsn_summary_snapshot")
+  taxableAmount          Decimal                @default(0) @map("taxable_amount") @db.Decimal(16, 2)
+  cgstAmount             Decimal                @default(0) @map("cgst_amount") @db.Decimal(16, 2)
+  sgstAmount             Decimal                @default(0) @map("sgst_amount") @db.Decimal(16, 2)
+  igstAmount             Decimal                @default(0) @map("igst_amount") @db.Decimal(16, 2)
+  cessAmount             Decimal                @default(0) @map("cess_amount") @db.Decimal(16, 2)
+  taxAmount              Decimal                @default(0) @map("tax_amount") @db.Decimal(16, 2)
+  discountAmount         Decimal                @default(0) @map("discount_amount") @db.Decimal(16, 2)
+  roundOffAmount         Decimal                @default(0) @map("round_off_amount") @db.Decimal(10, 2)
+  grandTotal             Decimal                @default(0) @map("grand_total") @db.Decimal(16, 2)
+  currency               String                 @default("INR") @db.VarChar(3)
+  isGstInvoice           Boolean                @default(false) @map("is_gst_invoice")
+  isInterState           Boolean                @default(false) @map("is_inter_state")
+  voidReason             String?                @map("void_reason") @db.VarChar(500)
+  voidedAt               DateTime?              @map("voided_at") @db.Timestamptz(6)
+  accountingExportStatus AccountingExportStatus @default(NOT_EXPORTED) @map("accounting_export_status")
+  accountingReferenceId  String?                @map("accounting_reference_id") @db.VarChar(120)
+  createdById            String?                @map("created_by_id") @db.Uuid
+  createdAt              DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt              DateTime               @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  branch       Branch       @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  sale         Sale?        @relation(fields: [saleId], references: [id], onDelete: SetNull)
+  salesReturn  SalesReturn? @relation(fields: [salesReturnId], references: [id], onDelete: SetNull)
+  createdBy    User?        @relation("SalesInvoiceCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@unique([organizationId, financialYear, invoiceNumber])
+  @@index([organizationId, branchId, issuedAt])
+  @@index([saleId])
+  @@index([organizationId, accountingExportStatus])
+  @@map("sales_invoices")
+}
+
+model SalePayment {
+  id                 String              @id @default(uuid()) @db.Uuid
+  organizationId     String              @map("organization_id") @db.Uuid
+  branchId           String              @map("branch_id") @db.Uuid
+  paymentNumber      String              @map("payment_number") @db.VarChar(40)
+  customerId         String?             @map("customer_id") @db.Uuid
+  paymentMethod      SalePaymentMethod   @map("payment_method")
+  status             PaymentRecordStatus @default(RECORDED)
+  amount             Decimal             @db.Decimal(16, 2)
+  referenceNumber    String?             @map("reference_number") @db.VarChar(120)
+  isGatewayConfirmed Boolean             @default(false) @map("is_gateway_confirmed")
+  idempotencyKey     String?             @map("idempotency_key") @db.VarChar(120)
+  paidAt             DateTime            @default(now()) @map("paid_at") @db.Timestamptz(6)
+  notes              String?             @db.VarChar(300)
+  recordedById       String?             @map("recorded_by_id") @db.Uuid
+  createdAt          DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  branch       Branch              @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  customer     Customer?           @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  recordedBy   User?               @relation("SalePaymentRecordedBy", fields: [recordedById], references: [id], onDelete: SetNull)
+  allocations  PaymentAllocation[]
+
+  @@unique([organizationId, paymentNumber])
+  @@unique([organizationId, idempotencyKey])
+  @@index([organizationId, branchId, paidAt])
+  @@map("sale_payments")
+}
+
+model PaymentAllocation {
+  id              String   @id @default(uuid()) @db.Uuid
+  organizationId  String   @map("organization_id") @db.Uuid
+  paymentId       String   @map("payment_id") @db.Uuid
+  saleId          String   @map("sale_id") @db.Uuid
+  allocatedAmount Decimal  @map("allocated_amount") @db.Decimal(16, 2)
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  payment      SalePayment  @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  sale         Sale         @relation(fields: [saleId], references: [id], onDelete: Cascade)
+
+  @@unique([paymentId, saleId])
+  @@index([saleId])
+  @@map("payment_allocations")
+}
+
+model SalesReturn {
+  id                     String                 @id @default(uuid()) @db.Uuid
+  organizationId         String                 @map("organization_id") @db.Uuid
+  branchId               String                 @map("branch_id") @db.Uuid
+  saleId                 String                 @map("sale_id") @db.Uuid
+  returnNumber           String                 @map("return_number") @db.VarChar(40)
+  status                 SalesReturnStatus      @default(DRAFT)
+  reason                 SalesReturnReason
+  reasonDetails          String?                @map("reason_details") @db.VarChar(500)
+  isExchange             Boolean                @default(false) @map("is_exchange")
+  exchangeSaleId         String?                @unique @map("exchange_sale_id") @db.Uuid
+  taxableAmount          Decimal                @default(0) @map("taxable_amount") @db.Decimal(16, 2)
+  cgstAmount             Decimal                @default(0) @map("cgst_amount") @db.Decimal(16, 2)
+  sgstAmount             Decimal                @default(0) @map("sgst_amount") @db.Decimal(16, 2)
+  igstAmount             Decimal                @default(0) @map("igst_amount") @db.Decimal(16, 2)
+  cessAmount             Decimal                @default(0) @map("cess_amount") @db.Decimal(16, 2)
+  taxAmount              Decimal                @default(0) @map("tax_amount") @db.Decimal(16, 2)
+  totalReturnAmount      Decimal                @default(0) @map("total_return_amount") @db.Decimal(16, 2)
+  refundedAmount         Decimal                @default(0) @map("refunded_amount") @db.Decimal(16, 2)
+  accountingExportStatus AccountingExportStatus @default(NOT_EXPORTED) @map("accounting_export_status")
+  createdById            String?                @map("created_by_id") @db.Uuid
+  approvedById           String?                @map("approved_by_id") @db.Uuid
+  approvedAt             DateTime?              @map("approved_at") @db.Timestamptz(6)
+  createdAt              DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt              DateTime               @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  branch       Branch            @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  sale         Sale              @relation(fields: [saleId], references: [id], onDelete: Restrict)
+  exchangeSale Sale?             @relation("SalesReturnExchangeSale", fields: [exchangeSaleId], references: [id], onDelete: SetNull)
+  createdBy    User?             @relation("SalesReturnCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  approvedBy   User?             @relation("SalesReturnApprovedBy", fields: [approvedById], references: [id], onDelete: SetNull)
+  items        SalesReturnItem[]
+  creditNote   SalesInvoice?
+  refunds      SaleRefund[]
+
+  @@unique([organizationId, returnNumber])
+  @@index([organizationId, branchId, status])
+  @@index([saleId])
+  @@map("sales_returns")
+}
+
+model SalesReturnItem {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  salesReturnId  String   @map("sales_return_id") @db.Uuid
+  saleItemId     String   @map("sale_item_id") @db.Uuid
+  productId      String   @map("product_id") @db.Uuid
+  variantId      String?  @map("variant_id") @db.Uuid
+  batchId        String?  @map("batch_id") @db.Uuid
+  quantity       Decimal  @db.Decimal(14, 3)
+  isRestockable  Boolean  @default(true) @map("is_restockable")
+  conditionNote  String?  @map("condition_note") @db.VarChar(255)
+  taxableAmount  Decimal  @default(0) @map("taxable_amount") @db.Decimal(16, 2)
+  cgstAmount     Decimal  @default(0) @map("cgst_amount") @db.Decimal(16, 2)
+  sgstAmount     Decimal  @default(0) @map("sgst_amount") @db.Decimal(16, 2)
+  igstAmount     Decimal  @default(0) @map("igst_amount") @db.Decimal(16, 2)
+  cessAmount     Decimal  @default(0) @map("cess_amount") @db.Decimal(16, 2)
+  taxAmount      Decimal  @default(0) @map("tax_amount") @db.Decimal(16, 2)
+  lineTotal      Decimal  @default(0) @map("line_total") @db.Decimal(16, 2)
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  organization Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  salesReturn  SalesReturn     @relation(fields: [salesReturnId], references: [id], onDelete: Cascade)
+  saleItem     SaleItem        @relation(fields: [saleItemId], references: [id], onDelete: Restrict)
+  product      Product         @relation(fields: [productId], references: [id], onDelete: Restrict)
+  variant      ProductVariant? @relation(fields: [variantId], references: [id], onDelete: Restrict)
+  batch        InventoryBatch? @relation(fields: [batchId], references: [id], onDelete: SetNull)
+
+  @@index([salesReturnId])
+  @@map("sales_return_items")
+}
+
+model SaleRefund {
+  id              String            @id @default(uuid()) @db.Uuid
+  organizationId  String            @map("organization_id") @db.Uuid
+  branchId        String            @map("branch_id") @db.Uuid
+  saleId          String            @map("sale_id") @db.Uuid
+  salesReturnId   String?           @map("sales_return_id") @db.Uuid
+  refundNumber    String            @map("refund_number") @db.VarChar(40)
+  paymentMethod   SalePaymentMethod @map("payment_method")
+  amount          Decimal           @db.Decimal(16, 2)
+  referenceNumber String?           @map("reference_number") @db.VarChar(120)
+  notes           String?           @db.VarChar(300)
+  refundedAt      DateTime          @default(now()) @map("refunded_at") @db.Timestamptz(6)
+  issuedById      String?           @map("issued_by_id") @db.Uuid
+  createdAt       DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  branch       Branch       @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  sale         Sale         @relation(fields: [saleId], references: [id], onDelete: Restrict)
+  salesReturn  SalesReturn? @relation(fields: [salesReturnId], references: [id], onDelete: SetNull)
+  issuedBy     User?        @relation("SaleRefundIssuedBy", fields: [issuedById], references: [id], onDelete: SetNull)
+
+  @@unique([organizationId, refundNumber])
+  @@index([saleId])
+  @@map("sale_refunds")
 }
