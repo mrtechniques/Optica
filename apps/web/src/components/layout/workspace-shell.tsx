@@ -18,6 +18,7 @@ import {
   Shield,
   ShoppingBag,
   ShoppingCart,
+  Stethoscope,
   Truck,
   UserCheck,
   Users,
@@ -191,6 +192,12 @@ export function WorkspaceShell({
     ctx?.isSuperAdmin ||
     permissions.has(OPTICA_PERMISSIONS.SALES_CHECKOUT) ||
     permissions.has(OPTICA_PERMISSIONS.SALES_CREATE);
+  const canViewClinic =
+    ctx?.isOwner ||
+    ctx?.isSuperAdmin ||
+    permissions.has(OPTICA_PERMISSIONS.CLINIC_VIEW_DASHBOARD) ||
+    permissions.has(OPTICA_PERMISSIONS.CLINIC_VIEW_APPOINTMENTS) ||
+    permissions.has(OPTICA_PERMISSIONS.CLINIC_READ);
 
   const navItems = [
     ...(canViewOrg
@@ -279,6 +286,16 @@ export function WorkspaceShell({
             label: 'Sales',
             href: '/organization/sales',
             icon: Receipt,
+            exact: false,
+          },
+        ]
+      : []),
+    ...(canViewClinic
+      ? [
+          {
+            label: 'Clinic',
+            href: '/organization/clinic',
+            icon: Stethoscope,
             exact: false,
           },
         ]

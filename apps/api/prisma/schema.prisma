@@ -356,6 +356,122 @@ enum SalesDiscountType {
   FIXED_AMOUNT
 }
 
+enum PatientStatus {
+  ACTIVE
+  INACTIVE
+  ARCHIVED
+}
+
+enum RepresentativeRelationship {
+  PARENT
+  LEGAL_GUARDIAN
+  SPOUSE
+  CAREGIVER
+  AUTHORIZED_REPRESENTATIVE
+  OTHER
+}
+
+enum RepresentativeStatus {
+  ACTIVE
+  REVOKED
+  EXPIRED
+}
+
+enum MedicalHistoryCategory {
+  GENERAL_MEDICAL_HISTORY
+  OCULAR_HISTORY
+  FAMILY_OCULAR_HISTORY
+  ALLERGIES
+  CURRENT_MEDICATIONS
+  PREVIOUS_SURGERIES
+  OTHER
+}
+
+enum AppointmentType {
+  ROUTINE_EYE_TEST
+  COMPREHENSIVE_EYE_EXAM
+  FOLLOW_UP
+  CONTACT_LENS_CONSULTATION
+  VISION_ASSESSMENT
+  OTHER
+}
+
+enum AppointmentStatus {
+  REQUESTED
+  CONFIRMED
+  CHECKED_IN
+  WAITING
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+  NO_SHOW
+}
+
+enum ClinicQueueStatus {
+  WAITING
+  CALLED
+  IN_CONSULTATION
+  COMPLETED
+  CANCELLED
+}
+
+enum EncounterType {
+  ROUTINE
+  COMPREHENSIVE
+  FOLLOW_UP
+  WALK_IN
+  EXTERNAL_PRESCRIPTION_REVIEW
+}
+
+enum EncounterStatus {
+  OPEN
+  IN_PROGRESS
+  REVIEW_PENDING
+  COMPLETED
+  CANCELLED
+}
+
+enum EyeLaterality {
+  OD
+  OS
+  OU
+}
+
+enum RefractionType {
+  OBJECTIVE
+  SUBJECTIVE
+  FINAL
+  EXISTING_RX
+}
+
+enum PrescriptionType {
+  IN_HOUSE
+  EXTERNAL
+  HISTORICAL
+}
+
+enum PrescriptionStatus {
+  DRAFT
+  ISSUED
+  SUPERSEDED
+  CANCELLED
+  EXPIRED
+}
+
+enum ExternalPrescriptionStatus {
+  UNVERIFIED
+  VERIFIED
+  REJECTED
+}
+
+enum ClinicalDocumentType {
+  PRESCRIPTION_SCAN
+  EXTERNAL_REPORT
+  CLINICAL_IMAGE
+  REFERRAL
+  OTHER
+}
+
 model User {
   id              String     @id @default(uuid()) @db.Uuid
   email           String     @unique @db.VarChar(320)
@@ -422,6 +538,23 @@ model User {
   createdSalesReturns          SalesReturn[]                  @relation("SalesReturnCreatedBy")
   approvedSalesReturns         SalesReturn[]                  @relation("SalesReturnApprovedBy")
   issuedSaleRefunds            SaleRefund[]                   @relation("SaleRefundIssuedBy")
+  createdPatients              Patient[]                      @relation("PatientCreatedBy")
+  recordedRepresentatives      PatientRepresentative[]        @relation("RepresentativeConsentBy")
+  recordedMedicalHistories     PatientMedicalHistory[]        @relation("MedicalHistoryRecordedBy")
+  optometristAppointments      Appointment[]                  @relation("AppointmentOptometrist")
+  doctorAppointments           Appointment[]                  @relation("AppointmentDoctor")
+  bookedAppointments           Appointment[]                  @relation("AppointmentBookedBy")
+  assignedQueueEntries         ClinicQueueEntry[]             @relation("QueueAssignedClinician")
+  optometristEncounters        ClinicalEncounter[]            @relation("EncounterOptometrist")
+  doctorEncounters             ClinicalEncounter[]            @relation("EncounterDoctor")
+  createdEncounters            ClinicalEncounter[]            @relation("EncounterCreatedBy")
+  recordedVisualAcuities       VisualAcuityRecord[]           @relation("VisualAcuityRecordedBy")
+  recordedRefractions          RefractionRecord[]             @relation("RefractionRecordedBy")
+  recordedMeasurements         ExaminationMeasurement[]       @relation("MeasurementRecordedBy")
+  prescribedPrescriptions      Prescription[]                 @relation("PrescriptionClinician")
+  enteredExternalPrescriptions ExternalPrescription[]         @relation("ExternalRxEnteredBy")
+  verifiedExternalPrescriptions ExternalPrescription[]        @relation("ExternalRxVerifiedBy")
+  uploadedClinicalDocuments    ClinicalDocument[]             @relation("ClinicalDocUploadedBy")
 
   @@index([status])
   @@map("users")
@@ -519,6 +652,21 @@ model Organization {
   salesReturns            SalesReturn[]
   salesReturnItems        SalesReturnItem[]
   saleRefunds             SaleRefund[]
+  clinicSequences         ClinicSequence[]
+  clinicSettings          ClinicSettings[]
+  patients                Patient[]
+  patientRepresentatives  PatientRepresentative[]
+  patientMedicalHistories PatientMedicalHistory[]
+  appointments            Appointment[]
+  clinicQueueEntries      ClinicQueueEntry[]
+  clinicalEncounters      ClinicalEncounter[]
+  visualAcuityRecords     VisualAcuityRecord[]
+  refractionRecords       RefractionRecord[]
+  examinationMeasurements ExaminationMeasurement[]
+  prescriptions           Prescription[]
+  prescriptionItems       PrescriptionItem[]
+  externalPrescriptions   ExternalPrescription[]
+  clinicalDocuments       ClinicalDocument[]
 
   @@index([status])
   @@map("organizations")
@@ -618,6 +766,12 @@ model Branch {
   salePayments            SalePayment[]
   salesReturns            SalesReturn[]
   saleRefunds             SaleRefund[]
+  clinicSettings          ClinicSettings?
+  appointments            Appointment[]
+  clinicQueueEntries      ClinicQueueEntry[]
+  clinicalEncounters      ClinicalEncounter[]
+  prescriptions           Prescription[]
+  externalPrescriptions   ExternalPrescription[]
 
   @@unique([organizationId, code])
   @@index([organizationId, isActive])
@@ -953,6 +1107,10 @@ model Customer {
   salesAsOrderer       Sale[]                   @relation("SaleOrderingCustomer")
   saleItemWearer       SaleItem[]               @relation("SaleItemWearer")
   salePayments         SalePayment[]
+  patientProfile       Patient?
+  representedPatients  PatientRepresentative[]  @relation("RepresentativeCustomer")
+  bookedAppointments   Appointment[]            @relation("AppointmentBookingCustomer")
+  guardianAppointments Appointment[]            @relation("AppointmentGuardianCustomer")
 
   @@unique([organizationId, customerNumber])
   @@index([organizationId, status, createdAt])
@@ -2234,6 +2392,7 @@ model Sale {
   refundedAmount         Decimal                @default(0) @map("refunded_amount") @db.Decimal(16, 2)
   currency               String                 @default("INR") @db.VarChar(3)
   idempotencyKey         String?                @map("idempotency_key") @db.VarChar(120)
+  prescriptionId         String?                @map("prescription_id") @db.Uuid
   accountingExportStatus AccountingExportStatus @default(NOT_EXPORTED) @map("accounting_export_status")
   accountingReferenceId  String?                @map("accounting_reference_id") @db.VarChar(120)
   notes                  String?                @db.Text
@@ -2263,6 +2422,7 @@ model Sale {
   returns            SalesReturn[]
   exchangeForReturn  SalesReturn?        @relation("SalesReturnExchangeSale")
   refunds            SaleRefund[]
+  prescription       Prescription?       @relation(fields: [prescriptionId], references: [id], onDelete: SetNull)
 
   @@unique([organizationId, saleNumber])
   @@unique([organizationId, idempotencyKey])
@@ -2517,4 +2677,417 @@ model SaleRefund {
   @@unique([organizationId, refundNumber])
   @@index([saleId])
   @@map("sale_refunds")
+}
+
+model ClinicSequence {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  sequenceKey    String   @map("sequence_key") @db.VarChar(120)
+  prefix         String   @db.VarChar(32)
+  lastValue      Int      @default(0) @map("last_value")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, sequenceKey])
+  @@map("clinic_sequences")
+}
+
+model ClinicSettings {
+  id                            String   @id @default(uuid()) @db.Uuid
+  organizationId                String   @map("organization_id") @db.Uuid
+  branchId                      String   @unique @map("branch_id") @db.Uuid
+  defaultAppointmentDurationMin Int      @default(30) @map("default_appointment_duration_min")
+  defaultPrescriptionValidDays  Int      @default(365) @map("default_prescription_valid_days")
+  requireDoctorReviewForComp    Boolean  @default(false) @map("require_doctor_review_for_comp")
+  operatingHours                Json?    @map("operating_hours")
+  allowedAppointmentTypes       Json?    @map("allowed_appointment_types")
+  queuePrefix                   String   @default("Q") @map("queue_prefix") @db.VarChar(10)
+  createdAt                     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                     DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  branch       Branch       @relation(fields: [branchId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+  @@map("clinic_settings")
+}
+
+model Patient {
+  id                  String          @id @default(uuid()) @db.Uuid
+  organizationId      String          @map("organization_id") @db.Uuid
+  customerId          String?         @unique @map("customer_id") @db.Uuid
+  patientNumber       String          @map("patient_number") @db.VarChar(40)
+  firstName           String          @map("first_name") @db.VarChar(120)
+  lastName            String?         @map("last_name") @db.VarChar(120)
+  preferredName       String?         @map("preferred_name") @db.VarChar(240)
+  dateOfBirth         DateTime?       @map("date_of_birth") @db.Date
+  gender              CustomerGender?
+  bloodGroup          String?         @map("blood_group") @db.VarChar(10)
+  occupation          String?         @db.VarChar(120)
+  primaryContact      String?         @map("primary_contact") @db.VarChar(30)
+  emergencyContact    String?         @map("emergency_contact") @db.VarChar(120)
+  medicalAlertSummary String?         @map("medical_alert_summary") @db.VarChar(500)
+  status              PatientStatus   @default(ACTIVE)
+  createdById         String?         @map("created_by_id") @db.Uuid
+  createdAt           DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime        @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt           DateTime?       @map("deleted_at") @db.Timestamptz(6)
+
+  organization          Organization            @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  customer              Customer?               @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  createdBy             User?                   @relation("PatientCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  representatives       PatientRepresentative[]
+  medicalHistories      PatientMedicalHistory[]
+  appointments          Appointment[]
+  queueEntries          ClinicQueueEntry[]
+  encounters            ClinicalEncounter[]
+  prescriptions         Prescription[]
+  externalPrescriptions ExternalPrescription[]
+  clinicalDocuments     ClinicalDocument[]
+
+  @@unique([organizationId, patientNumber])
+  @@index([organizationId, status, createdAt])
+  @@map("patients")
+}
+
+model PatientRepresentative {
+  id                       String                     @id @default(uuid()) @db.Uuid
+  organizationId           String                     @map("organization_id") @db.Uuid
+  patientId                String                     @map("patient_id") @db.Uuid
+  representativeCustomerId String                     @map("representative_customer_id") @db.Uuid
+  relationship             RepresentativeRelationship
+  isGuardian               Boolean                    @default(false) @map("is_guardian")
+  isAuthorizedRepresentative Boolean                  @default(false) @map("is_authorized_representative")
+  authorizationBasis       String?                    @map("authorization_basis") @db.VarChar(255)
+  validFrom                DateTime?                  @map("valid_from") @db.Date
+  validUntil               DateTime?                  @map("valid_until") @db.Date
+  consentRecordedAt        DateTime                   @default(now()) @map("consent_recorded_at") @db.Timestamptz(6)
+  consentRecordedById      String?                    @map("consent_recorded_by_id") @db.Uuid
+  status                   RepresentativeStatus       @default(ACTIVE)
+  createdAt                DateTime                   @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                DateTime                   @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization           Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  patient                Patient      @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  representativeCustomer Customer     @relation("RepresentativeCustomer", fields: [representativeCustomerId], references: [id], onDelete: Cascade)
+  consentRecordedBy      User?        @relation("RepresentativeConsentBy", fields: [consentRecordedById], references: [id], onDelete: SetNull)
+
+  @@unique([organizationId, patientId, representativeCustomerId])
+  @@index([patientId])
+  @@map("patient_representatives")
+}
+
+model PatientMedicalHistory {
+  id             String                 @id @default(uuid()) @db.Uuid
+  organizationId String                 @map("organization_id") @db.Uuid
+  patientId      String                 @map("patient_id") @db.Uuid
+  category       MedicalHistoryCategory
+  description    String                 @db.Text
+  source         String?                @db.VarChar(120)
+  isActive       Boolean                @default(true) @map("is_active")
+  recordedById   String?                @map("recorded_by_id") @db.Uuid
+  recordedAt     DateTime               @default(now()) @map("recorded_at") @db.Timestamptz(6)
+  createdAt      DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime               @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  patient      Patient      @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  recordedBy   User?        @relation("MedicalHistoryRecordedBy", fields: [recordedById], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, patientId, category])
+  @@map("patient_medical_histories")
+}
+
+model Appointment {
+  id                    String            @id @default(uuid()) @db.Uuid
+  organizationId        String            @map("organization_id") @db.Uuid
+  branchId              String            @map("branch_id") @db.Uuid
+  patientId             String            @map("patient_id") @db.Uuid
+  appointmentNumber     String            @map("appointment_number") @db.VarChar(40)
+  appointmentDate       DateTime          @map("appointment_date") @db.Date
+  startTime             DateTime          @map("start_time") @db.Timestamptz(6)
+  endTime               DateTime          @map("end_time") @db.Timestamptz(6)
+  appointmentType       AppointmentType   @default(ROUTINE_EYE_TEST) @map("appointment_type")
+  status                AppointmentStatus @default(REQUESTED)
+  reason                String?           @db.VarChar(500)
+  assignedOptometristId String?           @map("assigned_optometrist_id") @db.Uuid
+  assignedDoctorId      String?           @map("assigned_doctor_id") @db.Uuid
+  bookedById            String?           @map("booked_by_id") @db.Uuid
+  bookingCustomerId     String?           @map("booking_customer_id") @db.Uuid
+  guardianCustomerId    String?           @map("guardian_customer_id") @db.Uuid
+  notes                 String?           @db.Text
+  cancellationReason    String?           @map("cancellation_reason") @db.VarChar(500)
+  checkedInAt           DateTime?         @map("checked_in_at") @db.Timestamptz(6)
+  completedAt           DateTime?         @map("completed_at") @db.Timestamptz(6)
+  createdAt             DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt             DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization        Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  branch              Branch             @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  patient             Patient            @relation(fields: [patientId], references: [id], onDelete: Restrict)
+  assignedOptometrist User?              @relation("AppointmentOptometrist", fields: [assignedOptometristId], references: [id], onDelete: SetNull)
+  assignedDoctor      User?              @relation("AppointmentDoctor", fields: [assignedDoctorId], references: [id], onDelete: SetNull)
+  bookedBy            User?              @relation("AppointmentBookedBy", fields: [bookedById], references: [id], onDelete: SetNull)
+  bookingCustomer     Customer?          @relation("AppointmentBookingCustomer", fields: [bookingCustomerId], references: [id], onDelete: SetNull)
+  guardianCustomer    Customer?          @relation("AppointmentGuardianCustomer", fields: [guardianCustomerId], references: [id], onDelete: SetNull)
+  queueEntry          ClinicQueueEntry?
+  encounter           ClinicalEncounter?
+
+  @@unique([organizationId, appointmentNumber])
+  @@index([organizationId, branchId, appointmentDate, status])
+  @@index([assignedOptometristId, startTime, endTime])
+  @@index([assignedDoctorId, startTime, endTime])
+  @@map("appointments")
+}
+
+model ClinicQueueEntry {
+  id                  String            @id @default(uuid()) @db.Uuid
+  organizationId      String            @map("organization_id") @db.Uuid
+  branchId            String            @map("branch_id") @db.Uuid
+  patientId           String            @map("patient_id") @db.Uuid
+  appointmentId       String?           @unique @map("appointment_id") @db.Uuid
+  queueDate           DateTime          @map("queue_date") @db.Date
+  queueNumber         String            @map("queue_number") @db.VarChar(20)
+  status              ClinicQueueStatus @default(WAITING)
+  assignedClinicianId String?           @map("assigned_clinician_id") @db.Uuid
+  checkedInAt         DateTime          @default(now()) @map("checked_in_at") @db.Timestamptz(6)
+  calledAt            DateTime?         @map("called_at") @db.Timestamptz(6)
+  startedAt           DateTime?         @map("started_at") @db.Timestamptz(6)
+  completedAt         DateTime?         @map("completed_at") @db.Timestamptz(6)
+  createdAt           DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization      Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  branch            Branch       @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  patient           Patient      @relation(fields: [patientId], references: [id], onDelete: Restrict)
+  appointment       Appointment? @relation(fields: [appointmentId], references: [id], onDelete: SetNull)
+  assignedClinician User?        @relation("QueueAssignedClinician", fields: [assignedClinicianId], references: [id], onDelete: SetNull)
+
+  @@unique([branchId, queueDate, queueNumber])
+  @@index([organizationId, branchId, queueDate, status])
+  @@map("clinic_queue_entries")
+}
+
+model ClinicalEncounter {
+  id             String          @id @default(uuid()) @db.Uuid
+  organizationId String          @map("organization_id") @db.Uuid
+  branchId       String          @map("branch_id") @db.Uuid
+  patientId      String          @map("patient_id") @db.Uuid
+  appointmentId  String?         @unique @map("appointment_id") @db.Uuid
+  encounterNumber String         @map("encounter_number") @db.VarChar(40)
+  encounterDate  DateTime        @default(now()) @map("encounter_date") @db.Timestamptz(6)
+  encounterType  EncounterType   @default(ROUTINE) @map("encounter_type")
+  status         EncounterStatus @default(OPEN)
+  chiefComplaint String?         @map("chief_complaint") @db.Text
+  clinicalNotes  String?         @map("clinical_notes") @db.Text
+  followUpDate   DateTime?       @map("follow_up_date") @db.Date
+  optometristId  String?         @map("optometrist_id") @db.Uuid
+  doctorId       String?         @map("doctor_id") @db.Uuid
+  startedAt      DateTime?       @map("started_at") @db.Timestamptz(6)
+  completedAt    DateTime?       @map("completed_at") @db.Timestamptz(6)
+  createdById    String?         @map("created_by_id") @db.Uuid
+  createdAt      DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime        @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization  Organization             @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  branch        Branch                   @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  patient       Patient                  @relation(fields: [patientId], references: [id], onDelete: Restrict)
+  appointment   Appointment?             @relation(fields: [appointmentId], references: [id], onDelete: SetNull)
+  optometrist   User?                    @relation("EncounterOptometrist", fields: [optometristId], references: [id], onDelete: SetNull)
+  doctor        User?                    @relation("EncounterDoctor", fields: [doctorId], references: [id], onDelete: SetNull)
+  createdBy     User?                    @relation("EncounterCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  visualAcuities VisualAcuityRecord[]
+  refractions   RefractionRecord[]
+  measurements  ExaminationMeasurement[]
+  prescriptions Prescription[]
+  documents     ClinicalDocument[]
+
+  @@unique([organizationId, encounterNumber])
+  @@index([organizationId, branchId, encounterDate, status])
+  @@index([patientId])
+  @@map("clinical_encounters")
+}
+
+model VisualAcuityRecord {
+  id              String        @id @default(uuid()) @db.Uuid
+  organizationId  String        @map("organization_id") @db.Uuid
+  encounterId     String        @map("encounter_id") @db.Uuid
+  eye             EyeLaterality
+  measurementType String        @map("measurement_type") @db.VarChar(60)
+  distanceVision  String?       @map("distance_vision") @db.VarChar(40)
+  nearVision      String?       @map("near_vision") @db.VarChar(40)
+  aidedVision     String?       @map("aided_vision") @db.VarChar(40)
+  unaidedVision   String?       @map("unaided_vision") @db.VarChar(40)
+  pinholeVision   String?       @map("pinhole_vision") @db.VarChar(40)
+  notes           String?       @db.VarChar(500)
+  recordedById    String?       @map("recorded_by_id") @db.Uuid
+  recordedAt      DateTime      @default(now()) @map("recorded_at") @db.Timestamptz(6)
+
+  organization Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  encounter    ClinicalEncounter @relation(fields: [encounterId], references: [id], onDelete: Cascade)
+  recordedBy   User?             @relation("VisualAcuityRecordedBy", fields: [recordedById], references: [id], onDelete: SetNull)
+
+  @@index([encounterId])
+  @@map("visual_acuity_records")
+}
+
+model RefractionRecord {
+  id                String         @id @default(uuid()) @db.Uuid
+  organizationId    String         @map("organization_id") @db.Uuid
+  encounterId       String         @map("encounter_id") @db.Uuid
+  refractionType    RefractionType @map("refraction_type")
+  eye               EyeLaterality
+  sphere            Decimal?       @db.Decimal(6, 2)
+  cylinder          Decimal?       @db.Decimal(6, 2)
+  axis              Int?
+  add               Decimal?       @db.Decimal(5, 2)
+  prism             Decimal?       @db.Decimal(5, 2)
+  prismBase         String?        @map("prism_base") @db.VarChar(20)
+  visualAcuity      String?        @map("visual_acuity") @db.VarChar(40)
+  pupillaryDistance Decimal?       @map("pupillary_distance") @db.Decimal(5, 2)
+  notes             String?        @db.VarChar(500)
+  recordedById      String?        @map("recorded_by_id") @db.Uuid
+  recordedAt        DateTime       @default(now()) @map("recorded_at") @db.Timestamptz(6)
+
+  organization Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  encounter    ClinicalEncounter @relation(fields: [encounterId], references: [id], onDelete: Cascade)
+  recordedBy   User?             @relation("RefractionRecordedBy", fields: [recordedById], references: [id], onDelete: SetNull)
+
+  @@index([encounterId])
+  @@map("refraction_records")
+}
+
+model ExaminationMeasurement {
+  id              String         @id @default(uuid()) @db.Uuid
+  organizationId  String         @map("organization_id") @db.Uuid
+  encounterId     String         @map("encounter_id") @db.Uuid
+  measurementCode String         @map("measurement_code") @db.VarChar(60)
+  measurementName String         @map("measurement_name") @db.VarChar(120)
+  value           String         @db.VarChar(120)
+  unit            String?        @db.VarChar(40)
+  eye             EyeLaterality?
+  method          String?        @db.VarChar(120)
+  notes           String?        @db.VarChar(500)
+  recordedById    String?        @map("recorded_by_id") @db.Uuid
+  recordedAt      DateTime       @default(now()) @map("recorded_at") @db.Timestamptz(6)
+
+  organization Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  encounter    ClinicalEncounter @relation(fields: [encounterId], references: [id], onDelete: Cascade)
+  recordedBy   User?             @relation("MeasurementRecordedBy", fields: [recordedById], references: [id], onDelete: SetNull)
+
+  @@index([encounterId])
+  @@map("examination_measurements")
+}
+
+model Prescription {
+  id                                  String             @id @default(uuid()) @db.Uuid
+  organizationId                      String             @map("organization_id") @db.Uuid
+  branchId                            String             @map("branch_id") @db.Uuid
+  patientId                           String             @map("patient_id") @db.Uuid
+  encounterId                         String?            @map("encounter_id") @db.Uuid
+  prescriptionNumber                  String             @map("prescription_number") @db.VarChar(40)
+  prescriptionType                    PrescriptionType   @default(IN_HOUSE) @map("prescription_type")
+  status                              PrescriptionStatus @default(DRAFT)
+  issuedDate                          DateTime?          @map("issued_date") @db.Date
+  expiryDate                          DateTime?          @map("expiry_date") @db.Date
+  prescribingClinicianId              String?            @map("prescribing_clinician_id") @db.Uuid
+  externalPrescriberName              String?            @map("external_prescriber_name") @db.VarChar(200)
+  externalPrescriberRegistrationNumber String?           @map("external_prescriber_reg_no") @db.VarChar(100)
+  sourceDocumentReference             String?            @map("source_document_reference") @db.VarChar(500)
+  supersededById                      String?            @unique @map("superseded_by_id") @db.Uuid
+  clinicalNotes                       String?            @map("clinical_notes") @db.Text
+  createdAt                           DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                           DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization         Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  branch               Branch             @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  patient              Patient            @relation(fields: [patientId], references: [id], onDelete: Restrict)
+  encounter            ClinicalEncounter? @relation(fields: [encounterId], references: [id], onDelete: SetNull)
+  prescribingClinician User?              @relation("PrescriptionClinician", fields: [prescribingClinicianId], references: [id], onDelete: SetNull)
+  supersededBy         Prescription?      @relation("PrescriptionAmendment", fields: [supersededById], references: [id], onDelete: SetNull)
+  amendsPrescription   Prescription?      @relation("PrescriptionAmendment")
+  items                PrescriptionItem[]
+  sales                Sale[]
+
+  @@unique([organizationId, prescriptionNumber])
+  @@index([organizationId, patientId, status])
+  @@map("prescriptions")
+}
+
+model PrescriptionItem {
+  id                     String        @id @default(uuid()) @db.Uuid
+  organizationId         String        @map("organization_id") @db.Uuid
+  prescriptionId         String        @map("prescription_id") @db.Uuid
+  eye                    EyeLaterality
+  sphere                 Decimal?      @db.Decimal(6, 2)
+  cylinder               Decimal?      @db.Decimal(6, 2)
+  axis                   Int?
+  add                    Decimal?      @db.Decimal(5, 2)
+  prism                  Decimal?      @db.Decimal(5, 2)
+  prismBase              String?       @map("prism_base") @db.VarChar(20)
+  distancePd             Decimal?      @map("distance_pd") @db.Decimal(5, 2)
+  nearPd                 Decimal?      @map("near_pd") @db.Decimal(5, 2)
+  lensTypeRecommendation String?       @map("lens_type_recommendation") @db.VarChar(120)
+  usageRecommendation    String?       @map("usage_recommendation") @db.VarChar(120)
+  notes                  String?       @db.VarChar(500)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  prescription Prescription @relation(fields: [prescriptionId], references: [id], onDelete: Cascade)
+
+  @@unique([prescriptionId, eye])
+  @@map("prescription_items")
+}
+
+model ExternalPrescription {
+  id                         String                     @id @default(uuid()) @db.Uuid
+  organizationId             String                     @map("organization_id") @db.Uuid
+  branchId                   String                     @map("branch_id") @db.Uuid
+  patientId                  String                     @map("patient_id") @db.Uuid
+  externalPrescriberName     String                     @map("external_prescriber_name") @db.VarChar(200)
+  clinicOrHospitalName       String?                    @map("clinic_or_hospital_name") @db.VarChar(200)
+  registrationNumber         String?                    @map("registration_number") @db.VarChar(100)
+  prescriptionDate           DateTime                   @map("prescription_date") @db.Date
+  expiryDate                 DateTime?                  @map("expiry_date") @db.Date
+  measurements               Json
+  documentReference          String?                    @map("document_reference") @db.VarChar(500)
+  verificationStatus         ExternalPrescriptionStatus @default(UNVERIFIED) @map("verification_status")
+  rejectionReason            String?                    @map("rejection_reason") @db.VarChar(500)
+  enteredById                String?                    @map("entered_by_id") @db.Uuid
+  verifiedById               String?                    @map("verified_by_id") @db.Uuid
+  verifiedAt                 DateTime?                  @map("verified_at") @db.Timestamptz(6)
+  notes                      String?                    @db.Text
+  createdAt                  DateTime                   @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                  DateTime                   @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  branch       Branch       @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  patient      Patient      @relation(fields: [patientId], references: [id], onDelete: Restrict)
+  enteredBy    User?        @relation("ExternalRxEnteredBy", fields: [enteredById], references: [id], onDelete: SetNull)
+  verifiedBy   User?        @relation("ExternalRxVerifiedBy", fields: [verifiedById], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, patientId, verificationStatus])
+  @@map("external_prescriptions")
+}
+
+model ClinicalDocument {
+  id               String               @id @default(uuid()) @db.Uuid
+  organizationId   String               @map("organization_id") @db.Uuid
+  patientId        String               @map("patient_id") @db.Uuid
+  encounterId      String?              @map("encounter_id") @db.Uuid
+  documentType     ClinicalDocumentType @map("document_type")
+  fileName         String               @map("file_name") @db.VarChar(255)
+  storageReference String               @map("storage_reference") @db.VarChar(500)
+  uploadedById     String?              @map("uploaded_by_id") @db.Uuid
+  uploadedAt       DateTime             @default(now()) @map("uploaded_at") @db.Timestamptz(6)
+  notes            String?              @db.VarChar(500)
+
+  organization Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  patient      Patient            @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  encounter    ClinicalEncounter? @relation(fields: [encounterId], references: [id], onDelete: SetNull)
+  uploadedBy   User?              @relation("ClinicalDocUploadedBy", fields: [uploadedById], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, patientId])
+  @@map("clinical_documents")
 }

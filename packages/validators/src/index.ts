@@ -19,3 +19,4 @@ export * from './customer';
 export * from './product-inventory';
 export * from './procurement';
 export * from './sales';
+export * from './clinic';
