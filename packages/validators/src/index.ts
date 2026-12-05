@@ -21,3 +21,4 @@ export * from './procurement';
 export * from './sales';
 export * from './clinic';
 export * from './spectacle-orders';
+export * from './accounting';

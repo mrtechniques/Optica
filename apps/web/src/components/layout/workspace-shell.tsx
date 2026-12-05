@@ -10,6 +10,7 @@ import {
   GitBranch,
   Glasses,
   KeyRound,
+  Landmark,
   LayoutDashboard,
   Loader2,
   LogOut,
@@ -205,6 +206,11 @@ export function WorkspaceShell({
     ctx?.isSuperAdmin ||
     permissions.has(OPTICA_PERMISSIONS.SPECTACLE_ORDERS_VIEW) ||
     permissions.has(OPTICA_PERMISSIONS.ORDERS_READ);
+  const canViewAccounting =
+    ctx?.isOwner ||
+    ctx?.isSuperAdmin ||
+    permissions.has(OPTICA_PERMISSIONS.ACCOUNTING_VIEW_DASHBOARD) ||
+    permissions.has(OPTICA_PERMISSIONS.ACCOUNTING_READ);
 
   const navItems = [
     ...(canViewOrg
@@ -319,6 +325,16 @@ export function WorkspaceShell({
             label: 'Laboratories',
             href: '/organization/labs',
             icon: FlaskConical,
+            exact: false,
+          },
+        ]
+      : []),
+    ...(canViewAccounting
+      ? [
+          {
+            label: 'Accounting',
+            href: '/organization/accounting',
+            icon: Landmark,
             exact: false,
           },
         ]

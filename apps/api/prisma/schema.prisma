@@ -603,6 +603,77 @@ enum RemakeResponsibility {
   UNDETERMINED
 }
 
+enum AccountNature {
+  ASSET
+  LIABILITY
+  EQUITY
+  INCOME
+  EXPENSE
+}
+
+enum AccountSubtype {
+  CURRENT_ASSET
+  FIXED_ASSET
+  BANK
+  CASH
+  SUNDRY_DEBTOR
+  STOCK_IN_HAND
+  INPUT_TAX_CREDIT
+  CURRENT_LIABILITY
+  LONG_TERM_LIABILITY
+  SUNDRY_CREDITOR
+  DUTIES_AND_TAXES
+  CAPITAL
+  RETAINED_EARNINGS
+  DIRECT_INCOME
+  INDIRECT_INCOME
+  SALES_ACCOUNT
+  DIRECT_EXPENSE
+  INDIRECT_EXPENSE
+  PURCHASE_ACCOUNT
+  COST_OF_GOODS_SOLD
+  DEPRECIATION
+}
+
+enum VoucherType {
+  PAYMENT
+  RECEIPT
+  CONTRA
+  JOURNAL
+  SALES
+  PURCHASE
+  CREDIT_NOTE
+  DEBIT_NOTE
+  OPENING_BALANCE
+  STOCK_JOURNAL
+  DEPRECIATION
+}
+
+enum VoucherStatus {
+  DRAFT
+  PENDING_APPROVAL
+  APPROVED
+  POSTED
+  REVERSED
+  CANCELLED
+}
+
+enum AccountingPeriodStatus {
+  OPEN
+  CLOSED
+  LOCKED
+}
+
+enum DepreciationMethod {
+  STRAIGHT_LINE
+  WRITTEN_DOWN_VALUE
+}
+
+enum GstEntryDirection {
+  OUTPUT
+  INPUT
+}
+
 model User {
   id              String     @id @default(uuid()) @db.Uuid
   email           String     @unique @db.VarChar(320)
@@ -697,6 +768,10 @@ model User {
   deliveredSpectacles          SpectacleDelivery[]            @relation("SpectacleDeliveredBy")
   createdSpectacleRemakes      SpectacleRemake[]              @relation("SpectacleRemakeCreatedBy")
   approvedSpectacleRemakes     SpectacleRemake[]              @relation("SpectacleRemakeApprovedBy")
+  createdVouchers              AccountingVoucher[]            @relation("VoucherCreatedBy")
+  approvedVouchers             AccountingVoucher[]            @relation("VoucherApprovedBy")
+  postedVouchers               AccountingVoucher[]            @relation("VoucherPostedBy")
+  lockedPeriods                AccountingPeriod[]             @relation("PeriodLockedBy")
 
   @@index([status])
   @@map("users")
@@ -826,6 +901,24 @@ model Organization {
   spectacleDeliveries     SpectacleDelivery[]
   spectacleRemakes        SpectacleRemake[]
   spectacleWarranties     SpectacleWarranty[]
+  accountingSequences     AccountingNumberSequence[]
+  accountingSettings      AccountingSettings?
+  fiscalYears             FiscalYear[]
+  accountingPeriods       AccountingPeriod[]
+  accountGroups           AccountGroup[]
+  ledgerAccounts          LedgerAccount[]
+  ledgerOpeningBalances   LedgerOpeningBalance[]
+  costCentres             CostCentre[]
+  accountingVouchers      AccountingVoucher[]
+  accountingVoucherLines  AccountingVoucherLine[]
+  postingReferences       AccountingPostingReference[]
+  gstTransactions         GSTTransaction[]
+  bankAccounts            BankAccount[]
+  bankTransactions        BankTransaction[]
+  bankReconciliations     BankReconciliation[]
+  fixedAssetCategories    FixedAssetCategory[]
+  fixedAssets             FixedAsset[]
+  assetDepreciations      AssetDepreciationEntry[]
 
   @@index([status])
   @@map("organizations")
@@ -936,6 +1029,11 @@ model Branch {
   qualityInspections      SpectacleQualityInspection[]
   spectacleAssemblies     SpectacleAssembly[]
   spectacleDeliveries     SpectacleDelivery[]
+  costCentres             CostCentre[]
+  accountingVouchers      AccountingVoucher[]
+  gstTransactions         GSTTransaction[]
+  bankAccounts            BankAccount[]
+  fixedAssets             FixedAsset[]
 
   @@unique([organizationId, code])
   @@index([organizationId, isActive])
@@ -3738,4 +3836,409 @@ model SpectacleWarranty {
 
   @@index([orderId])
   @@map("spectacle_warranties")
+}
+
+model AccountingNumberSequence {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  sequenceKey    String   @map("sequence_key") @db.VarChar(120)
+  prefix         String   @db.VarChar(32)
+  lastValue      Int      @default(0) @map("last_value")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, sequenceKey])
+  @@map("accounting_number_sequences")
+}
+
+model AccountingSettings {
+  id                        String   @id @default(uuid()) @db.Uuid
+  organizationId            String   @unique @map("organization_id") @db.Uuid
+  isInitialized             Boolean  @default(false) @map("is_initialized")
+  financialYearStartMonth   Int      @default(4) @map("financial_year_start_month")
+  requireVoucherApproval    Boolean  @default(false) @map("require_voucher_approval")
+  allowVoucherSelfApproval  Boolean  @default(false) @map("allow_voucher_self_approval")
+  voucherApprovalThreshold  Decimal  @default(0) @map("voucher_approval_threshold") @db.Decimal(16, 2)
+  createdAt                 DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                 DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@map("accounting_settings")
+}
+
+model FiscalYear {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  code           String   @db.VarChar(20)
+  name           String   @db.VarChar(80)
+  startDate      DateTime @map("start_date") @db.Date
+  endDate        DateTime @map("end_date") @db.Date
+  isCurrent      Boolean  @default(false) @map("is_current")
+  isClosed       Boolean  @default(false) @map("is_closed")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  periods      AccountingPeriod[]
+  vouchers     AccountingVoucher[]
+  openings     LedgerOpeningBalance[]
+
+  @@unique([organizationId, code])
+  @@index([organizationId, isCurrent])
+  @@map("fiscal_years")
+}
+
+model AccountingPeriod {
+  id             String                 @id @default(uuid()) @db.Uuid
+  organizationId String                 @map("organization_id") @db.Uuid
+  fiscalYearId   String                 @map("fiscal_year_id") @db.Uuid
+  periodCode     String                 @map("period_code") @db.VarChar(20)
+  name           String                 @db.VarChar(60)
+  startDate      DateTime               @map("start_date") @db.Date
+  endDate        DateTime               @map("end_date") @db.Date
+  status         AccountingPeriodStatus @default(OPEN)
+  lockedById     String?                @map("locked_by_id") @db.Uuid
+  lockedAt       DateTime?              @map("locked_at") @db.Timestamptz(6)
+  lockReason     String?                @map("lock_reason") @db.VarChar(300)
+  createdAt      DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime               @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  fiscalYear   FiscalYear          @relation(fields: [fiscalYearId], references: [id], onDelete: Cascade)
+  lockedBy     User?               @relation("PeriodLockedBy", fields: [lockedById], references: [id], onDelete: SetNull)
+  vouchers     AccountingVoucher[]
+
+  @@unique([fiscalYearId, periodCode])
+  @@index([organizationId, startDate, endDate])
+  @@map("accounting_periods")
+}
+
+model AccountGroup {
+  id             String        @id @default(uuid()) @db.Uuid
+  organizationId String        @map("organization_id") @db.Uuid
+  code           String        @db.VarChar(40)
+  name           String        @db.VarChar(120)
+  nature         AccountNature
+  parentGroupId  String?       @map("parent_group_id") @db.Uuid
+  isSystem       Boolean       @default(false) @map("is_system")
+  createdAt      DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  parentGroup  AccountGroup?   @relation("AccountGroupHierarchy", fields: [parentGroupId], references: [id], onDelete: SetNull)
+  childGroups  AccountGroup[]  @relation("AccountGroupHierarchy")
+  ledgers      LedgerAccount[]
+
+  @@unique([organizationId, code])
+  @@index([organizationId, nature])
+  @@map("account_groups")
+}
+
+model LedgerAccount {
+  id             String         @id @default(uuid()) @db.Uuid
+  organizationId String         @map("organization_id") @db.Uuid
+  groupId        String         @map("group_id") @db.Uuid
+  code           String         @db.VarChar(40)
+  name           String         @db.VarChar(160)
+  nature         AccountNature
+  subtype        AccountSubtype
+  systemCode     String?        @map("system_code") @db.VarChar(60)
+  isSystem       Boolean        @default(false) @map("is_system")
+  isActive       Boolean        @default(true) @map("is_active")
+  description    String?        @db.VarChar(500)
+  createdAt      DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization    Organization            @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  group           AccountGroup            @relation(fields: [groupId], references: [id], onDelete: Restrict)
+  openingBalances LedgerOpeningBalance[]
+  voucherLines    AccountingVoucherLine[]
+  bankAccounts    BankAccount[]
+
+  @@unique([organizationId, code])
+  @@unique([organizationId, systemCode])
+  @@index([organizationId, nature, isActive])
+  @@map("ledger_accounts")
+}
+
+model LedgerOpeningBalance {
+  id              String   @id @default(uuid()) @db.Uuid
+  organizationId  String   @map("organization_id") @db.Uuid
+  fiscalYearId    String   @map("fiscal_year_id") @db.Uuid
+  ledgerAccountId String   @map("ledger_account_id") @db.Uuid
+  debitBalance    Decimal  @default(0) @map("debit_balance") @db.Decimal(16, 2)
+  creditBalance   Decimal  @default(0) @map("credit_balance") @db.Decimal(16, 2)
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization  Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  fiscalYear    FiscalYear    @relation(fields: [fiscalYearId], references: [id], onDelete: Cascade)
+  ledgerAccount LedgerAccount @relation(fields: [ledgerAccountId], references: [id], onDelete: Cascade)
+
+  @@unique([fiscalYearId, ledgerAccountId])
+  @@map("ledger_opening_balances")
+}
+
+model CostCentre {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  branchId       String?  @map("branch_id") @db.Uuid
+  code           String   @db.VarChar(40)
+  name           String   @db.VarChar(120)
+  category       String   @default("BRANCH") @db.VarChar(40)
+  isActive       Boolean  @default(true) @map("is_active")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  organization Organization            @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  branch       Branch?                 @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  voucherLines AccountingVoucherLine[]
+
+  @@unique([organizationId, code])
+  @@map("cost_centres")
+}
+
+model AccountingVoucher {
+  id                String        @id @default(uuid()) @db.Uuid
+  organizationId    String        @map("organization_id") @db.Uuid
+  branchId          String?       @map("branch_id") @db.Uuid
+  fiscalYearId      String        @map("fiscal_year_id") @db.Uuid
+  periodId          String        @map("period_id") @db.Uuid
+  voucherNumber     String        @map("voucher_number") @db.VarChar(50)
+  voucherType       VoucherType   @map("voucher_type")
+  status            VoucherStatus @default(DRAFT)
+  voucherDate       DateTime      @map("voucher_date") @db.Date
+  transactionDate   DateTime      @default(now()) @map("transaction_date") @db.Timestamptz(6)
+  referenceNumber   String?       @map("reference_number") @db.VarChar(120)
+  narration         String?       @db.Text
+  totalDebit        Decimal       @default(0) @map("total_debit") @db.Decimal(16, 2)
+  totalCredit       Decimal       @default(0) @map("total_credit") @db.Decimal(16, 2)
+  sourceModule      String?       @map("source_module") @db.VarChar(60)
+  sourceRecordId    String?       @map("source_record_id") @db.VarChar(120)
+  sourceEvent       String?       @map("source_event") @db.VarChar(80)
+  reversedVoucherId String?       @unique @map("reversed_voucher_id") @db.Uuid
+  createdById       String?       @map("created_by_id") @db.Uuid
+  approvedById      String?       @map("approved_by_id") @db.Uuid
+  postedById        String?       @map("posted_by_id") @db.Uuid
+  postedAt          DateTime?     @map("posted_at") @db.Timestamptz(6)
+  createdAt         DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization     Organization                @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  branch           Branch?                     @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  fiscalYear       FiscalYear                  @relation(fields: [fiscalYearId], references: [id], onDelete: Restrict)
+  period           AccountingPeriod            @relation(fields: [periodId], references: [id], onDelete: Restrict)
+  reversedVoucher  AccountingVoucher?          @relation("VoucherReversal", fields: [reversedVoucherId], references: [id], onDelete: SetNull)
+  reversalOf       AccountingVoucher?          @relation("VoucherReversal")
+  createdBy        User?                       @relation("VoucherCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  approvedBy       User?                       @relation("VoucherApprovedBy", fields: [approvedById], references: [id], onDelete: SetNull)
+  postedBy         User?                       @relation("VoucherPostedBy", fields: [postedById], references: [id], onDelete: SetNull)
+  lines            AccountingVoucherLine[]
+  postingReference AccountingPostingReference?
+
+  @@unique([organizationId, fiscalYearId, voucherType, voucherNumber])
+  @@index([organizationId, branchId, voucherDate, status])
+  @@map("accounting_vouchers")
+}
+
+model AccountingVoucherLine {
+  id              String   @id @default(uuid()) @db.Uuid
+  organizationId  String   @map("organization_id") @db.Uuid
+  voucherId       String   @map("voucher_id") @db.Uuid
+  ledgerAccountId String   @map("ledger_account_id") @db.Uuid
+  costCentreId    String?  @map("cost_centre_id") @db.Uuid
+  debitAmount     Decimal  @default(0) @map("debit_amount") @db.Decimal(16, 2)
+  creditAmount    Decimal  @default(0) @map("credit_amount") @db.Decimal(16, 2)
+  narration       String?  @db.VarChar(500)
+  partyType       String?  @map("party_type") @db.VarChar(40)
+  partyId         String?  @map("party_id") @db.Uuid
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  organization  Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  voucher       AccountingVoucher @relation(fields: [voucherId], references: [id], onDelete: Cascade)
+  ledgerAccount LedgerAccount     @relation(fields: [ledgerAccountId], references: [id], onDelete: Restrict)
+  costCentre    CostCentre?       @relation(fields: [costCentreId], references: [id], onDelete: SetNull)
+
+  @@index([voucherId])
+  @@index([organizationId, ledgerAccountId])
+  @@map("accounting_voucher_lines")
+}
+
+model AccountingPostingReference {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  sourceModule   String   @map("source_module") @db.VarChar(60)
+  sourceRecordId String   @map("source_record_id") @db.VarChar(120)
+  sourceEvent    String   @map("source_event") @db.VarChar(80)
+  idempotencyKey String   @map("idempotency_key") @db.VarChar(160)
+  voucherId      String   @unique @map("voucher_id") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  organization Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  voucher      AccountingVoucher @relation(fields: [voucherId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, idempotencyKey])
+  @@unique([organizationId, sourceModule, sourceRecordId, sourceEvent])
+  @@map("accounting_posting_references")
+}
+
+model GSTTransaction {
+  id              String            @id @default(uuid()) @db.Uuid
+  organizationId  String            @map("organization_id") @db.Uuid
+  branchId        String?           @map("branch_id") @db.Uuid
+  direction       GstEntryDirection
+  sourceModule    String            @map("source_module") @db.VarChar(60)
+  sourceRecordId  String            @map("source_record_id") @db.VarChar(120)
+  documentNumber  String            @map("document_number") @db.VarChar(60)
+  documentDate    DateTime          @map("document_date") @db.Date
+  partyGstin      String?           @map("party_gstin") @db.VarChar(20)
+  isInterState    Boolean           @default(false) @map("is_inter_state")
+  taxableAmount   Decimal           @default(0) @map("taxable_amount") @db.Decimal(16, 2)
+  cgstAmount      Decimal           @default(0) @map("cgst_amount") @db.Decimal(16, 2)
+  sgstAmount      Decimal           @default(0) @map("sgst_amount") @db.Decimal(16, 2)
+  igstAmount      Decimal           @default(0) @map("igst_amount") @db.Decimal(16, 2)
+  cessAmount      Decimal           @default(0) @map("cess_amount") @db.Decimal(16, 2)
+  totalTax        Decimal           @default(0) @map("total_tax") @db.Decimal(16, 2)
+  voucherId       String?           @map("voucher_id") @db.Uuid
+  createdAt       DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  branch       Branch?      @relation(fields: [branchId], references: [id], onDelete: SetNull)
+
+  @@unique([organizationId, sourceModule, sourceRecordId, direction])
+  @@index([organizationId, direction, documentDate])
+  @@map("gst_transactions")
+}
+
+model BankAccount {
+  id              String   @id @default(uuid()) @db.Uuid
+  organizationId  String   @map("organization_id") @db.Uuid
+  branchId        String?  @map("branch_id") @db.Uuid
+  ledgerAccountId String   @map("ledger_account_id") @db.Uuid
+  accountName     String   @map("account_name") @db.VarChar(160)
+  bankName        String   @map("bank_name") @db.VarChar(160)
+  accountNumber   String   @map("account_number") @db.VarChar(60)
+  ifscCode        String?  @map("ifsc_code") @db.VarChar(20)
+  isActive        Boolean  @default(true) @map("is_active")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization    Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  branch          Branch?              @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  ledgerAccount   LedgerAccount        @relation(fields: [ledgerAccountId], references: [id], onDelete: Restrict)
+  transactions    BankTransaction[]
+  reconciliations BankReconciliation[]
+
+  @@unique([organizationId, accountNumber])
+  @@map("bank_accounts")
+}
+
+model BankTransaction {
+  id               String   @id @default(uuid()) @db.Uuid
+  organizationId   String   @map("organization_id") @db.Uuid
+  bankAccountId    String   @map("bank_account_id") @db.Uuid
+  transactionDate  DateTime @map("transaction_date") @db.Date
+  description      String   @db.VarChar(300)
+  referenceNumber  String?  @map("reference_number") @db.VarChar(120)
+  depositAmount    Decimal  @default(0) @map("deposit_amount") @db.Decimal(16, 2)
+  withdrawalAmount Decimal  @default(0) @map("withdrawal_amount") @db.Decimal(16, 2)
+  isReconciled     Boolean  @default(false) @map("is_reconciled")
+  matchedVoucherId String?  @map("matched_voucher_id") @db.Uuid
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  organization       Organization             @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  bankAccount        BankAccount              @relation(fields: [bankAccountId], references: [id], onDelete: Cascade)
+  reconciliationLine BankReconciliationLine?
+
+  @@index([bankAccountId, transactionDate])
+  @@map("bank_transactions")
+}
+
+model BankReconciliation {
+  id               String   @id @default(uuid()) @db.Uuid
+  organizationId   String   @map("organization_id") @db.Uuid
+  bankAccountId    String   @map("bank_account_id") @db.Uuid
+  statementDate    DateTime @map("statement_date") @db.Date
+  statementBalance Decimal  @map("statement_balance") @db.Decimal(16, 2)
+  bookBalance      Decimal  @map("book_balance") @db.Decimal(16, 2)
+  status           String   @default("COMPLETED") @db.VarChar(30)
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  organization Organization             @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  bankAccount  BankAccount              @relation(fields: [bankAccountId], references: [id], onDelete: Cascade)
+  lines        BankReconciliationLine[]
+
+  @@map("bank_reconciliations")
+}
+
+model BankReconciliationLine {
+  id                String   @id @default(uuid()) @db.Uuid
+  reconciliationId  String   @map("reconciliation_id") @db.Uuid
+  bankTransactionId String   @unique @map("bank_transaction_id") @db.Uuid
+  matchedVoucherId  String?  @map("matched_voucher_id") @db.Uuid
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  reconciliation  BankReconciliation @relation(fields: [reconciliationId], references: [id], onDelete: Cascade)
+  bankTransaction BankTransaction    @relation(fields: [bankTransactionId], references: [id], onDelete: Cascade)
+
+  @@map("bank_reconciliation_lines")
+}
+
+model FixedAssetCategory {
+  id                 String             @id @default(uuid()) @db.Uuid
+  organizationId     String             @map("organization_id") @db.Uuid
+  name               String             @db.VarChar(120)
+  depreciationMethod DepreciationMethod @default(STRAIGHT_LINE) @map("depreciation_method")
+  usefulLifeYears    Int                @default(5) @map("useful_life_years")
+  createdAt          DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  assets       FixedAsset[]
+
+  @@unique([organizationId, name])
+  @@map("fixed_asset_categories")
+}
+
+model FixedAsset {
+  id                      String             @id @default(uuid()) @db.Uuid
+  organizationId          String             @map("organization_id") @db.Uuid
+  branchId                String?            @map("branch_id") @db.Uuid
+  categoryId              String             @map("category_id") @db.Uuid
+  assetCode               String             @map("asset_code") @db.VarChar(40)
+  name                    String             @db.VarChar(200)
+  acquisitionDate         DateTime           @map("acquisition_date") @db.Date
+  purchaseValue           Decimal            @map("purchase_value") @db.Decimal(16, 2)
+  residualValue           Decimal            @default(0) @map("residual_value") @db.Decimal(16, 2)
+  accumulatedDepreciation Decimal            @default(0) @map("accumulated_depreciation") @db.Decimal(16, 2)
+  usefulLifeYears         Int                @default(5) @map("useful_life_years")
+  depreciationMethod      DepreciationMethod @default(STRAIGHT_LINE) @map("depreciation_method")
+  status                  String             @default("ACTIVE") @db.VarChar(30)
+  createdAt               DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt               DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization             @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  branch       Branch?                  @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  category     FixedAssetCategory       @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  depreciations AssetDepreciationEntry[]
+
+  @@unique([organizationId, assetCode])
+  @@map("fixed_assets")
+}
+
+model AssetDepreciationEntry {
+  id                 String   @id @default(uuid()) @db.Uuid
+  organizationId     String   @map("organization_id") @db.Uuid
+  assetId            String   @map("asset_id") @db.Uuid
+  depreciationDate   DateTime @map("depreciation_date") @db.Date
+  depreciationAmount Decimal  @map("depreciation_amount") @db.Decimal(16, 2)
+  voucherId          String?  @map("voucher_id") @db.Uuid
+  createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  asset        FixedAsset   @relation(fields: [assetId], references: [id], onDelete: Cascade)
+
+  @@index([assetId, depreciationDate])
+  @@map("asset_depreciation_entries")
 }

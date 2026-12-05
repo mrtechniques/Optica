@@ -22,6 +22,7 @@ import { RolesModule } from './core/roles/roles.module';
 import { UsersModule } from './core/users/users.module';
 import { DatabaseModule } from './database/database.module';
 import { HealthModule } from './health/health.module';
+import { AccountingModule } from './modules/accounting/accounting.module';
 import { CatalogModule } from './modules/catalog/catalog.module';
 import { CustomersModule } from './modules/customers/customers.module';
 import { InventoryModule } from './modules/inventory/inventory.module';
@@ -58,6 +59,7 @@ import { SuppliersModule } from './modules/suppliers/suppliers.module';
     SalesModule,
     ClinicModule,
     SpectacleOrdersModule,
+    AccountingModule,
     HealthModule,
   ],
   providers: [
