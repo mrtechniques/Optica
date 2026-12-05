@@ -772,6 +772,14 @@ model User {
   approvedVouchers             AccountingVoucher[]            @relation("VoucherApprovedBy")
   postedVouchers               AccountingVoucher[]            @relation("VoucherPostedBy")
   lockedPeriods                AccountingPeriod[]             @relation("PeriodLockedBy")
+  receivedNotifications        Notification[]                 @relation("NotificationRecipientUser")
+  createdNotifications         Notification[]                 @relation("NotificationCreatedBy")
+  notificationPreferences      NotificationPreference[]
+  createdNotificationTemplates NotificationTemplate[]         @relation("NotificationTemplateCreatedBy")
+  approvedNotificationTemplates NotificationTemplate[]        @relation("NotificationTemplateApprovedBy")
+  savedReports                  SavedReport[]                  @relation("SavedReportCreatedBy")
+  reportExportJobs              ReportExportJob[]              @relation("ReportExportCreatedBy")
+  scheduledReports              ScheduledReport[]              @relation("ScheduledReportCreatedBy")
 
   @@index([status])
   @@map("users")
@@ -919,6 +927,19 @@ model Organization {
   fixedAssetCategories    FixedAssetCategory[]
   fixedAssets             FixedAsset[]
   assetDepreciations      AssetDepreciationEntry[]
+  notifications           Notification[]
+  notificationAttempts    NotificationAttempt[]
+  notificationTemplates   NotificationTemplate[]
+  notificationPreferences NotificationPreference[]
+  notificationSuppressions NotificationSuppression[]
+  notificationProviders   NotificationProviderConfig[]
+  notificationRules       NotificationAutomationRule[]
+  notificationSchedules   NotificationSchedule[]
+  notificationWebhookEvents NotificationWebhookEvent[]
+  savedReports            SavedReport[]
+  savedReportExecutions   SavedReportExecution[]
+  reportExportJobs        ReportExportJob[]
+  scheduledReports        ScheduledReport[]
 
   @@index([status])
   @@map("organizations")
@@ -1034,6 +1055,11 @@ model Branch {
   gstTransactions         GSTTransaction[]
   bankAccounts            BankAccount[]
   fixedAssets             FixedAsset[]
+  notifications           Notification[]
+  notificationTemplates   NotificationTemplate[]
+  notificationSchedules   NotificationSchedule[]
+  savedReports            SavedReport[]
+  scheduledReports        ScheduledReport[]
 
   @@unique([organizationId, code])
   @@index([organizationId, isActive])
@@ -4241,4 +4267,465 @@ model AssetDepreciationEntry {
 
   @@index([assetId, depreciationDate])
   @@map("asset_depreciation_entries")
+}
+
+
+// ============================================================================
+// MODULE 11: NOTIFICATIONS & COMMUNICATION
+// ============================================================================
+
+enum NotificationChannel {
+  IN_APP
+  EMAIL
+  SMS
+  WHATSAPP
+}
+
+enum NotificationCategory {
+  TRANSACTIONAL
+  REMINDER
+  ALERT
+  MARKETING
+  SYSTEM
+}
+
+enum NotificationStatus {
+  DRAFT
+  QUEUED
+  PROCESSING
+  SENT
+  DELIVERED
+  READ
+  FAILED
+  RETRY_PENDING
+  CANCELLED
+  SUPPRESSED
+}
+
+enum NotificationRecipientType {
+  USER
+  CUSTOMER
+  PATIENT
+  SUPPLIER
+  LABORATORY
+  EXTERNAL
+}
+
+enum TemplateApprovalStatus {
+  DRAFT
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum ProviderAdapterType {
+  MOCK_EMAIL
+  MOCK_SMS
+  MOCK_WHATSAPP
+  IN_APP
+  RESEND
+  SENDGRID
+  MSG91
+  TWILIO
+  WHATSAPP_CLOUD
+}
+
+enum NotificationScheduleStatus {
+  SCHEDULED
+  PROCESSING
+  COMPLETED
+  CANCELLED
+  FAILED
+}
+
+model NotificationTemplate {
+  id                   String                 @id @default(uuid()) @db.Uuid
+  organizationId       String?                @map("organization_id") @db.Uuid
+  branchId             String?                @map("branch_id") @db.Uuid
+  code                 String                 @db.VarChar(80)
+  name                 String                 @db.VarChar(160)
+  channel              NotificationChannel
+  category             NotificationCategory   @default(TRANSACTIONAL)
+  eventKey             String                 @map("event_key") @db.VarChar(100)
+  language             String                 @default("en") @db.VarChar(16)
+  subjectTemplate      String?                @map("subject_template") @db.VarChar(300)
+  bodyTemplate         String                 @map("body_template") @db.Text
+  variablesSchema      Json?                  @map("variables_schema")
+  dltTemplateId        String?                @map("dlt_template_id") @db.VarChar(80)
+  whatsappTemplateName String?                @map("whatsapp_template_name") @db.VarChar(120)
+  approvalStatus       TemplateApprovalStatus @default(DRAFT) @map("approval_status")
+  isActive             Boolean                @default(true) @map("is_active")
+  isSystem             Boolean                @default(false) @map("is_system")
+  version              Int                    @default(1)
+  createdById          String?                @map("created_by_id") @db.Uuid
+  approvedById         String?                @map("approved_by_id") @db.Uuid
+  approvedAt           DateTime?              @map("approved_at") @db.Timestamptz(6)
+  createdAt            DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime               @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization  Organization?                 @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  branch        Branch?                       @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  createdBy     User?                         @relation("NotificationTemplateCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  approvedBy    User?                         @relation("NotificationTemplateApprovedBy", fields: [approvedById], references: [id], onDelete: SetNull)
+  versions      NotificationTemplateVersion[]
+  notifications Notification[]
+
+  @@unique([organizationId, code, channel, language])
+  @@index([organizationId, eventKey, channel, isActive])
+  @@map("notification_templates")
+}
+
+model NotificationTemplateVersion {
+  id              String   @id @default(uuid()) @db.Uuid
+  templateId      String   @map("template_id") @db.Uuid
+  version         Int
+  subjectTemplate String?  @map("subject_template") @db.VarChar(300)
+  bodyTemplate    String   @map("body_template") @db.Text
+  variablesSchema Json?    @map("variables_schema")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  template NotificationTemplate @relation(fields: [templateId], references: [id], onDelete: Cascade)
+
+  @@unique([templateId, version])
+  @@map("notification_template_versions")
+}
+
+model Notification {
+  id                       String                    @id @default(uuid()) @db.Uuid
+  organizationId           String                    @map("organization_id") @db.Uuid
+  branchId                 String?                   @map("branch_id") @db.Uuid
+  recipientType            NotificationRecipientType @map("recipient_type")
+  recipientId              String?                   @map("recipient_id") @db.VarChar(120)
+  recipientUserId          String?                   @map("recipient_user_id") @db.Uuid
+  recipientContactSnapshot String?                   @map("recipient_contact_snapshot") @db.VarChar(320)
+  recipientNameSnapshot    String?                   @map("recipient_name_snapshot") @db.VarChar(200)
+  channel                  NotificationChannel
+  category                 NotificationCategory      @default(TRANSACTIONAL)
+  eventKey                 String                    @map("event_key") @db.VarChar(100)
+  templateId               String?                   @map("template_id") @db.Uuid
+  templateVersion          Int?                      @map("template_version")
+  renderedSubject          String?                   @map("rendered_subject") @db.VarChar(300)
+  renderedBody             String                    @map("rendered_body") @db.Text
+  deepLink                 String?                   @map("deep_link") @db.VarChar(300)
+  sourceModule             String?                   @map("source_module") @db.VarChar(60)
+  sourceEntityType         String?                   @map("source_entity_type") @db.VarChar(80)
+  sourceEntityId           String?                   @map("source_entity_id") @db.VarChar(120)
+  status                   NotificationStatus        @default(QUEUED)
+  scheduledFor             DateTime?                 @map("scheduled_for") @db.Timestamptz(6)
+  queuedAt                 DateTime?                 @default(now()) @map("queued_at") @db.Timestamptz(6)
+  sentAt                   DateTime?                 @map("sent_at") @db.Timestamptz(6)
+  deliveredAt              DateTime?                 @map("delivered_at") @db.Timestamptz(6)
+  readAt                   DateTime?                 @map("read_at") @db.Timestamptz(6)
+  nextRetryAt              DateTime?                 @map("next_retry_at") @db.Timestamptz(6)
+  failureReason            String?                   @map("failure_reason") @db.VarChar(500)
+  isPermanentFailure       Boolean                   @default(false) @map("is_permanent_failure")
+  retryCount               Int                       @default(0) @map("retry_count")
+  maxRetries               Int                       @default(3) @map("max_retries")
+  providerMessageId        String?                   @map("provider_message_id") @db.VarChar(160)
+  isMockDelivery           Boolean                   @default(false) @map("is_mock_delivery")
+  idempotencyKey           String?                   @map("idempotency_key") @db.VarChar(180)
+  metadata                 Json?
+  createdById              String?                   @map("created_by_id") @db.Uuid
+  createdAt                DateTime                  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                DateTime                  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization  Organization          @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  branch        Branch?               @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  recipientUser User?                 @relation("NotificationRecipientUser", fields: [recipientUserId], references: [id], onDelete: SetNull)
+  createdBy     User?                 @relation("NotificationCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  template      NotificationTemplate? @relation(fields: [templateId], references: [id], onDelete: SetNull)
+  attempts      NotificationAttempt[]
+
+  @@unique([organizationId, idempotencyKey])
+  @@index([organizationId, recipientUserId, status, readAt])
+  @@index([organizationId, channel, status, createdAt])
+  @@index([status, nextRetryAt])
+  @@index([providerMessageId])
+  @@map("notifications")
+}
+
+model NotificationAttempt {
+  id               String              @id @default(uuid()) @db.Uuid
+  organizationId   String              @map("organization_id") @db.Uuid
+  notificationId   String              @map("notification_id") @db.Uuid
+  attemptNumber    Int                 @map("attempt_number")
+  providerAdapter  ProviderAdapterType @map("provider_adapter")
+  status           String              @db.VarChar(40)
+  providerMessageId String?            @map("provider_message_id") @db.VarChar(160)
+  errorCode        String?             @map("error_code") @db.VarChar(80)
+  errorMessage     String?             @map("error_message") @db.VarChar(500)
+  isPermanentError Boolean             @default(false) @map("is_permanent_error")
+  responseSnapshot Json?               @map("response_snapshot")
+  attemptedAt      DateTime            @default(now()) @map("attempted_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  notification Notification @relation(fields: [notificationId], references: [id], onDelete: Cascade)
+
+  @@index([notificationId, attemptNumber])
+  @@map("notification_attempts")
+}
+
+model NotificationPreference {
+  id              String               @id @default(uuid()) @db.Uuid
+  organizationId  String               @map("organization_id") @db.Uuid
+  userId          String               @map("user_id") @db.Uuid
+  channel         NotificationChannel
+  category        NotificationCategory
+  isEnabled       Boolean              @default(true) @map("is_enabled")
+  quietHoursStart String?              @map("quiet_hours_start") @db.VarChar(10)
+  quietHoursEnd   String?              @map("quiet_hours_end") @db.VarChar(10)
+  createdAt       DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime             @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, userId, channel, category])
+  @@map("notification_preferences")
+}
+
+model NotificationSuppression {
+  id             String              @id @default(uuid()) @db.Uuid
+  organizationId String              @map("organization_id") @db.Uuid
+  channel        NotificationChannel
+  contactValue   String              @map("contact_value") @db.VarChar(320)
+  reason         String              @db.VarChar(200)
+  source         String              @default("MANUAL") @db.VarChar(60)
+  isActive       Boolean             @default(true) @map("is_active")
+  createdAt      DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, channel, contactValue])
+  @@map("notification_suppressions")
+}
+
+model NotificationProviderConfig {
+  id                   String              @id @default(uuid()) @db.Uuid
+  organizationId       String              @map("organization_id") @db.Uuid
+  channel              NotificationChannel
+  adapterType          ProviderAdapterType @map("adapter_type")
+  displayName          String              @map("display_name") @db.VarChar(120)
+  isEnabled            Boolean             @default(true) @map("is_enabled")
+  isDefault            Boolean             @default(false) @map("is_default")
+  senderName           String?             @map("sender_name") @db.VarChar(120)
+  senderAddress        String?             @map("sender_address") @db.VarChar(200)
+  senderId             String?             @map("sender_id") @db.VarChar(40)
+  replyToAddress       String?             @map("reply_to_address") @db.VarChar(200)
+  encryptedCredentials String?             @map("encrypted_credentials") @db.Text
+  webhookSecretHash    String?             @map("webhook_secret_hash") @db.VarChar(128)
+  lastTestedAt         DateTime?           @map("last_tested_at") @db.Timestamptz(6)
+  lastTestStatus       String?             @map("last_test_status") @db.VarChar(80)
+  createdAt            DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, channel, adapterType])
+  @@index([organizationId, channel, isEnabled])
+  @@map("notification_provider_configs")
+}
+
+model NotificationAutomationRule {
+  id              String                @id @default(uuid()) @db.Uuid
+  organizationId  String                @map("organization_id") @db.Uuid
+  eventKey        String                @map("event_key") @db.VarChar(100)
+  name            String                @db.VarChar(160)
+  category        NotificationCategory  @default(TRANSACTIONAL)
+  channels        NotificationChannel[]
+  isEnabled       Boolean               @default(true) @map("is_enabled")
+  leadTimeMinutes Int                   @default(0) @map("lead_time_minutes")
+  templateCode    String?               @map("template_code") @db.VarChar(80)
+  createdAt       DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime              @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, eventKey])
+  @@map("notification_automation_rules")
+}
+
+model NotificationSchedule {
+  id               String                    @id @default(uuid()) @db.Uuid
+  organizationId   String                    @map("organization_id") @db.Uuid
+  branchId         String?                   @map("branch_id") @db.Uuid
+  eventKey         String                    @map("event_key") @db.VarChar(100)
+  sourceModule     String                    @map("source_module") @db.VarChar(60)
+  sourceEntityType String                    @map("source_entity_type") @db.VarChar(80)
+  sourceEntityId   String                    @map("source_entity_id") @db.VarChar(120)
+  recipientType    NotificationRecipientType @map("recipient_type")
+  recipientId      String                    @map("recipient_id") @db.VarChar(120)
+  channel          NotificationChannel
+  category         NotificationCategory      @default(REMINDER)
+  scheduledFor     DateTime                  @map("scheduled_for") @db.Timestamptz(6)
+  timezone         String                    @default("Asia/Kolkata") @db.VarChar(64)
+  status           NotificationScheduleStatus @default(SCHEDULED)
+  idempotencyKey   String                    @map("idempotency_key") @db.VarChar(180)
+  payload          Json
+  notificationId   String?                   @map("notification_id") @db.Uuid
+  executedAt       DateTime?                 @map("executed_at") @db.Timestamptz(6)
+  cancelledAt      DateTime?                 @map("cancelled_at") @db.Timestamptz(6)
+  cancelReason     String?                   @map("cancel_reason") @db.VarChar(300)
+  createdAt        DateTime                  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime                  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  branch       Branch?      @relation(fields: [branchId], references: [id], onDelete: SetNull)
+
+  @@unique([organizationId, idempotencyKey])
+  @@index([organizationId, sourceEntityType, sourceEntityId, status])
+  @@index([status, scheduledFor])
+  @@map("notification_schedules")
+}
+
+model NotificationWebhookEvent {
+  id                String              @id @default(uuid()) @db.Uuid
+  organizationId    String?             @map("organization_id") @db.Uuid
+  providerAdapter   ProviderAdapterType @map("provider_adapter")
+  providerEventId   String              @map("provider_event_id") @db.VarChar(160)
+  eventType         String              @map("event_type") @db.VarChar(100)
+  providerMessageId String?             @map("provider_message_id") @db.VarChar(160)
+  payload           Json
+  signatureVerified Boolean             @default(false) @map("signature_verified")
+  processedAt       DateTime?           @map("processed_at") @db.Timestamptz(6)
+  createdAt         DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  organization Organization? @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([providerAdapter, providerEventId])
+  @@index([providerMessageId])
+  @@map("notification_webhook_events")
+}
+
+
+// ============================================================================
+// MODULE 12: REPORTS & ANALYTICS
+// ============================================================================
+
+enum AnalyticsReportCategory {
+  SALES
+  INVENTORY
+  PROCUREMENT
+  CLINIC
+  SPECTACLE_ORDERS
+  CUSTOMERS
+  FINANCE
+  BRANCHES
+  STAFF
+}
+
+enum ReportExportFormat {
+  CSV
+  XLSX
+  PDF
+}
+
+enum ReportJobStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
+enum ScheduledReportFrequency {
+  DAILY
+  WEEKLY
+  MONTHLY
+}
+
+model SavedReport {
+  id             String                  @id @default(uuid()) @db.Uuid
+  organizationId String                  @map("organization_id") @db.Uuid
+  branchId       String?                 @map("branch_id") @db.Uuid
+  name           String                  @db.VarChar(160)
+  description    String?                 @db.VarChar(500)
+  category       AnalyticsReportCategory
+  configuration  Json
+  isShared       Boolean                 @default(false) @map("is_shared")
+  version        Int                     @default(1)
+  createdById    String                  @map("created_by_id") @db.Uuid
+  createdAt      DateTime                @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime                @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization           @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  branch       Branch?                @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  createdBy    User                   @relation("SavedReportCreatedBy", fields: [createdById], references: [id], onDelete: Cascade)
+  executions   SavedReportExecution[]
+  schedules    ScheduledReport[]
+
+  @@index([organizationId, category, isShared])
+  @@map("saved_reports")
+}
+
+model SavedReportExecution {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  savedReportId  String   @map("saved_report_id") @db.Uuid
+  executedById   String?  @map("executed_by_id") @db.Uuid
+  rowCount       Int      @default(0) @map("row_count")
+  durationMs     Int      @default(0) @map("duration_ms")
+  filters        Json?
+  executedAt     DateTime @default(now()) @map("executed_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  savedReport  SavedReport  @relation(fields: [savedReportId], references: [id], onDelete: Cascade)
+
+  @@index([savedReportId, executedAt])
+  @@map("saved_report_executions")
+}
+
+model ReportExportJob {
+  id             String                  @id @default(uuid()) @db.Uuid
+  organizationId String                  @map("organization_id") @db.Uuid
+  category       AnalyticsReportCategory
+  format         ReportExportFormat
+  title          String                  @db.VarChar(200)
+  filters        Json?
+  status         ReportJobStatus         @default(PENDING)
+  rowCount       Int                     @default(0) @map("row_count")
+  fileName       String?                 @map("file_name") @db.VarChar(200)
+  mimeType       String?                 @map("mime_type") @db.VarChar(120)
+  content        String?                 @db.Text
+  failureReason  String?                 @map("failure_reason") @db.VarChar(500)
+  createdById    String                  @map("created_by_id") @db.Uuid
+  completedAt    DateTime?               @map("completed_at") @db.Timestamptz(6)
+  createdAt      DateTime                @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  createdBy    User         @relation("ReportExportCreatedBy", fields: [createdById], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, createdById, createdAt])
+  @@map("report_export_jobs")
+}
+
+model ScheduledReport {
+  id             String                   @id @default(uuid()) @db.Uuid
+  organizationId String                   @map("organization_id") @db.Uuid
+  branchId       String?                  @map("branch_id") @db.Uuid
+  savedReportId  String?                  @map("saved_report_id") @db.Uuid
+  name           String                   @db.VarChar(160)
+  category       AnalyticsReportCategory
+  format         ReportExportFormat       @default(CSV)
+  frequency      ScheduledReportFrequency
+  deliveryChannel String                  @default("EMAIL") @map("delivery_channel") @db.VarChar(20)
+  recipientEmails Json?                   @map("recipient_emails")
+  recipientUserIds Json?                  @map("recipient_user_ids")
+  filters        Json?
+  isPaused       Boolean                  @default(false) @map("is_paused")
+  nextRunAt      DateTime                 @map("next_run_at") @db.Timestamptz(6)
+  lastRunAt      DateTime?                @map("last_run_at") @db.Timestamptz(6)
+  lastRunStatus  String?                  @map("last_run_status") @db.VarChar(40)
+  lastFailureReason String?               @map("last_failure_reason") @db.VarChar(500)
+  createdById    String                   @map("created_by_id") @db.Uuid
+  createdAt      DateTime                 @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime                 @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  branch       Branch?      @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  savedReport  SavedReport? @relation(fields: [savedReportId], references: [id], onDelete: SetNull)
+  createdBy    User         @relation("ScheduledReportCreatedBy", fields: [createdById], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, isPaused, nextRunAt])
+  @@map("scheduled_reports")
 }

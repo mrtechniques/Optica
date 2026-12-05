@@ -3,6 +3,7 @@
 import { OPTICA_PERMISSIONS } from '@optica/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  Bell,
   Boxes,
   Building2,
   ChevronRight,
@@ -38,6 +39,7 @@ import {
   setStoredBranchId,
   setStoredOrganizationId,
 } from '@/lib/api-client';
+import { notificationsApi } from '@/lib/notifications-api';
 import { orgApi } from '@/lib/org-api';
 
 interface WorkspaceShellProps {
@@ -72,6 +74,13 @@ export function WorkspaceShell({
     queryKey: ['tenant-context'],
     queryFn: orgApi.getContext,
     enabled: Boolean(meQuery.data),
+    retry: false,
+  });
+
+  const inboxBellQuery = useQuery({
+    queryKey: ['notifications', 'inbox', 'bell', contextQuery.data?.organizationId],
+    queryFn: () => notificationsApi.getInbox(true),
+    enabled: Boolean(contextQuery.data?.organizationId),
     retry: false,
   });
 
@@ -211,6 +220,10 @@ export function WorkspaceShell({
     ctx?.isSuperAdmin ||
     permissions.has(OPTICA_PERMISSIONS.ACCOUNTING_VIEW_DASHBOARD) ||
     permissions.has(OPTICA_PERMISSIONS.ACCOUNTING_READ);
+  const canViewNotifications =
+    ctx?.isOwner ||
+    ctx?.isSuperAdmin ||
+    permissions.has(OPTICA_PERMISSIONS.NOTIFICATIONS_VIEW_INBOX);
 
   const navItems = [
     ...(canViewOrg
@@ -335,6 +348,16 @@ export function WorkspaceShell({
             label: 'Accounting',
             href: '/organization/accounting',
             icon: Landmark,
+            exact: false,
+          },
+        ]
+      : []),
+    ...(canViewNotifications
+      ? [
+          {
+            label: 'Notifications',
+            href: '/organization/notifications',
+            icon: Bell,
             exact: false,
           },
         ]
@@ -511,6 +534,20 @@ export function WorkspaceShell({
             </div>
 
             <div className="flex flex-wrap items-center gap-2.5">
+              {canViewNotifications ? (
+                <Link
+                  href="/organization/notifications/inbox"
+                  aria-label="Notifications inbox"
+                  className="relative inline-flex items-center justify-center rounded-lg border border-slate-200 bg-slate-50 p-1.5 text-slate-700 hover:bg-slate-100"
+                >
+                  <Bell className="h-4 w-4 text-[#0f2942]" />
+                  {(inboxBellQuery.data?.unreadCount ?? 0) > 0 ? (
+                    <span className="ml-1 rounded-full bg-rose-600 px-1.5 py-0.2 text-[10px] font-semibold text-white">
+                      {inboxBellQuery.data?.unreadCount}
+                    </span>
+                  ) : null}
+                </Link>
+              ) : null}
               {organizations.length > 0 ? (
                 <div className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5">
                   <Building2 className="h-3.5 w-3.5 text-[#0f2942]" />
