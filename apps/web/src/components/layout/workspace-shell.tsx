@@ -3,6 +3,7 @@
 import { OPTICA_PERMISSIONS } from '@optica/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  BarChart3,
   Bell,
   Boxes,
   Building2,
@@ -224,6 +225,11 @@ export function WorkspaceShell({
     ctx?.isOwner ||
     ctx?.isSuperAdmin ||
     permissions.has(OPTICA_PERMISSIONS.NOTIFICATIONS_VIEW_INBOX);
+  const canViewAnalytics =
+    ctx?.isOwner ||
+    ctx?.isSuperAdmin ||
+    permissions.has(OPTICA_PERMISSIONS.ANALYTICS_VIEW_DASHBOARD) ||
+    permissions.has(OPTICA_PERMISSIONS.REPORTS_READ);
 
   const navItems = [
     ...(canViewOrg
@@ -358,6 +364,16 @@ export function WorkspaceShell({
             label: 'Notifications',
             href: '/organization/notifications',
             icon: Bell,
+            exact: false,
+          },
+        ]
+      : []),
+    ...(canViewAnalytics
+      ? [
+          {
+            label: 'Analytics',
+            href: '/organization/analytics',
+            icon: BarChart3,
             exact: false,
           },
         ]

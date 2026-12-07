@@ -23,6 +23,7 @@ import { UsersModule } from './core/users/users.module';
 import { DatabaseModule } from './database/database.module';
 import { HealthModule } from './health/health.module';
 import { AccountingModule } from './modules/accounting/accounting.module';
+import { AnalyticsModule } from './modules/analytics/analytics.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
 import { CatalogModule } from './modules/catalog/catalog.module';
 import { CustomersModule } from './modules/customers/customers.module';
@@ -62,6 +63,7 @@ import { SuppliersModule } from './modules/suppliers/suppliers.module';
     SpectacleOrdersModule,
     AccountingModule,
     NotificationsModule,
+    AnalyticsModule,
     HealthModule,
   ],
   providers: [
