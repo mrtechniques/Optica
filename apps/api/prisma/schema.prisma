@@ -940,6 +940,12 @@ model Organization {
   savedReportExecutions   SavedReportExecution[]
   reportExportJobs        ReportExportJob[]
   scheduledReports        ScheduledReport[]
+  suspendedAt             DateTime?                     @map("suspended_at") @db.Timestamptz(6)
+  suspendedReason         String?                       @map("suspended_reason") @db.VarChar(500)
+  platformNotes           String?                       @map("platform_notes") @db.Text
+  moduleEntitlements      OrganizationModuleEntitlement[]
+  statusHistory           OrganizationStatusHistory[]
+  supportRequests         PlatformSupportRequest[]
 
   @@index([status])
   @@map("organizations")
@@ -4728,4 +4734,224 @@ model ScheduledReport {
 
   @@index([organizationId, isPaused, nextRunAt])
   @@map("scheduled_reports")
+}
+
+// =============================================================================
+// MODULE 14: SAAS PLATFORM ADMINISTRATION
+// =============================================================================
+
+enum PlatformRole {
+  SUPER_ADMIN
+  PLATFORM_ADMIN
+  PLATFORM_SUPPORT
+  PLATFORM_VIEWER
+}
+
+enum PlatformAdminStatus {
+  ACTIVE
+  SUSPENDED
+  INVITED
+}
+
+enum SupportAccessMode {
+  READ_ONLY
+  LIMITED_SUPPORT
+}
+
+enum SupportRequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  EXPIRED
+  TERMINATED
+}
+
+model PlatformAdministrator {
+  id                  String              @id @default(uuid()) @db.Uuid
+  email               String              @unique @db.VarChar(255)
+  fullName            String              @map("full_name") @db.VarChar(150)
+  phone               String?             @db.VarChar(30)
+  passwordHash        String              @map("password_hash") @db.Text
+  role                PlatformRole        @default(PLATFORM_VIEWER)
+  status              PlatformAdminStatus @default(ACTIVE)
+  customPermissions   Json?               @map("custom_permissions")
+  mfaEnabled          Boolean             @default(false) @map("mfa_enabled")
+  lastLoginAt         DateTime?           @map("last_login_at") @db.Timestamptz(6)
+  lastLoginIp         String?             @map("last_login_ip") @db.VarChar(64)
+  suspendedAt         DateTime?           @map("suspended_at") @db.Timestamptz(6)
+  suspendedReason     String?             @map("suspended_reason") @db.VarChar(500)
+  createdById         String?             @map("created_by_id") @db.Uuid
+  createdAt           DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  sessions               PlatformSession[]
+  invitationsSent        PlatformInvitation[]     @relation("PlatformInviteSender")
+  auditLogs              PlatformAuditLog[]       @relation("PlatformAuditActor")
+  supportRequestsCreated PlatformSupportRequest[] @relation("SupportRequestAdmin")
+  supportRequestsReviewed PlatformSupportRequest[] @relation("SupportRequestReviewer")
+
+  @@index([role, status])
+  @@map("platform_administrators")
+}
+
+model PlatformSession {
+  id           String    @id @default(uuid()) @db.Uuid
+  adminId      String    @map("admin_id") @db.Uuid
+  refreshToken String    @unique @map("refresh_token") @db.VarChar(512)
+  userAgent    String?   @map("user_agent") @db.VarChar(500)
+  ipAddress    String?   @map("ip_address") @db.VarChar(64)
+  expiresAt    DateTime  @map("expires_at") @db.Timestamptz(6)
+  revokedAt    DateTime? @map("revoked_at") @db.Timestamptz(6)
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  admin PlatformAdministrator @relation(fields: [adminId], references: [id], onDelete: Cascade)
+
+  @@index([adminId, revokedAt])
+  @@index([expiresAt])
+  @@map("platform_sessions")
+}
+
+model PlatformInvitation {
+  id                String       @id @default(uuid()) @db.Uuid
+  email             String       @db.VarChar(255)
+  fullName          String       @map("full_name") @db.VarChar(150)
+  role              PlatformRole @default(PLATFORM_VIEWER)
+  customPermissions Json?        @map("custom_permissions")
+  tokenHash         String       @unique @map("token_hash") @db.VarChar(128)
+  invitedById       String       @map("invited_by_id") @db.Uuid
+  expiresAt         DateTime     @map("expires_at") @db.Timestamptz(6)
+  acceptedAt        DateTime?    @map("accepted_at") @db.Timestamptz(6)
+  revokedAt         DateTime?    @map("revoked_at") @db.Timestamptz(6)
+  createdAt         DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  invitedBy PlatformAdministrator @relation("PlatformInviteSender", fields: [invitedById], references: [id], onDelete: Cascade)
+
+  @@index([email, acceptedAt])
+  @@map("platform_invitations")
+}
+
+model PlatformModule {
+  id               String   @id @default(uuid()) @db.Uuid
+  moduleKey        String   @unique @map("module_key") @db.VarChar(80)
+  name             String   @db.VarChar(120)
+  description      String?  @db.VarChar(500)
+  category         String   @default("OPERATIONS") @db.VarChar(60)
+  isCore           Boolean  @default(false) @map("is_core")
+  isActiveGlobally Boolean  @default(true) @map("is_active_globally")
+  defaultEnabled   Boolean  @default(true) @map("default_enabled")
+  sortOrder        Int      @default(0) @map("sort_order")
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  entitlements OrganizationModuleEntitlement[]
+
+  @@index([category, isActiveGlobally])
+  @@map("platform_modules")
+}
+
+model OrganizationModuleEntitlement {
+  id             String    @id @default(uuid()) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  moduleId       String    @map("module_id") @db.Uuid
+  moduleKey      String    @map("module_key") @db.VarChar(80)
+  isEnabled      Boolean   @default(true) @map("is_enabled")
+  source         String    @default("PLATFORM_OVERRIDE") @db.VarChar(40)
+  notes          String?   @db.VarChar(500)
+  grantedById    String?   @map("granted_by_id") @db.Uuid
+  grantedAt      DateTime  @default(now()) @map("granted_at") @db.Timestamptz(6)
+  revokedAt      DateTime? @map("revoked_at") @db.Timestamptz(6)
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  module       PlatformModule @relation(fields: [moduleId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, moduleKey])
+  @@index([moduleKey, isEnabled])
+  @@map("organization_module_entitlements")
+}
+
+model OrganizationStatusHistory {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  previousStatus String   @map("previous_status") @db.VarChar(40)
+  newStatus      String   @map("new_status") @db.VarChar(40)
+  reason         String   @db.VarChar(500)
+  changedById    String?  @map("changed_by_id") @db.Uuid
+  changedByEmail String?  @map("changed_by_email") @db.VarChar(255)
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, createdAt])
+  @@map("organization_status_history")
+}
+
+model PlatformSettings {
+  id                   String   @id @default(uuid()) @db.Uuid
+  settingKey           String   @unique @map("setting_key") @db.VarChar(80)
+  platformName         String   @default("OPTICA SaaS") @map("platform_name") @db.VarChar(120)
+  supportEmail         String   @default("support@optica.in") @map("support_email") @db.VarChar(255)
+  supportPhone         String?  @map("support_phone") @db.VarChar(30)
+  defaultTimezone      String   @default("Asia/Kolkata") @map("default_timezone") @db.VarChar(60)
+  defaultCurrency      String   @default("INR") @map("default_currency") @db.VarChar(10)
+  defaultTrialDays     Int      @default(14) @map("default_trial_days")
+  maintenanceMode      Boolean  @default(false) @map("maintenance_mode")
+  maintenanceMessage   String?  @map("maintenance_message") @db.VarChar(500)
+  allowSelfOnboarding  Boolean  @default(true) @map("allow_self_onboarding")
+  supportSessionMaxMin Int      @default(60) @map("support_session_max_min")
+  featureFlags         Json?    @map("feature_flags")
+  updatedById          String?  @map("updated_by_id") @db.Uuid
+  createdAt            DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("platform_settings")
+}
+
+model PlatformAuditLog {
+  id             String   @id @default(uuid()) @db.Uuid
+  actorAdminId   String?  @map("actor_admin_id") @db.Uuid
+  actorEmail     String?  @map("actor_email") @db.VarChar(255)
+  actorRole      String?  @map("actor_role") @db.VarChar(40)
+  action         String   @db.VarChar(100)
+  resourceType   String   @map("resource_type") @db.VarChar(80)
+  resourceId     String?  @map("resource_id") @db.VarChar(120)
+  organizationId String?  @map("organization_id") @db.Uuid
+  ipAddress      String?  @map("ip_address") @db.VarChar(64)
+  userAgent      String?  @map("user_agent") @db.VarChar(500)
+  metadata       Json?
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  actorAdmin PlatformAdministrator? @relation("PlatformAuditActor", fields: [actorAdminId], references: [id], onDelete: SetNull)
+
+  @@index([action, createdAt])
+  @@index([actorAdminId, createdAt])
+  @@index([organizationId, createdAt])
+  @@index([resourceType, resourceId])
+  @@map("platform_audit_logs")
+}
+
+model PlatformSupportRequest {
+  id                String               @id @default(uuid()) @db.Uuid
+  organizationId    String               @map("organization_id") @db.Uuid
+  requestedById     String               @map("requested_by_id") @db.Uuid
+  approvedById      String?              @map("approved_by_id") @db.Uuid
+  mode              SupportAccessMode    @default(READ_ONLY)
+  status            SupportRequestStatus @default(PENDING)
+  reason            String               @db.VarChar(500)
+  durationMinutes   Int                  @default(30) @map("duration_minutes")
+  ticketReference   String?              @map("ticket_reference") @db.VarChar(80)
+  approvedAt        DateTime?            @map("approved_at") @db.Timestamptz(6)
+  expiresAt         DateTime?            @map("expires_at") @db.Timestamptz(6)
+  terminatedAt      DateTime?            @map("terminated_at") @db.Timestamptz(6)
+  terminationReason String?              @map("termination_reason") @db.VarChar(500)
+  createdAt         DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime             @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization           @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  requestedBy  PlatformAdministrator  @relation("SupportRequestAdmin", fields: [requestedById], references: [id], onDelete: Cascade)
+  approvedBy   PlatformAdministrator? @relation("SupportRequestReviewer", fields: [approvedById], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, status])
+  @@index([requestedById, status])
+  @@map("platform_support_requests")
 }

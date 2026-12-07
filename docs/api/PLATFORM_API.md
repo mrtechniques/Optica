@@ -1,0 +1,38 @@
+# Platform Administration API (`/api/v1/platform`)
+
+- **Auth**:
+  - `GET /api/v1/platform/auth/bootstrap-status` (`@PlatformPublic`)
+  - `POST /api/v1/platform/auth/bootstrap` (`@PlatformPublic`, requires `PLATFORM_BOOTSTRAP_SECRET`)
+  - `POST /api/v1/platform/auth/login` (`@PlatformPublic`)
+  - `POST /api/v1/platform/auth/refresh` (`@PlatformPublic`)
+  - `POST /api/v1/platform/auth/accept-invite` (`@PlatformPublic`)
+  - `POST /api/v1/platform/auth/logout`
+  - `GET /api/v1/platform/auth/me`
+- **Dashboard & Analytics**:
+  - `GET /api/v1/platform/dashboard`
+  - `GET /api/v1/platform/analytics`
+- **Organizations**:
+  - `GET /api/v1/platform/organizations`
+  - `POST /api/v1/platform/organizations`
+  - `GET /api/v1/platform/organizations/:organizationId`
+  - `PATCH /api/v1/platform/organizations/:organizationId`
+  - `POST /api/v1/platform/organizations/:organizationId/suspend`
+  - `POST /api/v1/platform/organizations/:organizationId/reactivate`
+  - `GET /api/v1/platform/organizations/:organizationId/history`
+  - `GET /api/v1/platform/organizations/:organizationId/modules`
+  - `POST /api/v1/platform/organizations/:organizationId/modules/grant`
+  - `POST /api/v1/platform/organizations/:organizationId/modules/revoke`
+- **Administrators**:
+  - `GET /api/v1/platform/administrators`
+  - `POST /api/v1/platform/administrators/invite`
+  - `GET /api/v1/platform/administrators/:id`
+  - `PATCH /api/v1/platform/administrators/:id/role`
+  - `POST /api/v1/platform/administrators/:id/suspend`
+  - `POST /api/v1/platform/administrators/:id/reactivate`
+  - `POST /api/v1/platform/administrators/:id/revoke-sessions`
+- **Modules, Settings, Health, Audit & Support**:
+  - `GET /api/v1/platform/modules`, `POST /api/v1/platform/modules`, `PATCH /api/v1/platform/modules/:id`, `GET /api/v1/platform/modules/:id/organizations`
+  - `GET /api/v1/platform/settings`, `PATCH /api/v1/platform/settings`
+  - `GET /api/v1/platform/system-health`
+  - `GET /api/v1/platform/audit-logs`, `GET /api/v1/platform/audit-logs/:id`
+  - `GET /api/v1/platform/support-access/requests`, `POST /api/v1/platform/support-access/requests`, `POST .../approve`, `POST .../reject`, `POST .../terminate`

@@ -24,3 +24,4 @@ export * from './spectacle-orders';
 export * from './accounting';
 export * from './notifications';
 export * from './analytics';
+export * from './platform';
