@@ -300,18 +300,30 @@ export class AccountingPostingService {
     });
 
     if (sourceModule && sourceRecordId && sourceEvent) {
-      await tx.accountingPostingReference.create({
-        data: {
-          organizationId,
-          sourceModule,
-          sourceRecordId,
-          sourceEvent,
-          idempotencyKey:
-            idempotencyKey ??
-            `${sourceModule}:${sourceRecordId}:${sourceEvent}`,
-          voucherId: voucher.id,
-        },
-      });
+      try {
+        await tx.accountingPostingReference.create({
+          data: {
+            organizationId,
+            sourceModule,
+            sourceRecordId,
+            sourceEvent,
+            idempotencyKey:
+              idempotencyKey ??
+              `${sourceModule}:${sourceRecordId}:${sourceEvent}`,
+            voucherId: voucher.id,
+          },
+        });
+      } catch (err) {
+        if (
+          err instanceof Prisma.PrismaClientKnownRequestError &&
+          err.code === 'P2002'
+        ) {
+          throw new ConflictException(
+            `Source record ${sourceModule}:${sourceRecordId} (${sourceEvent}) is already posted.`,
+          );
+        }
+        throw err;
+      }
     }
 
     return voucher;

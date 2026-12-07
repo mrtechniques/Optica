@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { AccountingNav, Button, Input, Select } from '@/components/accounting/accounting-nav';
+import { AccountingNav } from '@/components/accounting/accounting-nav';
 import { WorkspaceShell } from '@/components/layout/workspace-shell';
 
 const REPORTS = [

@@ -3,7 +3,7 @@
 import { useQuery } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useState } from 'react';
-import { AccountingNav, Button, Input, Select, formatInr } from '@/components/accounting/accounting-nav';
+import { AccountingNav, Input, Select, formatInr } from '@/components/accounting/accounting-nav';
 import { WorkspaceShell } from '@/components/layout/workspace-shell';
 import { accountingApi } from '@/lib/accounting-api';
 
