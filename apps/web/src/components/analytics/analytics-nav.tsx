@@ -12,6 +12,7 @@ import { analyticsApi } from '@/lib/analytics-api';
 
 const LINKS = [
   { href: '/organization/analytics', label: 'Executive', exact: true },
+  { href: '/organization/analytics/pilot', label: 'Pilot Ops' },
   { href: '/organization/analytics/sales', label: 'Sales' },
   { href: '/organization/analytics/inventory', label: 'Inventory' },
   { href: '/organization/analytics/procurement', label: 'Procurement' },

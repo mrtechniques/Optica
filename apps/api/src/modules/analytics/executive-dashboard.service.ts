@@ -138,4 +138,160 @@ export class ExecutiveDashboardService {
       },
     };
   }
+
+  async getPilotOperations(organizationId: string, branchIds: string[] | null) {
+    const now = new Date();
+    const todayStart = new Date(
+      Date.UTC(
+        now.getUTCFullYear(),
+        now.getUTCMonth(),
+        now.getUTCDate(),
+        0,
+        0,
+        0,
+        0,
+      ),
+    );
+    const todayEnd = new Date(
+      Date.UTC(
+        now.getUTCFullYear(),
+        now.getUTCMonth(),
+        now.getUTCDate(),
+        23,
+        59,
+        59,
+        999,
+      ),
+    );
+    const thirtyDaysOut = new Date(todayEnd.getTime() + 30 * 86_400_000);
+    const branchFilter = branchIds ? { branchId: { in: branchIds } } : {};
+
+    const [
+      todaySalesAgg,
+      todayPaymentsAgg,
+      outstandingAgg,
+      inventoryRows,
+      expiringBatchesCount,
+      pendingPoCount,
+      pendingSpectacleCount,
+      labDelaysCount,
+      todaysAppointmentsCount,
+      pendingPaymentsCount,
+      failedNotificationsCount,
+    ] = await Promise.all([
+      this.prisma.sale.aggregate({
+        where: {
+          organizationId,
+          ...branchFilter,
+          status: { in: ['CONFIRMED', 'COMPLETED'] },
+          createdAt: { gte: todayStart, lte: todayEnd },
+        },
+        _count: { _all: true },
+        _sum: { grandTotal: true },
+      }),
+      this.prisma.salePayment.aggregate({
+        where: {
+          organizationId,
+          ...branchFilter,
+          status: 'RECORDED',
+          paidAt: { gte: todayStart, lte: todayEnd },
+        },
+        _sum: { amount: true },
+      }),
+      this.prisma.sale.aggregate({
+        where: {
+          organizationId,
+          ...branchFilter,
+          balanceDue: { gt: 0 },
+          status: { notIn: ['CANCELLED', 'VOIDED'] },
+        },
+        _sum: { balanceDue: true },
+      }),
+      this.prisma.branchInventory.findMany({
+        where: { organizationId, ...branchFilter, isActive: true },
+        select: { availableQuantity: true, reorderLevel: true },
+      }),
+      this.prisma.inventoryBatch.count({
+        where: {
+          organizationId,
+          ...branchFilter,
+          quantityAvailable: { gt: 0 },
+          expiryDate: { gte: todayStart, lte: thirtyDaysOut },
+        },
+      }),
+      this.prisma.purchaseOrder.count({
+        where: {
+          organizationId,
+          ...branchFilter,
+          status: {
+            in: ['DRAFT', 'PENDING_APPROVAL', 'APPROVED', 'PARTIALLY_RECEIVED'],
+          },
+        },
+      }),
+      this.prisma.spectacleOrder.count({
+        where: {
+          organizationId,
+          ...branchFilter,
+          deletedAt: null,
+          status: { notIn: ['DELIVERED', 'CANCELLED'] },
+        },
+      }),
+      this.prisma.laboratoryOrder.count({
+        where: {
+          organizationId,
+          ...branchFilter,
+          expectedReturnDate: { lt: todayStart },
+          status: { notIn: ['RECEIVED', 'CANCELLED'] },
+        },
+      }),
+      this.prisma.appointment.count({
+        where: {
+          organizationId,
+          ...branchFilter,
+          appointmentDate: { gte: todayStart, lte: todayEnd },
+          status: { not: 'CANCELLED' },
+        },
+      }),
+      this.prisma.sale.count({
+        where: {
+          organizationId,
+          ...branchFilter,
+          balanceDue: { gt: 0 },
+          status: { notIn: ['CANCELLED', 'VOIDED'] },
+        },
+      }),
+      this.prisma.notification.count({
+        where: {
+          organizationId,
+          ...branchFilter,
+          status: { in: ['FAILED', 'RETRY_PENDING'] },
+        },
+      }),
+    ]);
+
+    let lowStockAlertsCount = 0;
+    for (const row of inventoryRows) {
+      const avail = toNum(row.availableQuantity);
+      const reorder = toNum(row.reorderLevel);
+      if (avail <= 0 || (reorder > 0 && avail <= reorder)) {
+        lowStockAlertsCount += 1;
+      }
+    }
+
+    return {
+      date: todayStart.toISOString().slice(0, 10),
+      dailySalesCount: todaySalesAgg._count._all,
+      dailySalesAmount: toNum(todaySalesAgg._sum.grandTotal),
+      dailyCollectionsAmount: toNum(todayPaymentsAgg._sum.amount),
+      outstandingCustomerBalances: toNum(outstandingAgg._sum.balanceDue),
+      lowStockAlertsCount,
+      expiringStockCount: expiringBatchesCount,
+      pendingPurchaseOrdersCount: pendingPoCount,
+      pendingSpectacleOrdersCount: pendingSpectacleCount,
+      labDelaysCount,
+      todaysAppointmentsCount,
+      pendingPaymentsCount,
+      failedNotificationsCount,
+    };
+  }
 }

@@ -76,6 +76,23 @@ export interface ExecutiveDashboardData {
 }
 
 export const analyticsApi = {
+  getPilotOperations: (branchId?: string) =>
+    apiRequest<{
+      date: string;
+      dailySalesCount: number;
+      dailySalesAmount: number;
+      dailyCollectionsAmount: number;
+      outstandingCustomerBalances: number;
+      lowStockAlertsCount: number;
+      expiringStockCount: number;
+      pendingPurchaseOrdersCount: number;
+      pendingSpectacleOrdersCount: number;
+      labDelaysCount: number;
+      todaysAppointmentsCount: number;
+      pendingPaymentsCount: number;
+      failedNotificationsCount: number;
+    }>(`/analytics/pilot-operations${branchId ? `?branchId=${branchId}` : ''}`),
+
   getExecutive: (params?: AnalyticsFilterParams) =>
     apiRequest<ExecutiveDashboardData>(`/analytics/executive${qs(params)}`),
 

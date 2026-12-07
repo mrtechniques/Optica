@@ -137,6 +137,7 @@ describeIfDb('Module 12 Reports & Analytics (e2e)', () => {
     // 1. Domain analytics endpoints
     const endpoints = [
       'executive?preset=LAST_30_DAYS',
+      'pilot-operations',
       'sales?preset=LAST_30_DAYS',
       'inventory?preset=LAST_30_DAYS',
       'procurement?preset=LAST_30_DAYS',

@@ -73,6 +73,20 @@ export class AnalyticsController {
     return this.getExecutive(ctx, query);
   }
 
+  @Get('pilot-operations')
+  @RequirePermissions(OPTICA_PERMISSIONS.ANALYTICS_VIEW_DASHBOARD)
+  @ApiOperation({ summary: 'Get live pilot operational monitoring metrics' })
+  getPilotOperations(
+    @TenantContext() ctx: FullTenantContext,
+    @Query('branchId') branchId?: string,
+  ) {
+    const { branchIds } = resolveAuthorizedBranchIds(ctx, branchId);
+    return this.executiveService.getPilotOperations(
+      ctx.organizationId,
+      branchIds,
+    );
+  }
+
   @Get('executive')
   @RequirePermissions(OPTICA_PERMISSIONS.ANALYTICS_VIEW_DASHBOARD)
   @ApiOperation({ summary: 'Get executive KPIs, trends & recent activity' })
