@@ -952,6 +952,9 @@ model Organization {
   subscriptionInvoices    SubscriptionInvoice[]
   subscriptionPayments    SubscriptionPayment[]
   subscriptionRefunds     SubscriptionRefund[]
+  portalLinks             CustomerPortalLink[]
+  portalInvitations       CustomerPortalInvitation[]
+  portalSupportTickets    CustomerPortalSupportTicket[]
 
   @@index([status])
   @@map("organizations")
@@ -1445,6 +1448,9 @@ model Customer {
   spectacleOrdersOrd   SpectacleOrder[]         @relation("SpectacleOrderOrderingCustomer")
   spectacleOrdersWear  SpectacleOrder[]         @relation("SpectacleOrderWearerCustomer")
   spectacleDeliveries  SpectacleDelivery[]      @relation("SpectacleDeliveryCustomer")
+  portalLinks          CustomerPortalLink[]
+  portalInvitations    CustomerPortalInvitation[]
+  portalSupportTickets CustomerPortalSupportTicket[]
 
   @@unique([organizationId, customerNumber])
   @@index([organizationId, status, createdAt])
@@ -5276,4 +5282,156 @@ model SubscriptionUsageSnapshot {
 
   @@index([organizationId, capturedAt])
   @@map("subscription_usage_snapshots")
+}
+
+// =============================================================================
+// MODULE 16: CUSTOMER PORTAL
+// =============================================================================
+
+enum PortalAccountStatus {
+  ACTIVE
+  SUSPENDED
+  DEACTIVATED
+}
+
+enum PortalSupportCategory {
+  GENERAL
+  ORDER
+  APPOINTMENT
+  PRESCRIPTION
+  BILLING
+  COMPLAINT
+  OTHER
+}
+
+enum PortalSupportStatus {
+  OPEN
+  IN_PROGRESS
+  WAITING_CUSTOMER
+  RESOLVED
+  CLOSED
+}
+
+enum PortalSenderType {
+  CUSTOMER
+  STAFF
+}
+
+model CustomerPortalAccount {
+  id                     String              @id @default(uuid()) @db.Uuid
+  email                  String              @unique @db.VarChar(320)
+  normalizedEmail        String              @unique @map("normalized_email") @db.VarChar(320)
+  passwordHash           String              @map("password_hash") @db.Text
+  fullName               String              @map("full_name") @db.VarChar(180)
+  phone                  String?             @db.VarChar(30)
+  emailVerifiedAt        DateTime?           @map("email_verified_at") @db.Timestamptz(6)
+  emailVerifyTokenHash   String?             @map("email_verify_token_hash") @db.VarChar(128)
+  passwordResetTokenHash String?             @map("password_reset_token_hash") @db.VarChar(128)
+  passwordResetExpiresAt DateTime?           @map("password_reset_expires_at") @db.Timestamptz(6)
+  status                 PortalAccountStatus @default(ACTIVE)
+  lastLoginAt            DateTime?           @map("last_login_at") @db.Timestamptz(6)
+  lastLoginIp            String?             @map("last_login_ip") @db.VarChar(64)
+  createdAt              DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt              DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  links          CustomerPortalLink[]
+  sessions       CustomerPortalSession[]
+  supportTickets CustomerPortalSupportTicket[]
+
+  @@index([status])
+  @@map("customer_portal_accounts")
+}
+
+model CustomerPortalLink {
+  id              String    @id @default(uuid()) @db.Uuid
+  portalAccountId String    @map("portal_account_id") @db.Uuid
+  organizationId  String    @map("organization_id") @db.Uuid
+  customerId      String    @map("customer_id") @db.Uuid
+  isVerified      Boolean   @default(true) @map("is_verified")
+  linkedAt        DateTime  @default(now()) @map("linked_at") @db.Timestamptz(6)
+  revokedAt       DateTime? @map("revoked_at") @db.Timestamptz(6)
+
+  portalAccount CustomerPortalAccount @relation(fields: [portalAccountId], references: [id], onDelete: Cascade)
+  organization  Organization          @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  customer      Customer              @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@unique([portalAccountId, organizationId])
+  @@unique([organizationId, customerId])
+  @@index([portalAccountId, revokedAt])
+  @@map("customer_portal_links")
+}
+
+model CustomerPortalSession {
+  id                   String    @id @default(uuid()) @db.Uuid
+  portalAccountId      String    @map("portal_account_id") @db.Uuid
+  activeOrganizationId String?   @map("active_organization_id") @db.Uuid
+  refreshTokenHash     String    @unique @map("refresh_token_hash") @db.VarChar(128)
+  ipAddress            String?   @map("ip_address") @db.VarChar(64)
+  userAgent            String?   @map("user_agent") @db.VarChar(512)
+  expiresAt            DateTime  @map("expires_at") @db.Timestamptz(6)
+  revokedAt            DateTime? @map("revoked_at") @db.Timestamptz(6)
+  createdAt            DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  portalAccount CustomerPortalAccount @relation(fields: [portalAccountId], references: [id], onDelete: Cascade)
+
+  @@index([portalAccountId, revokedAt])
+  @@index([expiresAt])
+  @@map("customer_portal_sessions")
+}
+
+model CustomerPortalInvitation {
+  id             String    @id @default(uuid()) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  customerId     String    @map("customer_id") @db.Uuid
+  email          String    @db.VarChar(320)
+  tokenHash      String    @unique @map("token_hash") @db.VarChar(128)
+  invitedById    String?   @map("invited_by_id") @db.Uuid
+  expiresAt      DateTime  @map("expires_at") @db.Timestamptz(6)
+  acceptedAt     DateTime? @map("accepted_at") @db.Timestamptz(6)
+  revokedAt      DateTime? @map("revoked_at") @db.Timestamptz(6)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  customer     Customer     @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, customerId])
+  @@map("customer_portal_invitations")
+}
+
+model CustomerPortalSupportTicket {
+  id              String                @id @default(uuid()) @db.Uuid
+  organizationId  String                @map("organization_id") @db.Uuid
+  customerId      String                @map("customer_id") @db.Uuid
+  portalAccountId String                @map("portal_account_id") @db.Uuid
+  ticketNumber    String                @map("ticket_number") @db.VarChar(40)
+  category        PortalSupportCategory @default(GENERAL)
+  status          PortalSupportStatus   @default(OPEN)
+  subject         String                @db.VarChar(200)
+  orderId         String?               @map("order_id") @db.Uuid
+  appointmentId   String?               @map("appointment_id") @db.Uuid
+  createdAt       DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime              @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization  Organization                  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  customer      Customer                      @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  portalAccount CustomerPortalAccount         @relation(fields: [portalAccountId], references: [id], onDelete: Cascade)
+  messages      CustomerPortalSupportMessage[]
+
+  @@unique([organizationId, ticketNumber])
+  @@index([organizationId, customerId, status])
+  @@map("customer_portal_support_tickets")
+}
+
+model CustomerPortalSupportMessage {
+  id         String           @id @default(uuid()) @db.Uuid
+  ticketId   String           @map("ticket_id") @db.Uuid
+  senderType PortalSenderType @map("sender_type")
+  senderId   String           @map("sender_id") @db.Uuid
+  body       String           @db.Text
+  createdAt  DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  ticket CustomerPortalSupportTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+
+  @@index([ticketId, createdAt])
+  @@map("customer_portal_support_messages")
 }
