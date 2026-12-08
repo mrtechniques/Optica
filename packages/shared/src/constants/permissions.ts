@@ -268,6 +268,25 @@ export const OPTICA_PERMISSIONS = {
   ANALYTICS_VIEW_SENSITIVE_FINANCIAL_METRICS: 'analytics.view_sensitive_financial_metrics',
   ANALYTICS_VIEW_SENSITIVE_CLINICAL_METRICS: 'analytics.view_sensitive_clinical_metrics',
   ANALYTICS_VIEW_STAFF_PERFORMANCE: 'analytics.view_staff_performance',
+
+  // Marketing & Loyalty
+  MARKETING_DASHBOARD_VIEW: 'marketing.dashboard.view',
+  MARKETING_CAMPAIGNS_VIEW: 'marketing.campaigns.view',
+  MARKETING_CAMPAIGNS_CREATE: 'marketing.campaigns.create',
+  MARKETING_CAMPAIGNS_EDIT: 'marketing.campaigns.edit',
+  MARKETING_CAMPAIGNS_APPROVE: 'marketing.campaigns.approve',
+  MARKETING_CAMPAIGNS_EXECUTE: 'marketing.campaigns.execute',
+  MARKETING_SEGMENTS_VIEW: 'marketing.segments.view',
+  MARKETING_SEGMENTS_MANAGE: 'marketing.segments.manage',
+  MARKETING_LOYALTY_VIEW: 'marketing.loyalty.view',
+  MARKETING_LOYALTY_MANAGE: 'marketing.loyalty.manage',
+  MARKETING_LOYALTY_ADJUST: 'marketing.loyalty.adjust',
+  MARKETING_LOYALTY_REDEEM: 'marketing.loyalty.redeem',
+  MARKETING_TIERS_MANAGE: 'marketing.tiers.manage',
+  MARKETING_REWARDS_MANAGE: 'marketing.rewards.manage',
+  MARKETING_COUPONS_MANAGE: 'marketing.coupons.manage',
+  MARKETING_REFERRALS_MANAGE: 'marketing.referrals.manage',
+  MARKETING_ANALYTICS_VIEW: 'marketing.analytics.view',
 } as const;
 
 export type OpticaPermission =

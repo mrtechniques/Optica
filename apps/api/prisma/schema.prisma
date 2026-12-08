@@ -955,6 +955,14 @@ model Organization {
   portalLinks             CustomerPortalLink[]
   portalInvitations       CustomerPortalInvitation[]
   portalSupportTickets    CustomerPortalSupportTicket[]
+  loyaltyPrograms         LoyaltyProgram[]
+  loyaltyTiers            LoyaltyTier[]
+  loyaltyAccounts         LoyaltyAccount[]
+  loyaltyRewards          LoyaltyReward[]
+  marketingCoupons        MarketingCoupon[]
+  referralPrograms        ReferralProgram[]
+  customerSegments        CustomerSegment[]
+  marketingCampaigns      MarketingCampaign[]
 
   @@index([status])
   @@map("organizations")
@@ -1451,6 +1459,11 @@ model Customer {
   portalLinks          CustomerPortalLink[]
   portalInvitations    CustomerPortalInvitation[]
   portalSupportTickets CustomerPortalSupportTicket[]
+  loyaltyAccount       LoyaltyAccount?
+  couponRedemptions    MarketingCouponRedemption[]
+  referralsMade        CustomerReferral[]          @relation("ReferralReferrer")
+  referralsReceived    CustomerReferral[]          @relation("ReferralReferred")
+  campaignRecipients   MarketingCampaignRecipient[]
 
   @@unique([organizationId, customerNumber])
   @@index([organizationId, status, createdAt])
@@ -5434,4 +5447,427 @@ model CustomerPortalSupportMessage {
 
   @@index([ticketId, createdAt])
   @@map("customer_portal_support_messages")
+}
+
+// =============================================================================
+// MODULE 17: MARKETING & LOYALTY MANAGEMENT
+// =============================================================================
+
+enum LoyaltyLedgerType {
+  PURCHASE_EARNED
+  REDEMPTION
+  REFUND_REVERSAL
+  CANCELLATION_REVERSAL
+  MANUAL_CREDIT
+  MANUAL_DEBIT
+  REFERRAL_REWARD
+  BIRTHDAY_REWARD
+  ANNIVERSARY_REWARD
+  PROMOTIONAL_BONUS
+  EXPIRY
+  ADMIN_ADJUSTMENT
+  REDEMPTION_REVERSAL
+}
+
+enum LoyaltyReservationStatus {
+  RESERVED
+  CONSUMED
+  RELEASED
+  EXPIRED
+}
+
+enum CouponDiscountType {
+  PERCENTAGE
+  FIXED_AMOUNT
+  FRAME_DISCOUNT
+  LENS_DISCOUNT
+  CONTACT_LENS_DISCOUNT
+  ACCESSORY_DISCOUNT
+}
+
+enum ReferralStatus {
+  PENDING
+  QUALIFIED
+  REWARDED
+  REJECTED
+  EXPIRED
+}
+
+enum MarketingCampaignType {
+  PROMOTIONAL
+  LOYALTY
+  BIRTHDAY
+  ANNIVERSARY
+  REFERRAL
+  WIN_BACK
+  NEW_CUSTOMER
+  SEASONAL
+  PRESCRIPTION_RENEWAL
+  PRODUCT_LAUNCH
+}
+
+enum MarketingCampaignStatus {
+  DRAFT
+  PENDING_APPROVAL
+  SCHEDULED
+  RUNNING
+  PAUSED
+  COMPLETED
+  CANCELLED
+  FAILED
+}
+
+model LoyaltyProgram {
+  id                     String   @id @default(uuid()) @db.Uuid
+  organizationId         String   @map("organization_id") @db.Uuid
+  name                   String   @db.VarChar(150)
+  description            String?  @db.VarChar(500)
+  isActive               Boolean  @default(true) @map("is_active")
+  spendPerPoint          Decimal  @default(100.00) @map("spend_per_point") @db.Decimal(14, 2)
+  pointsPerUnit          Int      @default(1) @map("points_per_unit")
+  pointMonetaryValue     Decimal  @default(0.10) @map("point_monetary_value") @db.Decimal(14, 4)
+  minPurchaseAmount      Decimal  @default(0.00) @map("min_purchase_amount") @db.Decimal(14, 2)
+  minRedemptionPoints    Int      @default(100) @map("min_redemption_points")
+  maxRedemptionPercent   Decimal  @default(20.00) @map("max_redemption_percent") @db.Decimal(5, 2)
+  maxPointsPerTx         Int?     @map("max_points_per_tx")
+  expiryDays             Int?     @map("expiry_days")
+  earningBasis           String   @default("NET_INVOICE") @map("earning_basis") @db.VarChar(40)
+  eligibleBranchIds      String[] @map("eligible_branch_ids")
+  eligibleCategories     String[] @map("eligible_categories")
+  startsAt               DateTime @default(now()) @map("starts_at") @db.Timestamptz(6)
+  endsAt                 DateTime? @map("ends_at") @db.Timestamptz(6)
+  createdAt              DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt              DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization            @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  versions     LoyaltyProgramVersion[]
+
+  @@index([organizationId, isActive])
+  @@map("loyalty_programs")
+}
+
+model LoyaltyProgramVersion {
+  id                   String   @id @default(uuid()) @db.Uuid
+  programId            String   @map("program_id") @db.Uuid
+  versionNumber        Int      @map("version_number")
+  spendPerPoint        Decimal  @map("spend_per_point") @db.Decimal(14, 2)
+  pointsPerUnit        Int      @map("points_per_unit")
+  pointMonetaryValue   Decimal  @map("point_monetary_value") @db.Decimal(14, 4)
+  minRedemptionPoints  Int      @map("min_redemption_points")
+  maxRedemptionPercent Decimal  @map("max_redemption_percent") @db.Decimal(5, 2)
+  expiryDays           Int?     @map("expiry_days")
+  earningBasis         String   @map("earning_basis") @db.VarChar(40)
+  createdById          String?  @map("created_by_id") @db.Uuid
+  createdAt            DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  program LoyaltyProgram @relation(fields: [programId], references: [id], onDelete: Cascade)
+
+  @@unique([programId, versionNumber])
+  @@map("loyalty_program_versions")
+}
+
+model LoyaltyTier {
+  id                  String   @id @default(uuid()) @db.Uuid
+  organizationId      String   @map("organization_id") @db.Uuid
+  name                String   @db.VarChar(80)
+  code                String   @db.VarChar(40)
+  description         String?  @db.VarChar(400)
+  minLifetimeSpend    Decimal  @default(0) @map("min_lifetime_spend") @db.Decimal(16, 2)
+  minLifetimePoints   Int      @default(0) @map("min_lifetime_points")
+  earningMultiplier   Decimal  @default(1.00) @map("earning_multiplier") @db.Decimal(5, 2)
+  birthdayBonusPoints Int      @default(0) @map("birthday_bonus_points")
+  priorityService     Boolean  @default(false) @map("priority_service")
+  sortOrder           Int      @default(0) @map("sort_order")
+  isActive            Boolean  @default(true) @map("is_active")
+  createdAt           DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  accounts     LoyaltyAccount[]
+
+  @@unique([organizationId, code])
+  @@map("loyalty_tiers")
+}
+
+model LoyaltyAccount {
+  id               String   @id @default(uuid()) @db.Uuid
+  organizationId   String   @map("organization_id") @db.Uuid
+  customerId       String   @unique @map("customer_id") @db.Uuid
+  accountNumber    String   @map("account_number") @db.VarChar(40)
+  tierId           String?  @map("tier_id") @db.Uuid
+  pointsBalance    Int      @default(0) @map("points_balance")
+  lifetimeEarned   Int      @default(0) @map("lifetime_earned")
+  lifetimeRedeemed Int      @default(0) @map("lifetime_redeemed")
+  pointsDebt       Int      @default(0) @map("points_debt")
+  status           String   @default("ACTIVE") @db.VarChar(30)
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization      Organization              @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  customer          Customer                  @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  tier              LoyaltyTier?              @relation(fields: [tierId], references: [id], onDelete: SetNull)
+  ledgerEntries     LoyaltyLedgerEntry[]
+  reservations      LoyaltyPointReservation[]
+  rewardRedemptions LoyaltyRewardRedemption[]
+  tierHistory       LoyaltyTierHistory[]
+
+  @@unique([organizationId, accountNumber])
+  @@index([organizationId, status])
+  @@map("loyalty_accounts")
+}
+
+model LoyaltyTierHistory {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  accountId      String   @map("account_id") @db.Uuid
+  previousTierId String?  @map("previous_tier_id") @db.Uuid
+  newTierId      String?  @map("new_tier_id") @db.Uuid
+  reason         String   @db.VarChar(300)
+  changedById    String?  @map("changed_by_id") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  account LoyaltyAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@index([accountId, createdAt])
+  @@map("loyalty_tier_history")
+}
+
+model LoyaltyLedgerEntry {
+  id                String            @id @default(uuid()) @db.Uuid
+  organizationId    String            @map("organization_id") @db.Uuid
+  accountId         String            @map("account_id") @db.Uuid
+  customerId        String            @map("customer_id") @db.Uuid
+  branchId          String?           @map("branch_id") @db.Uuid
+  transactionType   LoyaltyLedgerType @map("transaction_type")
+  pointsCredited    Int               @default(0) @map("points_credited")
+  pointsDebited     Int               @default(0) @map("points_debited")
+  referenceType     String?           @map("reference_type") @db.VarChar(60)
+  referenceId       String?           @map("reference_id") @db.VarChar(120)
+  idempotencyKey    String            @unique @map("idempotency_key") @db.VarChar(160)
+  reversalOfEntryId String?           @map("reversal_of_entry_id") @db.Uuid
+  expiresAt         DateTime?         @map("expires_at") @db.Timestamptz(6)
+  isExpired         Boolean           @default(false) @map("is_expired")
+  description       String?           @db.VarChar(500)
+  createdById       String?           @map("created_by_id") @db.Uuid
+  createdAt         DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  account LoyaltyAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, customerId, createdAt])
+  @@index([accountId, createdAt])
+  @@index([expiresAt, isExpired])
+  @@map("loyalty_ledger_entries")
+}
+
+model LoyaltyPointReservation {
+  id             String                   @id @default(uuid()) @db.Uuid
+  organizationId String                   @map("organization_id") @db.Uuid
+  accountId      String                   @map("account_id") @db.Uuid
+  branchId       String?                  @map("branch_id") @db.Uuid
+  points         Int
+  monetaryValue  Decimal                  @map("monetary_value") @db.Decimal(14, 2)
+  status         LoyaltyReservationStatus @default(RESERVED)
+  referenceId    String?                  @map("reference_id") @db.VarChar(120)
+  idempotencyKey String                   @unique @map("idempotency_key") @db.VarChar(160)
+  expiresAt      DateTime                 @map("expires_at") @db.Timestamptz(6)
+  createdAt      DateTime                 @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime                 @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  account LoyaltyAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@index([accountId, status])
+  @@map("loyalty_point_reservations")
+}
+
+model LoyaltyReward {
+  id               String    @id @default(uuid()) @db.Uuid
+  organizationId   String    @map("organization_id") @db.Uuid
+  name             String    @db.VarChar(150)
+  description      String?   @db.VarChar(500)
+  rewardType       String    @default("DISCOUNT_VOUCHER") @map("reward_type") @db.VarChar(60)
+  pointsRequired   Int       @map("points_required")
+  monetaryValue    Decimal?  @map("monetary_value") @db.Decimal(14, 2)
+  totalLimit       Int?      @map("total_limit")
+  perCustomerLimit Int?      @map("per_customer_limit")
+  redeemedCount    Int       @default(0) @map("redeemed_count")
+  validUntil       DateTime? @map("valid_until") @db.Timestamptz(6)
+  isActive         Boolean   @default(true) @map("is_active")
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization              @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  redemptions  LoyaltyRewardRedemption[]
+
+  @@index([organizationId, isActive])
+  @@map("loyalty_rewards")
+}
+
+model LoyaltyRewardRedemption {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  rewardId       String   @map("reward_id") @db.Uuid
+  accountId      String   @map("account_id") @db.Uuid
+  customerId     String   @map("customer_id") @db.Uuid
+  redemptionCode String   @unique @map("redemption_code") @db.VarChar(60)
+  pointsSpent    Int      @map("points_spent")
+  status         String   @default("ISSUED") @db.VarChar(30)
+  idempotencyKey String   @unique @map("idempotency_key") @db.VarChar(160)
+  redeemedAt     DateTime @default(now()) @map("redeemed_at") @db.Timestamptz(6)
+
+  reward  LoyaltyReward  @relation(fields: [rewardId], references: [id], onDelete: Cascade)
+  account LoyaltyAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, customerId])
+  @@map("loyalty_reward_redemptions")
+}
+
+model MarketingCoupon {
+  id                String             @id @default(uuid()) @db.Uuid
+  organizationId    String             @map("organization_id") @db.Uuid
+  code              String             @db.VarChar(60)
+  description       String?            @db.VarChar(400)
+  discountType      CouponDiscountType @map("discount_type")
+  discountValue     Decimal            @map("discount_value") @db.Decimal(14, 2)
+  maxDiscount       Decimal?           @map("max_discount") @db.Decimal(14, 2)
+  minPurchaseAmount Decimal            @default(0) @map("min_purchase_amount") @db.Decimal(14, 2)
+  startsAt          DateTime           @default(now()) @map("starts_at") @db.Timestamptz(6)
+  expiresAt         DateTime?          @map("expires_at") @db.Timestamptz(6)
+  totalUsageLimit   Int?               @map("total_usage_limit")
+  perCustomerLimit  Int?               @default(1) @map("per_customer_limit")
+  usedCount         Int                @default(0) @map("used_count")
+  eligibleBranchIds String[]           @map("eligible_branch_ids")
+  isStackable       Boolean            @default(false) @map("is_stackable")
+  isActive          Boolean            @default(true) @map("is_active")
+  createdAt         DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization                @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  redemptions  MarketingCouponRedemption[]
+
+  @@unique([organizationId, code])
+  @@index([organizationId, isActive])
+  @@map("marketing_coupons")
+}
+
+model MarketingCouponRedemption {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  couponId       String   @map("coupon_id") @db.Uuid
+  customerId     String?  @map("customer_id") @db.Uuid
+  branchId       String?  @map("branch_id") @db.Uuid
+  saleId         String?  @map("sale_id") @db.Uuid
+  discountAmount Decimal  @map("discount_amount") @db.Decimal(14, 2)
+  idempotencyKey String   @unique @map("idempotency_key") @db.VarChar(160)
+  redeemedAt     DateTime @default(now()) @map("redeemed_at") @db.Timestamptz(6)
+
+  coupon   MarketingCoupon @relation(fields: [couponId], references: [id], onDelete: Cascade)
+  customer Customer?       @relation(fields: [customerId], references: [id], onDelete: SetNull)
+
+  @@index([couponId, customerId])
+  @@map("marketing_coupon_redemptions")
+}
+
+model ReferralProgram {
+  id                   String   @id @default(uuid()) @db.Uuid
+  organizationId       String   @map("organization_id") @db.Uuid
+  name                 String   @db.VarChar(120)
+  isActive             Boolean  @default(true) @map("is_active")
+  minQualifyingSpend   Decimal  @default(500.00) @map("min_qualifying_spend") @db.Decimal(14, 2)
+  referrerBonusPoints  Int      @default(200) @map("referrer_bonus_points")
+  referredBonusPoints  Int      @default(100) @map("referred_bonus_points")
+  maxReferralsPerUser  Int?     @default(25) @map("max_referrals_per_user")
+  expiryDays           Int      @default(30) @map("expiry_days")
+  createdAt            DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  referrals    CustomerReferral[]
+
+  @@index([organizationId, isActive])
+  @@map("referral_programs")
+}
+
+model CustomerReferral {
+  id                 String         @id @default(uuid()) @db.Uuid
+  organizationId     String         @map("organization_id") @db.Uuid
+  programId          String         @map("program_id") @db.Uuid
+  referralCode       String         @map("referral_code") @db.VarChar(40)
+  referrerCustomerId String         @map("referrer_customer_id") @db.Uuid
+  referredCustomerId String         @map("referred_customer_id") @db.Uuid
+  qualifyingSaleId   String?        @unique @map("qualifying_sale_id") @db.Uuid
+  status             ReferralStatus @default(PENDING)
+  rewardedAt         DateTime?      @map("rewarded_at") @db.Timestamptz(6)
+  expiresAt          DateTime?      @map("expires_at") @db.Timestamptz(6)
+  createdAt          DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  program          ReferralProgram @relation(fields: [programId], references: [id], onDelete: Cascade)
+  referrerCustomer Customer        @relation("ReferralReferrer", fields: [referrerCustomerId], references: [id], onDelete: Cascade)
+  referredCustomer Customer        @relation("ReferralReferred", fields: [referredCustomerId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, referrerCustomerId, referredCustomerId])
+  @@index([organizationId, status])
+  @@map("customer_referrals")
+}
+
+model CustomerSegment {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  name           String   @db.VarChar(120)
+  description    String?  @db.VarChar(400)
+  isDynamic      Boolean  @default(true) @map("is_dynamic")
+  filterRules    Json     @map("filter_rules")
+  createdById    String?  @map("created_by_id") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  campaigns    MarketingCampaign[]
+
+  @@index([organizationId])
+  @@map("customer_segments")
+}
+
+model MarketingCampaign {
+  id               String                  @id @default(uuid()) @db.Uuid
+  organizationId   String                  @map("organization_id") @db.Uuid
+  name             String                  @db.VarChar(160)
+  description      String?                 @db.VarChar(500)
+  campaignType     MarketingCampaignType   @map("campaign_type")
+  status           MarketingCampaignStatus @default(DRAFT)
+  segmentId        String?                 @map("segment_id") @db.Uuid
+  branchIds        String[]                @map("branch_ids")
+  channel          String                  @default("IN_APP") @db.VarChar(30)
+  messageSubject   String?                 @map("message_subject") @db.VarChar(200)
+  messageBody      String                  @map("message_body") @db.Text
+  couponId         String?                 @map("coupon_id") @db.Uuid
+  scheduledAt      DateTime?               @map("scheduled_at") @db.Timestamptz(6)
+  executedAt       DateTime?               @map("executed_at") @db.Timestamptz(6)
+  createdById      String?                 @map("created_by_id") @db.Uuid
+  approvedById     String?                 @map("approved_by_id") @db.Uuid
+  createdAt        DateTime                @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime                @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization                 @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  segment      CustomerSegment?             @relation(fields: [segmentId], references: [id], onDelete: SetNull)
+  recipients   MarketingCampaignRecipient[]
+
+  @@index([organizationId, status])
+  @@map("marketing_campaigns")
+}
+
+model MarketingCampaignRecipient {
+  id             String    @id @default(uuid()) @db.Uuid
+  campaignId     String    @map("campaign_id") @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  customerId     String    @map("customer_id") @db.Uuid
+  notificationId String?   @map("notification_id") @db.Uuid
+  deliveryStatus String    @default("QUEUED") @map("delivery_status") @db.VarChar(40)
+  sentAt         DateTime? @map("sent_at") @db.Timestamptz(6)
+
+  campaign MarketingCampaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  customer Customer          @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@unique([campaignId, customerId])
+  @@index([organizationId, customerId])
+  @@map("marketing_campaign_recipients")
 }

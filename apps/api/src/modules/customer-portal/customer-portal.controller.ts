@@ -33,6 +33,7 @@ import { CustomerPortalDashboardService } from './customer-portal-dashboard.serv
 import { CustomerPortalDocumentsService } from './customer-portal-documents.service';
 import { CustomerPortalFamilyService } from './customer-portal-family.service';
 import { CustomerPortalInvoicesService } from './customer-portal-invoices.service';
+import { CustomerPortalLoyaltyService } from './customer-portal-loyalty.service';
 import { CustomerPortalNotificationsService } from './customer-portal-notifications.service';
 import { CustomerPortalOrdersService } from './customer-portal-orders.service';
 import { CustomerPortalPrescriptionsService } from './customer-portal-prescriptions.service';
@@ -60,6 +61,7 @@ export class CustomerPortalController {
     private readonly documentsService: CustomerPortalDocumentsService,
     private readonly notificationsService: CustomerPortalNotificationsService,
     private readonly supportService: CustomerPortalSupportService,
+    private readonly loyaltyService: CustomerPortalLoyaltyService,
   ) {}
 
   private ctx(req: PortalHttpRequest) {
@@ -387,5 +389,50 @@ export class CustomerPortalController {
       id,
       dto,
     );
+  }
+
+  @Get('loyalty')
+  @RequirePortalPermissions(PORTAL_PERMISSIONS.LOYALTY_VIEW)
+  getLoyaltyOverview(@Req() req: PortalHttpRequest) {
+    const { organizationId, customerId } = this.ctx(req);
+    return this.loyaltyService.getLoyaltyOverview(organizationId, customerId);
+  }
+
+  @Get('loyalty/points')
+  @RequirePortalPermissions(PORTAL_PERMISSIONS.LOYALTY_VIEW)
+  getLoyaltyPoints(@Req() req: PortalHttpRequest) {
+    const { organizationId, customerId } = this.ctx(req);
+    return this.loyaltyService.listPointsHistory(organizationId, customerId);
+  }
+
+  @Get('loyalty/rewards')
+  @RequirePortalPermissions(PORTAL_PERMISSIONS.LOYALTY_VIEW)
+  getLoyaltyRewards(@Req() req: PortalHttpRequest) {
+    const { organizationId } = this.ctx(req);
+    return this.loyaltyService.listRewards(organizationId);
+  }
+
+  @Post('loyalty/rewards/:id/redeem')
+  @RequirePortalPermissions(PORTAL_PERMISSIONS.LOYALTY_REDEEM)
+  redeemLoyaltyReward(
+    @Req() req: PortalHttpRequest,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    const { organizationId, customerId } = this.ctx(req);
+    return this.loyaltyService.redeemReward(organizationId, customerId, id);
+  }
+
+  @Get('loyalty/coupons')
+  @RequirePortalPermissions(PORTAL_PERMISSIONS.LOYALTY_VIEW)
+  getLoyaltyCoupons(@Req() req: PortalHttpRequest) {
+    const { organizationId } = this.ctx(req);
+    return this.loyaltyService.listCoupons(organizationId);
+  }
+
+  @Get('loyalty/referrals')
+  @RequirePortalPermissions(PORTAL_PERMISSIONS.LOYALTY_VIEW)
+  getLoyaltyReferrals(@Req() req: PortalHttpRequest) {
+    const { organizationId, customerId } = this.ctx(req);
+    return this.loyaltyService.listReferrals(organizationId, customerId);
   }
 }

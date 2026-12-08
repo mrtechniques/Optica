@@ -8,6 +8,7 @@ import { CustomerPortalDashboardService } from './customer-portal-dashboard.serv
 import { CustomerPortalDocumentsService } from './customer-portal-documents.service';
 import { CustomerPortalFamilyService } from './customer-portal-family.service';
 import { CustomerPortalInvoicesService } from './customer-portal-invoices.service';
+import { CustomerPortalLoyaltyService } from './customer-portal-loyalty.service';
 import { CustomerPortalNotificationsService } from './customer-portal-notifications.service';
 import { CustomerPortalOrdersService } from './customer-portal-orders.service';
 import { CustomerPortalPrescriptionsService } from './customer-portal-prescriptions.service';
@@ -32,6 +33,7 @@ import { CustomerPortalPermissionsGuard } from './guards/customer-portal-permiss
     CustomerPortalAppointmentsService,
     CustomerPortalOrdersService,
     CustomerPortalInvoicesService,
+    CustomerPortalLoyaltyService,
     CustomerPortalDocumentsService,
     CustomerPortalNotificationsService,
     CustomerPortalSupportService,

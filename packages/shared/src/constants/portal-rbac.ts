@@ -16,6 +16,8 @@ export const PORTAL_PERMISSIONS = {
   NOTIFICATIONS_MANAGE: 'portal.notifications.manage',
   SUPPORT_CREATE: 'portal.support.create',
   SUPPORT_VIEW: 'portal.support.view',
+  LOYALTY_VIEW: 'portal.loyalty.view',
+  LOYALTY_REDEEM: 'portal.loyalty.redeem',
 } as const;
 
 export type PortalPermission =

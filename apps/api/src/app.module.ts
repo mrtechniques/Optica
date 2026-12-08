@@ -28,6 +28,7 @@ import { NotificationsModule } from './modules/notifications/notifications.modul
 import { PlatformModule } from './modules/platform/platform.module';
 import { SubscriptionsModule } from './modules/subscriptions/subscriptions.module';
 import { CustomerPortalModule } from './modules/customer-portal/customer-portal.module';
+import { MarketingModule } from './modules/marketing/marketing.module';
 import { CatalogModule } from './modules/catalog/catalog.module';
 import { CustomersModule } from './modules/customers/customers.module';
 import { InventoryModule } from './modules/inventory/inventory.module';
@@ -70,6 +71,7 @@ import { SuppliersModule } from './modules/suppliers/suppliers.module';
     PlatformModule,
     SubscriptionsModule,
     CustomerPortalModule,
+    MarketingModule,
     HealthModule,
   ],
   providers: [
