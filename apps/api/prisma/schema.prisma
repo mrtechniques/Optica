@@ -29,9 +29,12 @@ enum MembershipStatus {
 }
 
 enum SubscriptionStatus {
+  PENDING
   TRIAL
   ACTIVE
   PAST_DUE
+  GRACE_PERIOD
+  SUSPENDED
   CANCELLED
   EXPIRED
 }
@@ -946,6 +949,9 @@ model Organization {
   moduleEntitlements      OrganizationModuleEntitlement[]
   statusHistory           OrganizationStatusHistory[]
   supportRequests         PlatformSupportRequest[]
+  subscriptionInvoices    SubscriptionInvoice[]
+  subscriptionPayments    SubscriptionPayment[]
+  subscriptionRefunds     SubscriptionRefund[]
 
   @@index([status])
   @@map("organizations")
@@ -1153,21 +1159,29 @@ model UserRole {
 }
 
 model SubscriptionPlan {
-  id              String   @id @default(uuid()) @db.Uuid
-  code            String   @unique @db.VarChar(60)
-  name            String   @db.VarChar(120)
-  description     String?  @db.VarChar(500)
-  maxBranches     Int?     @map("max_branches")
-  maxUsers        Int?     @map("max_users")
-  includedModules String[] @map("included_modules")
-  monthlyPrice    Decimal  @map("monthly_price") @db.Decimal(14, 2)
-  annualPrice     Decimal  @map("annual_price") @db.Decimal(14, 2)
-  currencyCode    String   @default("INR") @map("currency_code") @db.VarChar(3)
-  isActive        Boolean  @default(true) @map("is_active")
-  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  id                      String   @id @default(uuid()) @db.Uuid
+  code                    String   @unique @db.VarChar(60)
+  name                    String   @db.VarChar(120)
+  description             String?  @db.VarChar(500)
+  maxBranches             Int?     @map("max_branches")
+  maxUsers                Int?     @map("max_users")
+  maxStorageMb            Int?     @map("max_storage_mb")
+  monthlyTransactionLimit Int?     @map("monthly_transaction_limit")
+  includedModules         String[] @map("included_modules")
+  monthlyPrice            Decimal  @map("monthly_price") @db.Decimal(14, 2)
+  annualPrice             Decimal  @map("annual_price") @db.Decimal(14, 2)
+  currencyCode            String   @default("INR") @map("currency_code") @db.VarChar(3)
+  trialDays               Int      @default(14) @map("trial_days")
+  displayOrder            Int      @default(0) @map("display_order")
+  isPublic                Boolean  @default(true) @map("is_public")
+  isCustom                Boolean  @default(false) @map("is_custom")
+  features                Json?
+  isActive                Boolean  @default(true) @map("is_active")
+  createdAt               DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt               DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   subscriptions Subscription[]
+  versions      SubscriptionPlanVersion[]
 
   @@map("subscription_plans")
 }
@@ -1176,17 +1190,38 @@ model Subscription {
   id                  String             @id @default(uuid()) @db.Uuid
   organizationId      String             @unique @map("organization_id") @db.Uuid
   planId              String             @map("plan_id") @db.Uuid
+  planVersionId       String?            @map("plan_version_id") @db.Uuid
   status              SubscriptionStatus @default(TRIAL)
   billingCycle        BillingCycle       @default(MONTHLY) @map("billing_cycle")
   branchLimitOverride Int?               @map("branch_limit_override")
+  userLimitOverride   Int?               @map("user_limit_override")
+  autoRenew           Boolean            @default(true) @map("auto_renew")
+  cancelAtPeriodEnd   Boolean            @default(false) @map("cancel_at_period_end")
+  cancelledAt         DateTime?          @map("cancelled_at") @db.Timestamptz(6)
+  cancellationReason  String?            @map("cancellation_reason") @db.VarChar(500)
   startsAt            DateTime           @default(now()) @map("starts_at") @db.Timestamptz(6)
   endsAt              DateTime?          @map("ends_at") @db.Timestamptz(6)
   trialEndsAt         DateTime?          @map("trial_ends_at") @db.Timestamptz(6)
+  graceEndsAt         DateTime?          @map("grace_ends_at") @db.Timestamptz(6)
+  currentPeriodStart  DateTime?          @map("current_period_start") @db.Timestamptz(6)
+  currentPeriodEnd    DateTime?          @map("current_period_end") @db.Timestamptz(6)
+  nextBillingDate     DateTime?          @map("next_billing_date") @db.Timestamptz(6)
+  billingName         String?            @map("billing_name") @db.VarChar(200)
+  billingEmail        String?            @map("billing_email") @db.VarChar(255)
+  billingPhone        String?            @map("billing_phone") @db.VarChar(30)
+  billingAddress      String?            @map("billing_address") @db.VarChar(500)
+  billingStateCode    String?            @map("billing_state_code") @db.VarChar(10)
+  billingGstin        String?            @map("billing_gstin") @db.VarChar(20)
   createdAt           DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt           DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  organization Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  plan         SubscriptionPlan @relation(fields: [planId], references: [id], onDelete: Restrict)
+  organization   Organization                @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  plan           SubscriptionPlan            @relation(fields: [planId], references: [id], onDelete: Restrict)
+  planVersion    SubscriptionPlanVersion?    @relation(fields: [planVersionId], references: [id], onDelete: SetNull)
+  history        SubscriptionHistory[]
+  invoices       SubscriptionInvoice[]
+  payments       SubscriptionPayment[]
+  usageSnapshots SubscriptionUsageSnapshot[]
 
   @@index([planId])
   @@index([status])
@@ -4954,4 +4989,291 @@ model PlatformSupportRequest {
   @@index([organizationId, status])
   @@index([requestedById, status])
   @@map("platform_support_requests")
+}
+
+// =============================================================================
+// MODULE 15: SAAS SUBSCRIPTION & BILLING MANAGEMENT
+// =============================================================================
+
+enum PaymentGatewayType {
+  MOCK_SANDBOX
+  RAZORPAY
+  CASHFREE
+}
+
+enum SubscriptionPaymentStatus {
+  CREATED
+  PENDING
+  AUTHORIZED
+  CAPTURED
+  FAILED
+  REFUNDED
+  PARTIALLY_REFUNDED
+}
+
+enum SubscriptionInvoiceStatus {
+  DRAFT
+  ISSUED
+  PAID
+  PARTIALLY_PAID
+  VOID
+  CREDITED
+}
+
+enum SubscriptionRefundStatus {
+  REQUESTED
+  APPROVED
+  REJECTED
+  PROCESSED
+  FAILED
+}
+
+model SubscriptionPlanVersion {
+  id                      String   @id @default(uuid()) @db.Uuid
+  planId                  String   @map("plan_id") @db.Uuid
+  versionNumber           Int      @map("version_number")
+  name                    String   @db.VarChar(120)
+  monthlyPrice            Decimal  @map("monthly_price") @db.Decimal(14, 2)
+  annualPrice             Decimal  @map("annual_price") @db.Decimal(14, 2)
+  currencyCode            String   @default("INR") @map("currency_code") @db.VarChar(3)
+  maxBranches             Int?     @map("max_branches")
+  maxUsers                Int?     @map("max_users")
+  maxStorageMb            Int?     @map("max_storage_mb")
+  monthlyTransactionLimit Int?     @map("monthly_transaction_limit")
+  includedModules         String[] @map("included_modules")
+  features                Json?
+  createdById             String?  @map("created_by_id") @db.Uuid
+  createdAt               DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  plan          SubscriptionPlan @relation(fields: [planId], references: [id], onDelete: Cascade)
+  subscriptions Subscription[]
+
+  @@unique([planId, versionNumber])
+  @@map("subscription_plan_versions")
+}
+
+model SubscriptionHistory {
+  id               String              @id @default(uuid()) @db.Uuid
+  subscriptionId   String              @map("subscription_id") @db.Uuid
+  organizationId   String              @map("organization_id") @db.Uuid
+  eventType        String              @map("event_type") @db.VarChar(60)
+  previousStatus   SubscriptionStatus? @map("previous_status")
+  newStatus        SubscriptionStatus? @map("new_status")
+  previousPlanId   String?             @map("previous_plan_id") @db.Uuid
+  newPlanId        String?             @map("new_plan_id") @db.Uuid
+  previousCycle    BillingCycle?       @map("previous_cycle")
+  newCycle         BillingCycle?       @map("new_cycle")
+  actorType        String              @default("SYSTEM") @map("actor_type") @db.VarChar(30)
+  actorId          String?             @map("actor_id") @db.Uuid
+  actorEmail       String?             @map("actor_email") @db.VarChar(255)
+  reason           String?             @db.VarChar(500)
+  paymentReference String?             @map("payment_reference") @db.VarChar(120)
+  metadata         Json?
+  effectiveAt      DateTime            @default(now()) @map("effective_at") @db.Timestamptz(6)
+  createdAt        DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  subscription Subscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+
+  @@index([subscriptionId, createdAt])
+  @@index([organizationId, createdAt])
+  @@map("subscription_history")
+}
+
+model SubscriptionBillingConfig {
+  id                     String             @id @default(uuid()) @db.Uuid
+  configKey              String             @unique @default("GLOBAL") @map("config_key") @db.VarChar(40)
+  platformLegalName      String             @default("OPTICA Technologies Pvt. Ltd.") @map("platform_legal_name") @db.VarChar(200)
+  billingAddress         String?            @map("billing_address") @db.VarChar(500)
+  platformStateCode      String             @default("27") @map("platform_state_code") @db.VarChar(10)
+  platformGstin          String?            @map("platform_gstin") @db.VarChar(20)
+  hsnSacCode             String             @default("998314") @map("hsn_sac_code") @db.VarChar(20)
+  gstEnabled             Boolean            @default(true) @map("gst_enabled")
+  gstRatePercent         Decimal            @default(18.00) @map("gst_rate_percent") @db.Decimal(5, 2)
+  invoicePrefix          String             @default("OPT-SUB") @map("invoice_prefix") @db.VarChar(20)
+  creditNotePrefix       String             @default("OPT-CN") @map("credit_note_prefix") @db.VarChar(20)
+  nextInvoiceSequence    Int                @default(1) @map("next_invoice_sequence")
+  defaultCurrency        String             @default("INR") @map("default_currency") @db.VarChar(3)
+  activeGateway          PaymentGatewayType @default(MOCK_SANDBOX) @map("active_gateway")
+  trialsEnabled          Boolean            @default(true) @map("trials_enabled")
+  defaultTrialDays       Int                @default(14) @map("default_trial_days")
+  gracePeriodDays        Int                @default(7) @map("grace_period_days")
+  allowImmediateDowngrade Boolean           @default(false) @map("allow_immediate_downgrade")
+  allowRefunds           Boolean            @default(true) @map("allow_refunds")
+  refundWindowDays       Int                @default(14) @map("refund_window_days")
+  updatedById            String?            @map("updated_by_id") @db.Uuid
+  createdAt              DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt              DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("subscription_billing_configs")
+}
+
+model PaymentProviderConfiguration {
+  id                   String             @id @default(uuid()) @db.Uuid
+  gateway              PaymentGatewayType @unique
+  displayName          String             @map("display_name") @db.VarChar(100)
+  isEnabled            Boolean            @default(false) @map("is_enabled")
+  isSandbox            Boolean            @default(true) @map("is_sandbox")
+  encryptedCredentials String?            @map("encrypted_credentials") @db.Text
+  webhookSecretHash    String?            @map("webhook_secret_hash") @db.VarChar(128)
+  updatedById          String?            @map("updated_by_id") @db.Uuid
+  createdAt            DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("payment_provider_configurations")
+}
+
+model SubscriptionInvoice {
+  id                     String                    @id @default(uuid()) @db.Uuid
+  invoiceNumber          String                    @unique @map("invoice_number") @db.VarChar(60)
+  subscriptionId         String                    @map("subscription_id") @db.Uuid
+  organizationId         String                    @map("organization_id") @db.Uuid
+  status                 SubscriptionInvoiceStatus @default(ISSUED)
+  isCreditNote           Boolean                   @default(false) @map("is_credit_note")
+  relatedInvoiceId       String?                   @map("related_invoice_id") @db.Uuid
+  idempotencyKey         String?                   @unique @map("idempotency_key") @db.VarChar(140)
+  currencyCode           String                    @default("INR") @map("currency_code") @db.VarChar(3)
+  platformLegalName      String                    @map("platform_legal_name") @db.VarChar(200)
+  platformBillingAddress String?                   @map("platform_billing_address") @db.VarChar(500)
+  platformGstin          String?                   @map("platform_gstin") @db.VarChar(20)
+  orgBillingName         String                    @map("org_billing_name") @db.VarChar(200)
+  orgBillingAddress      String?                   @map("org_billing_address") @db.VarChar(500)
+  orgBillingGstin        String?                   @map("org_billing_gstin") @db.VarChar(20)
+  orgStateCode           String?                   @map("org_state_code") @db.VarChar(10)
+  planNameSnapshot       String                    @map("plan_name_snapshot") @db.VarChar(120)
+  billingCycle           BillingCycle              @map("billing_cycle")
+  periodStart            DateTime                  @map("period_start") @db.Timestamptz(6)
+  periodEnd              DateTime                  @map("period_end") @db.Timestamptz(6)
+  baseAmount             Decimal                   @map("base_amount") @db.Decimal(14, 2)
+  prorationCredit        Decimal                   @default(0) @map("proration_credit") @db.Decimal(14, 2)
+  discountAmount         Decimal                   @default(0) @map("discount_amount") @db.Decimal(14, 2)
+  taxableAmount          Decimal                   @map("taxable_amount") @db.Decimal(14, 2)
+  cgstAmount             Decimal                   @default(0) @map("cgst_amount") @db.Decimal(14, 2)
+  sgstAmount             Decimal                   @default(0) @map("sgst_amount") @db.Decimal(14, 2)
+  igstAmount             Decimal                   @default(0) @map("igst_amount") @db.Decimal(14, 2)
+  totalTaxAmount         Decimal                   @default(0) @map("total_tax_amount") @db.Decimal(14, 2)
+  totalAmount            Decimal                   @map("total_amount") @db.Decimal(14, 2)
+  amountPaid             Decimal                   @default(0) @map("amount_paid") @db.Decimal(14, 2)
+  issuedAt               DateTime                  @default(now()) @map("issued_at") @db.Timestamptz(6)
+  dueAt                  DateTime?                 @map("due_at") @db.Timestamptz(6)
+  paidAt                 DateTime?                 @map("paid_at") @db.Timestamptz(6)
+  createdAt              DateTime                  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt              DateTime                  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  subscription Subscription              @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  organization Organization              @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  lines        SubscriptionInvoiceLine[]
+  payments     SubscriptionPayment[]
+  refunds      SubscriptionRefund[]
+
+  @@index([organizationId, issuedAt])
+  @@index([subscriptionId, status])
+  @@map("subscription_invoices")
+}
+
+model SubscriptionInvoiceLine {
+  id          String  @id @default(uuid()) @db.Uuid
+  invoiceId   String  @map("invoice_id") @db.Uuid
+  description String  @db.VarChar(300)
+  hsnSacCode  String? @map("hsn_sac_code") @db.VarChar(20)
+  quantity    Int     @default(1)
+  unitAmount  Decimal @map("unit_amount") @db.Decimal(14, 2)
+  taxable     Decimal @db.Decimal(14, 2)
+  taxAmount   Decimal @default(0) @map("tax_amount") @db.Decimal(14, 2)
+  lineTotal   Decimal @map("line_total") @db.Decimal(14, 2)
+
+  invoice SubscriptionInvoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@index([invoiceId])
+  @@map("subscription_invoice_lines")
+}
+
+model SubscriptionPayment {
+  id                String                    @id @default(uuid()) @db.Uuid
+  subscriptionId    String                    @map("subscription_id") @db.Uuid
+  organizationId    String                    @map("organization_id") @db.Uuid
+  invoiceId         String?                   @map("invoice_id") @db.Uuid
+  gateway           PaymentGatewayType
+  status            SubscriptionPaymentStatus @default(CREATED)
+  isSandbox         Boolean                   @default(true) @map("is_sandbox")
+  amount            Decimal                   @db.Decimal(14, 2)
+  currencyCode      String                    @default("INR") @map("currency_code") @db.VarChar(3)
+  providerOrderId   String?                   @unique @map("provider_order_id") @db.VarChar(120)
+  providerPaymentId String?                   @unique @map("provider_payment_id") @db.VarChar(120)
+  idempotencyKey    String                    @unique @map("idempotency_key") @db.VarChar(140)
+  failureCode       String?                   @map("failure_code") @db.VarChar(80)
+  failureReason     String?                   @map("failure_reason") @db.VarChar(500)
+  purpose           String                    @default("SUBSCRIPTION_ACTIVATION") @db.VarChar(60)
+  targetPlanId      String?                   @map("target_plan_id") @db.Uuid
+  targetCycle       BillingCycle?             @map("target_cycle")
+  capturedAt        DateTime?                 @map("captured_at") @db.Timestamptz(6)
+  createdAt         DateTime                  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime                  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  subscription Subscription         @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  organization Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  invoice      SubscriptionInvoice? @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
+  refunds      SubscriptionRefund[]
+
+  @@index([organizationId, createdAt])
+  @@index([status])
+  @@map("subscription_payments")
+}
+
+model PaymentWebhookEvent {
+  id                String             @id @default(uuid()) @db.Uuid
+  gateway           PaymentGatewayType
+  providerEventId   String             @map("provider_event_id") @db.VarChar(160)
+  eventType         String             @map("event_type") @db.VarChar(100)
+  providerOrderId   String?            @map("provider_order_id") @db.VarChar(120)
+  providerPaymentId String?            @map("provider_payment_id") @db.VarChar(120)
+  signatureVerified Boolean            @default(false) @map("signature_verified")
+  processingStatus  String             @default("RECEIVED") @map("processing_status") @db.VarChar(40)
+  failureReason     String?            @map("failure_reason") @db.VarChar(500)
+  payload           Json
+  processedAt       DateTime?          @map("processed_at") @db.Timestamptz(6)
+  createdAt         DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@unique([gateway, providerEventId])
+  @@index([providerOrderId])
+  @@map("payment_webhook_events")
+}
+
+model SubscriptionRefund {
+  id               String                   @id @default(uuid()) @db.Uuid
+  paymentId        String                   @map("payment_id") @db.Uuid
+  invoiceId        String?                  @map("invoice_id") @db.Uuid
+  organizationId   String                   @map("organization_id") @db.Uuid
+  status           SubscriptionRefundStatus @default(REQUESTED)
+  amount           Decimal                  @db.Decimal(14, 2)
+  currencyCode     String                   @default("INR") @map("currency_code") @db.VarChar(3)
+  reason           String                   @db.VarChar(500)
+  providerRefundId String?                  @unique @map("provider_refund_id") @db.VarChar(120)
+  requestedById    String?                  @map("requested_by_id") @db.Uuid
+  approvedById     String?                  @map("approved_by_id") @db.Uuid
+  processedAt      DateTime?                @map("processed_at") @db.Timestamptz(6)
+  createdAt        DateTime                 @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime                 @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  payment      SubscriptionPayment  @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  invoice      SubscriptionInvoice? @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
+  organization Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, status])
+  @@map("subscription_refunds")
+}
+
+model SubscriptionUsageSnapshot {
+  id                    String   @id @default(uuid()) @db.Uuid
+  subscriptionId        String   @map("subscription_id") @db.Uuid
+  organizationId        String   @map("organization_id") @db.Uuid
+  activeBranchesCount   Int      @default(0) @map("active_branches_count")
+  activeUsersCount      Int      @default(0) @map("active_users_count")
+  monthlyInvoicesCount  Int      @default(0) @map("monthly_invoices_count")
+  storageUsedMb         Int      @default(0) @map("storage_used_mb")
+  capturedAt            DateTime @default(now()) @map("captured_at") @db.Timestamptz(6)
+
+  subscription Subscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, capturedAt])
+  @@map("subscription_usage_snapshots")
 }

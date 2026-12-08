@@ -143,7 +143,8 @@ export class PermissionResolverService {
       membership.status === 'ACTIVE' &&
       (!subscriptionStatus ||
         subscriptionStatus === 'ACTIVE' ||
-        subscriptionStatus === 'TRIAL');
+        subscriptionStatus === 'TRIAL' ||
+        subscriptionStatus === 'GRACE_PERIOD');
 
     if (!isEligible) {
       return {
