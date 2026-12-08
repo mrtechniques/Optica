@@ -32,6 +32,7 @@ export const OPTICA_MODULE_KEYS = {
   REPORTS: 'reports',
   NOTIFICATIONS: 'notifications',
   MARKETING: 'marketing',
+  OPTICAL_TOOLS: 'optical_tools',
 } as const;
 
 export type OpticaModuleKey =

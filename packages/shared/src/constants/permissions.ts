@@ -287,6 +287,20 @@ export const OPTICA_PERMISSIONS = {
   MARKETING_COUPONS_MANAGE: 'marketing.coupons.manage',
   MARKETING_REFERRALS_MANAGE: 'marketing.referrals.manage',
   MARKETING_ANALYTICS_VIEW: 'marketing.analytics.view',
+
+  // Advanced Optical Tools
+  OPTICAL_TOOLS_DASHBOARD_VIEW: 'optical_tools.dashboard.view',
+  OPTICAL_TOOLS_CALCULATIONS_USE: 'optical_tools.calculations.use',
+  OPTICAL_TOOLS_PRESCRIPTIONS_VIEW: 'optical_tools.prescriptions.view',
+  OPTICAL_TOOLS_PRESCRIPTIONS_CALCULATE: 'optical_tools.prescriptions.calculate',
+  OPTICAL_TOOLS_MEASUREMENTS_VIEW: 'optical_tools.measurements.view',
+  OPTICAL_TOOLS_MEASUREMENTS_MANAGE: 'optical_tools.measurements.manage',
+  OPTICAL_TOOLS_LENS_COMPATIBILITY_USE: 'optical_tools.lens_compatibility.use',
+  OPTICAL_TOOLS_ORDERS_VALIDATE: 'optical_tools.orders.validate',
+  OPTICAL_TOOLS_HISTORY_VIEW: 'optical_tools.history.view',
+  OPTICAL_TOOLS_HISTORY_MANAGE: 'optical_tools.history.manage',
+  OPTICAL_TOOLS_REFERENCE_VIEW: 'optical_tools.reference.view',
+  OPTICAL_TOOLS_REFERENCE_MANAGE: 'optical_tools.reference.manage',
 } as const;
 
 export type OpticaPermission =

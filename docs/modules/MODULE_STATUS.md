@@ -29,3 +29,5 @@ Status states: `Planned` | `In progress` | `Implemented` | `Tested` | `Verified`
 | Module 13 | HR & Payroll | Planned | Multi-branch employees, attendance, leave, salary, payroll. |
 | Module 15 | Customer Portal | Planned | Customer self-service portal. |
 | Module 16 | Notifications & Integrations | Planned | Email, SMS, WhatsApp, in-app alerts. |
+
+| Module 18 | Advanced Optical Tools | Implemented & Verified | Deterministic optical calculators, lens compatibility, order validation, history/reports, reference library. |

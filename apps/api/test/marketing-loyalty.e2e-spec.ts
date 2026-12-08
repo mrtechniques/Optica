@@ -207,7 +207,7 @@ describe('Marketing & Loyalty (Module 17) E2E', () => {
       eligibleAmount: new Prisma.Decimal('2000.00'),
     });
     expect(earn1.awarded).toBe(true);
-    expect(earn1.points).toBe(200);
+    expect('points' in earn1 ? earn1.points : 0).toBe(200);
 
     // Duplicate earn trigger for same sale is idempotent
     const earn2 = await loyaltyProgramService.earnPointsForSale({
@@ -229,7 +229,7 @@ describe('Marketing & Loyalty (Module 17) E2E', () => {
       returnRatio: new Prisma.Decimal('0.25'),
     });
     expect(rev.reversed).toBe(true);
-    expect(rev.pointsToReverse).toBe(50);
+    expect('pointsToReverse' in rev ? rev.pointsToReverse : 0).toBe(50);
 
     accountAId = (await prisma.loyaltyAccount.findUnique({
       where: { customerId: custAId },
