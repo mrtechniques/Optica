@@ -247,35 +247,6 @@ export class UploadSessionService {
       declaredSizeBytes: dto.declaredSizeBytes,
     });
 
-    try {
-      await this.quotaService.reserveStorage(
-        organizationId,
-        dto.declaredSizeBytes,
-      );
-      await this.auditService.log({
-        organizationId,
-        branchId,
-        actorUserId,
-        action: 'DOCUMENT_QUOTA_RESERVED',
-        entityType: 'DocumentUploadSession',
-        metadata: { reservedBytes: dto.declaredSizeBytes },
-        requestId: params.requestId,
-        ipAddress: params.ipAddress,
-      });
-    } catch (err) {
-      await this.auditService.log({
-        organizationId,
-        branchId,
-        actorUserId,
-        action: 'DOCUMENT_QUOTA_REJECTED',
-        entityType: 'DocumentUploadSession',
-        metadata: { requestedBytes: dto.declaredSizeBytes },
-        requestId: params.requestId,
-        ipAddress: params.ipAddress,
-      });
-      throw err;
-    }
-
     const storageKey = this.storageService.generateKey({
       organizationId,
       versionNumber: 1,
@@ -301,25 +272,48 @@ export class UploadSessionService {
     };
 
     try {
-      const session = await this.prisma.documentUploadSession.create({
-        data: {
-          organizationId,
-          branchId,
-          storageProvider: this.storageService.getProviderName(),
-          storageKey,
-          expectedMimeType: precheck.normalizedMimeType,
-          reservedBytes: BigInt(dto.declaredSizeBytes),
-          expectedSha256: dto.expectedSha256?.trim().toLowerCase() ?? null,
-          idempotencyKey: dto.idempotencyKey ?? null,
-          requestHash,
-          categoryCode: precheck.policy.categoryCode,
-          title: dto.title.trim(),
-          originalFileName: precheck.safeFileName,
-          metadata: targetMetadata,
-          status: 'RESERVED',
-          expiresAt: new Date(Date.now() + SESSION_TTL_MS),
-          createdById: actorUserId,
+      const session = await this.quotaService.withOrganizationQuotaLock(
+        organizationId,
+        async (tx) => {
+          await this.quotaService.reserveStorage(
+            organizationId,
+            dto.declaredSizeBytes,
+            tx,
+          );
+
+          return tx.documentUploadSession.create({
+            data: {
+              organizationId,
+              branchId,
+              storageProvider: this.storageService.getProviderName(),
+              storageKey,
+              expectedMimeType: precheck.normalizedMimeType,
+              reservedBytes: BigInt(dto.declaredSizeBytes),
+              expectedSha256: dto.expectedSha256?.trim().toLowerCase() ?? null,
+              idempotencyKey: dto.idempotencyKey ?? null,
+              requestHash,
+              categoryCode: precheck.policy.categoryCode,
+              title: dto.title.trim(),
+              originalFileName: precheck.safeFileName,
+              metadata: targetMetadata,
+              status: 'RESERVED',
+              expiresAt: new Date(Date.now() + SESSION_TTL_MS),
+              createdById: actorUserId,
+            },
+          });
         },
+      );
+
+      await this.auditService.log({
+        organizationId,
+        branchId,
+        actorUserId,
+        action: 'DOCUMENT_QUOTA_RESERVED',
+        entityType: 'DocumentUploadSession',
+        entityId: session.id,
+        metadata: { reservedBytes: dto.declaredSizeBytes },
+        requestId: params.requestId,
+        ipAddress: params.ipAddress,
       });
 
       await this.auditService.log({
@@ -339,10 +333,16 @@ export class UploadSessionService {
 
       return this.sanitizeSessionResponse(session);
     } catch (err) {
-      await this.quotaService.releaseReservation(
+      await this.auditService.log({
         organizationId,
-        BigInt(dto.declaredSizeBytes),
-      );
+        branchId,
+        actorUserId,
+        action: 'DOCUMENT_QUOTA_REJECTED',
+        entityType: 'DocumentUploadSession',
+        metadata: { requestedBytes: dto.declaredSizeBytes },
+        requestId: params.requestId,
+        ipAddress: params.ipAddress,
+      });
 
       if (
         err instanceof Prisma.PrismaClientKnownRequestError &&
@@ -415,37 +415,43 @@ export class UploadSessionService {
       );
     }
 
-    const updated = await this.prisma.documentUploadSession.updateMany({
-      where: {
-        id: session.id,
-        organizationId: params.organizationId,
-        OR: [
-          { status: 'RESERVED' },
-          {
-            status: 'UPLOADING',
+    await this.quotaService.withOrganizationQuotaLock(
+      params.organizationId,
+      async (tx) => {
+        const updated = await tx.documentUploadSession.updateMany({
+          where: {
+            id: session.id,
+            organizationId: params.organizationId,
             OR: [
-              { leaseExpiresAt: null },
-              { leaseExpiresAt: { lte: new Date() } },
+              { status: 'RESERVED' },
+              {
+                status: 'UPLOADING',
+                OR: [
+                  { leaseExpiresAt: null },
+                  { leaseExpiresAt: { lte: new Date() } },
+                ],
+              },
             ],
           },
-        ],
-      },
-      data: {
-        status: 'CANCELLED',
-        leaseOwnerToken: null,
-        leaseExpiresAt: null,
-      },
-    });
+          data: {
+            status: 'CANCELLED',
+            leaseOwnerToken: null,
+            leaseExpiresAt: null,
+          },
+        });
 
-    if (updated.count === 0) {
-      throw new ConflictException(
-        'Upload session state changed concurrently and could not be cancelled',
-      );
-    }
+        if (updated.count === 0) {
+          throw new ConflictException(
+            'Upload session state changed concurrently and could not be cancelled',
+          );
+        }
 
-    await this.quotaService.releaseReservationForSession(
-      params.organizationId,
-      session.id,
+        await this.quotaService.releaseReservationForSession(
+          params.organizationId,
+          session.id,
+          tx,
+        );
+      },
     );
 
     let deleteFailed = false;

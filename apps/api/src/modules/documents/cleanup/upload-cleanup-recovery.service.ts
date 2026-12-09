@@ -261,27 +261,30 @@ export class UploadCleanupRecoveryService {
       return { outcome: 'FAILED', releasedBytes: 0 };
     }
 
-    const { finalized, released } = await this.prisma.$transaction(
-      async (tx) => {
-        const isFinalized = await this.claimService.finalizeSessionSuccess(
-          {
-            sessionId: session.id,
-            claimToken: session.cleanupClaimToken,
-            markExpired,
-          },
-          tx,
-        );
-        if (!isFinalized) {
-          return { finalized: false, released: false };
-        }
-        const isReleased = await this.quotaService.releaseReservationForSession(
-          session.organizationId,
-          session.id,
-          tx,
-        );
-        return { finalized: true, released: isReleased };
-      },
-    );
+    const { finalized, released } =
+      await this.quotaService.withOrganizationQuotaLock(
+        session.organizationId,
+        async (tx) => {
+          const isFinalized = await this.claimService.finalizeSessionSuccess(
+            {
+              sessionId: session.id,
+              claimToken: session.cleanupClaimToken,
+              markExpired,
+            },
+            tx,
+          );
+          if (!isFinalized) {
+            return { finalized: false, released: false };
+          }
+          const isReleased =
+            await this.quotaService.releaseReservationForSession(
+              session.organizationId,
+              session.id,
+              tx,
+            );
+          return { finalized: true, released: isReleased };
+        },
+      );
     if (!finalized) {
       return { outcome: 'SKIPPED', releasedBytes: 0 };
     }

@@ -12,6 +12,7 @@ export class SubscriptionLimitsService {
       activeBranchesCount,
       activeUsersCount,
       monthlyInvoicesCount,
+      storageUsage,
     ] = await Promise.all([
       this.prisma.subscription.findUnique({
         where: { organizationId },
@@ -31,7 +32,18 @@ export class SubscriptionLimitsService {
           },
         },
       }),
+      this.prisma.documentStorageUsage.findUnique({
+        where: { organizationId },
+        select: { usedBytes: true },
+      }),
     ]);
+
+    const usedBytes = BigInt(storageUsage?.usedBytes ?? 0);
+    const oneMb = BigInt(1024 * 1024);
+    const storageUsedMb =
+      usedBytes <= BigInt(0)
+        ? 0
+        : Math.max(1, Number((usedBytes + oneMb - BigInt(1)) / oneMb));
 
     const maxBranches =
       subscription?.branchLimitOverride ??
@@ -57,7 +69,7 @@ export class SubscriptionLimitsService {
         activeBranchesCount,
         activeUsersCount,
         monthlyInvoicesCount,
-        storageUsedMb: 0,
+        storageUsedMb,
       },
       warnings: {
         branchesExceeded:

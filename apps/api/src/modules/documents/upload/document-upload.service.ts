@@ -96,19 +96,28 @@ export class DocumentUploadService {
 
     const now = new Date();
     if (session.status === 'RESERVED' && session.expiresAt <= now) {
-      const expiredClaim = await this.prisma.documentUploadSession.updateMany({
-        where: {
-          id: session.id,
-          organizationId: params.organizationId,
-          status: 'RESERVED',
+      const expiredCount = await this.quotaService.withOrganizationQuotaLock(
+        params.organizationId,
+        async (tx) => {
+          const expiredClaim = await tx.documentUploadSession.updateMany({
+            where: {
+              id: session.id,
+              organizationId: params.organizationId,
+              status: 'RESERVED',
+            },
+            data: { status: 'EXPIRED' },
+          });
+          if (expiredClaim.count > 0) {
+            await this.quotaService.releaseReservationForSession(
+              params.organizationId,
+              session.id,
+              tx,
+            );
+          }
+          return expiredClaim.count;
         },
-        data: { status: 'EXPIRED' },
-      });
-      if (expiredClaim.count > 0) {
-        await this.quotaService.releaseReservationForSession(
-          params.organizationId,
-          session.id,
-        );
+      );
+      if (expiredCount > 0) {
         await this.auditService.log({
           organizationId: params.organizationId,
           branchId: session.branchId,
@@ -367,129 +376,136 @@ export class DocumentUploadService {
     const docNumber = `DOC-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${randomUUID().slice(0, 8).toUpperCase()}`;
 
     try {
-      const document = await this.prisma.$transaction(async (tx) => {
-        const ownedSession = await tx.documentUploadSession.findFirst({
-          where: {
-            id: session.id,
-            organizationId: params.organizationId,
-            status: 'UPLOADING',
-            leaseOwnerToken,
-          },
-        });
-        if (!ownedSession) {
-          throw new ConflictException(
-            'Upload lease expired or was reclaimed before finalization',
-          );
-        }
-
-        const created = await tx.document.create({
-          data: {
-            organizationId: params.organizationId,
-            branchId: session.branchId,
-            documentNumber: docNumber,
-            title:
-              session.title ?? session.originalFileName ?? 'Untitled Document',
-            description:
-              typeof meta.description === 'string' ? meta.description : null,
-            categoryCode,
-            documentType:
-              typeof meta.documentType === 'string'
-                ? meta.documentType
-                : 'GENERAL',
-            mimeType: session.expectedMimeType,
-            originalFileName: session.originalFileName ?? 'document',
-            storedFileName: path.basename(attemptStorageKey),
-            storageProvider: putResult.provider,
-            storageKey: attemptStorageKey,
-            fileSizeBytes: BigInt(putResult.sizeBytes),
-            checksumSha256: putResult.checksumSha256,
-            scanStatus,
-            scanResultMessage:
-              scannerProvider === 'disabled'
-                ? 'Malware scanner is not configured; file has not been scanned'
-                : 'Queued for malware scanning',
-            integrityStatus: 'VERIFIED',
-            integrityVerifiedAt: new Date(),
-            uploadCompletedAt: new Date(),
-            status: docStatus,
-            visibility:
-              (meta.visibility as
-                | 'PRIVATE'
-                | 'BRANCH'
-                | 'ORGANIZATION'
-                | 'CLINICAL_RESTRICTED'
-                | 'PORTAL_SHARED') ?? 'ORGANIZATION',
-            currentVersionNumber: 1,
-            uploadedById: params.actorUserId,
-            customerId: (meta.customerId as string) ?? null,
-            patientId: (meta.patientId as string) ?? null,
-            prescriptionId: (meta.prescriptionId as string) ?? null,
-            encounterId: (meta.encounterId as string) ?? null,
-            appointmentId: (meta.appointmentId as string) ?? null,
-            spectacleOrderId: (meta.spectacleOrderId as string) ?? null,
-            salesInvoiceId: (meta.salesInvoiceId as string) ?? null,
-            supplierId: (meta.supplierId as string) ?? null,
-            purchaseOrderId: (meta.purchaseOrderId as string) ?? null,
-            grnId: (meta.grnId as string) ?? null,
-            opticalCalculationId: (meta.opticalCalculationId as string) ?? null,
-            supportTicketId: (meta.supportTicketId as string) ?? null,
-          },
-        });
-
-        await tx.documentVersion.create({
-          data: {
-            documentId: created.id,
-            versionNumber: 1,
-            storageProvider: putResult.provider,
-            storageKey: attemptStorageKey,
-            originalFileName: created.originalFileName,
-            mimeType: created.mimeType,
-            fileSizeBytes: created.fileSizeBytes,
-            checksumSha256: created.checksumSha256,
-            uploadedById: params.actorUserId,
-            changeReason: 'Initial upload',
-          },
-        });
-
-        const finalized = await tx.documentUploadSession.updateMany({
-          where: {
-            id: session.id,
-            organizationId: params.organizationId,
-            status: 'UPLOADING',
-            leaseOwnerToken,
-          },
-          data: {
-            status: 'COMPLETED',
-            documentId: created.id,
-            completedAt: new Date(),
-            leaseOwnerToken: null,
-            leaseExpiresAt: null,
-            cleanupPending: false,
-          },
-        });
-
-        if (finalized.count === 0) {
-          throw new ConflictException(
-            'Upload lease expired or session was modified concurrently',
-          );
-        }
-
-        await tx.documentUploadAttempt.updateMany({
-          where: { leaseOwnerToken },
-          data: {
-            status: 'SUCCEEDED',
-            cleanupPending: false,
-            completedAt: new Date(),
-          },
-        });
-
-        return created;
-      });
-
-      await this.quotaService.commitStorageForSession(
+      const document = await this.quotaService.withOrganizationQuotaLock(
         params.organizationId,
-        session.id,
-        BigInt(putResult.sizeBytes),
+        async (tx) => {
+          const ownedSession = await tx.documentUploadSession.findFirst({
+            where: {
+              id: session.id,
+              organizationId: params.organizationId,
+              status: 'UPLOADING',
+              leaseOwnerToken,
+            },
+          });
+          if (!ownedSession) {
+            throw new ConflictException(
+              'Upload lease expired or was reclaimed before finalization',
+            );
+          }
+
+          const created = await tx.document.create({
+            data: {
+              organizationId: params.organizationId,
+              branchId: session.branchId,
+              documentNumber: docNumber,
+              title:
+                session.title ??
+                session.originalFileName ??
+                'Untitled Document',
+              description:
+                typeof meta.description === 'string' ? meta.description : null,
+              categoryCode,
+              documentType:
+                typeof meta.documentType === 'string'
+                  ? meta.documentType
+                  : 'GENERAL',
+              mimeType: session.expectedMimeType,
+              originalFileName: session.originalFileName ?? 'document',
+              storedFileName: path.basename(attemptStorageKey),
+              storageProvider: putResult.provider,
+              storageKey: attemptStorageKey,
+              fileSizeBytes: BigInt(putResult.sizeBytes),
+              checksumSha256: putResult.checksumSha256,
+              scanStatus,
+              scanResultMessage:
+                scannerProvider === 'disabled'
+                  ? 'Malware scanner is not configured; file has not been scanned'
+                  : 'Queued for malware scanning',
+              integrityStatus: 'VERIFIED',
+              integrityVerifiedAt: new Date(),
+              uploadCompletedAt: new Date(),
+              status: docStatus,
+              visibility:
+                (meta.visibility as
+                  | 'PRIVATE'
+                  | 'BRANCH'
+                  | 'ORGANIZATION'
+                  | 'CLINICAL_RESTRICTED'
+                  | 'PORTAL_SHARED') ?? 'ORGANIZATION',
+              currentVersionNumber: 1,
+              uploadedById: params.actorUserId,
+              customerId: (meta.customerId as string) ?? null,
+              patientId: (meta.patientId as string) ?? null,
+              prescriptionId: (meta.prescriptionId as string) ?? null,
+              encounterId: (meta.encounterId as string) ?? null,
+              appointmentId: (meta.appointmentId as string) ?? null,
+              spectacleOrderId: (meta.spectacleOrderId as string) ?? null,
+              salesInvoiceId: (meta.salesInvoiceId as string) ?? null,
+              supplierId: (meta.supplierId as string) ?? null,
+              purchaseOrderId: (meta.purchaseOrderId as string) ?? null,
+              grnId: (meta.grnId as string) ?? null,
+              opticalCalculationId:
+                (meta.opticalCalculationId as string) ?? null,
+              supportTicketId: (meta.supportTicketId as string) ?? null,
+            },
+          });
+
+          await tx.documentVersion.create({
+            data: {
+              documentId: created.id,
+              versionNumber: 1,
+              storageProvider: putResult.provider,
+              storageKey: attemptStorageKey,
+              originalFileName: created.originalFileName,
+              mimeType: created.mimeType,
+              fileSizeBytes: created.fileSizeBytes,
+              checksumSha256: created.checksumSha256,
+              uploadedById: params.actorUserId,
+              changeReason: 'Initial upload',
+            },
+          });
+
+          const finalized = await tx.documentUploadSession.updateMany({
+            where: {
+              id: session.id,
+              organizationId: params.organizationId,
+              status: 'UPLOADING',
+              leaseOwnerToken,
+            },
+            data: {
+              status: 'COMPLETED',
+              documentId: created.id,
+              completedAt: new Date(),
+              leaseOwnerToken: null,
+              leaseExpiresAt: null,
+              cleanupPending: false,
+            },
+          });
+
+          if (finalized.count === 0) {
+            throw new ConflictException(
+              'Upload lease expired or session was modified concurrently',
+            );
+          }
+
+          await tx.documentUploadAttempt.updateMany({
+            where: { leaseOwnerToken },
+            data: {
+              status: 'SUCCEEDED',
+              cleanupPending: false,
+              completedAt: new Date(),
+            },
+          });
+
+          await this.quotaService.commitStorageForSession(
+            params.organizationId,
+            session.id,
+            BigInt(putResult.sizeBytes),
+            tx,
+          );
+
+          return created;
+        },
       );
 
       await this.auditService.log({
@@ -580,26 +596,32 @@ export class DocumentUploadService {
       })
       .catch(() => undefined);
 
-    const failClaim = await this.prisma.documentUploadSession.updateMany({
-      where: {
-        id: params.sessionId,
-        organizationId: params.organizationId,
-        status: 'UPLOADING',
-        leaseOwnerToken: params.leaseOwnerToken,
-      },
-      data: {
-        status: 'FAILED',
-        leaseOwnerToken: null,
-        leaseExpiresAt: null,
-        cleanupPending: deleteFailed,
-      },
-    });
+    await this.quotaService
+      .withOrganizationQuotaLock(params.organizationId, async (tx) => {
+        const failClaim = await tx.documentUploadSession.updateMany({
+          where: {
+            id: params.sessionId,
+            organizationId: params.organizationId,
+            status: 'UPLOADING',
+            leaseOwnerToken: params.leaseOwnerToken,
+          },
+          data: {
+            status: 'FAILED',
+            leaseOwnerToken: null,
+            leaseExpiresAt: null,
+            cleanupPending: deleteFailed,
+          },
+        });
 
-    if (failClaim.count > 0) {
-      await this.quotaService
-        .releaseReservationForSession(params.organizationId, params.sessionId)
-        .catch(() => undefined);
-    }
+        if (failClaim.count > 0) {
+          await this.quotaService.releaseReservationForSession(
+            params.organizationId,
+            params.sessionId,
+            tx,
+          );
+        }
+      })
+      .catch(() => undefined);
 
     if (params.isChecksumMismatch) {
       await this.auditService.log({

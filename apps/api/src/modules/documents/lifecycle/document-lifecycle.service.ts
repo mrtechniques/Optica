@@ -48,12 +48,25 @@ export class DocumentLifecycleService {
         });
         const archiveBytes = BigInt(versionAgg._sum.fileSizeBytes ?? 0);
 
-        const nextDoc = await tx.document.update({
-          where: { id: doc.id },
+        const claimed = await tx.document.updateMany({
+          where: {
+            id: doc.id,
+            organizationId: ctx.organizationId,
+            status: { in: ['AVAILABLE', 'SCAN_NOT_CONFIGURED'] },
+          },
           data: {
             status: 'ARCHIVED',
             archivedAt: new Date(),
           },
+        });
+        if (claimed.count === 0) {
+          throw new ConflictException(
+            'Document status changed concurrently and could not be archived',
+          );
+        }
+
+        const nextDoc = await tx.document.findUniqueOrThrow({
+          where: { id: doc.id },
         });
 
         await this.quotaService.adjustArchivedBytes(
@@ -112,12 +125,25 @@ export class DocumentLifecycleService {
         });
         const restoreBytes = BigInt(versionAgg._sum.fileSizeBytes ?? 0);
 
-        const nextDoc = await tx.document.update({
-          where: { id: doc.id },
+        const claimed = await tx.document.updateMany({
+          where: {
+            id: doc.id,
+            organizationId: ctx.organizationId,
+            status: 'ARCHIVED',
+          },
           data: {
             status: restoredStatus,
             archivedAt: null,
           },
+        });
+        if (claimed.count === 0) {
+          throw new ConflictException(
+            'Document status changed concurrently and could not be restored',
+          );
+        }
+
+        const nextDoc = await tx.document.findUniqueOrThrow({
+          where: { id: doc.id },
         });
 
         await this.quotaService.adjustArchivedBytes(
@@ -181,17 +207,59 @@ export class DocumentLifecycleService {
     }
 
     const now = new Date();
-    const updated = await this.prisma.document.update({
-      where: { id: doc.id },
-      data: {
-        status: 'DELETED',
-        deletionAuthorizedById: ctx.userId,
-        deletionAuthorizedAt: now,
-        deletionReason: reason?.trim() || 'Authorized soft deletion',
-        deletedById: ctx.userId,
-        deletedAt: now,
+    const deletionReason = reason?.trim() || 'Authorized soft deletion';
+
+    const updated = await this.quotaService.withOrganizationQuotaLock(
+      ctx.organizationId,
+      async (tx) => {
+        const current = await tx.document.findFirst({
+          where: { id: doc.id, organizationId: ctx.organizationId },
+          select: { id: true, status: true },
+        });
+        if (!current || current.status === 'DELETED') {
+          throw new ConflictException('Document is already deleted');
+        }
+
+        const wasArchived = current.status === 'ARCHIVED';
+        const claimed = await tx.document.updateMany({
+          where: {
+            id: doc.id,
+            organizationId: ctx.organizationId,
+            status: current.status,
+          },
+          data: {
+            status: 'DELETED',
+            deletionAuthorizedById: ctx.userId,
+            deletionAuthorizedAt: now,
+            deletionReason,
+            deletedById: ctx.userId,
+            deletedAt: now,
+          },
+        });
+        if (claimed.count === 0) {
+          throw new ConflictException(
+            'Document status changed concurrently; retry delete',
+          );
+        }
+
+        if (wasArchived) {
+          const versionAgg = await tx.documentVersion.aggregate({
+            where: { documentId: doc.id },
+            _sum: { fileSizeBytes: true },
+          });
+          const archivedDelta = BigInt(versionAgg._sum.fileSizeBytes ?? 0);
+          if (archivedDelta > BigInt(0)) {
+            await this.quotaService.adjustArchivedBytes(
+              ctx.organizationId,
+              -archivedDelta,
+              tx,
+            );
+          }
+        }
+
+        return tx.document.findUniqueOrThrow({ where: { id: doc.id } });
       },
-    });
+    );
 
     await this.documentAudit.recordAccess({
       organizationId: ctx.organizationId,

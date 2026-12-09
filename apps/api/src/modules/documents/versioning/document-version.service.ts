@@ -328,6 +328,10 @@ export class DocumentVersionService {
       },
     );
 
+    if (targetVersionNumber === doc.currentVersionNumber) {
+      return this.accessService.sanitizeDocumentMetadata(doc);
+    }
+
     const targetVersion = await this.prisma.documentVersion.findUnique({
       where: {
         documentId_versionNumber: {
