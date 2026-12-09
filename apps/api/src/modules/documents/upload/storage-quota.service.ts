@@ -212,8 +212,9 @@ export class StorageQuotaService {
   async releaseReservationForSession(
     organizationId: string,
     sessionId: string,
+    externalTx?: Prisma.TransactionClient,
   ): Promise<boolean> {
-    return this.prisma.$transaction(async (tx) => {
+    const run = async (tx: Prisma.TransactionClient): Promise<boolean> => {
       const claimed = await tx.documentUploadSession.updateMany({
         where: {
           id: sessionId,
@@ -253,7 +254,12 @@ export class StorageQuotaService {
       });
 
       return true;
-    });
+    };
+
+    if (externalTx) {
+      return run(externalTx);
+    }
+    return this.prisma.$transaction(run);
   }
 
   async commitStorage(

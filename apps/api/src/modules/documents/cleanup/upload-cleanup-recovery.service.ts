@@ -258,33 +258,30 @@ export class UploadCleanupRecoveryService {
         errorClassification: msg.slice(0, 100),
       });
 
-      // Still release quota reservation idempotently if session transitioned to EXPIRED
-      let releasedBytes = 0;
-      if (markExpired) {
-        const released = await this.quotaService.releaseReservationForSession(
-          session.organizationId,
-          session.id,
-        );
-        if (released) {
-          releasedBytes = Number(session.reservedBytes);
-          await this.cleanupAudit.record({
-            action: 'QUOTA_RESERVATION_RELEASED',
-            organizationId: session.organizationId,
-            entityType: 'DocumentUploadSession',
-            entityId: session.id,
-            jobId,
-            metadata: { releasedBytes },
-          });
-        }
-      }
-      return { outcome: 'FAILED', releasedBytes };
+      return { outcome: 'FAILED', releasedBytes: 0 };
     }
 
-    const finalized = await this.claimService.finalizeSessionSuccess({
-      sessionId: session.id,
-      claimToken: session.cleanupClaimToken,
-      markExpired,
-    });
+    const { finalized, released } = await this.prisma.$transaction(
+      async (tx) => {
+        const isFinalized = await this.claimService.finalizeSessionSuccess(
+          {
+            sessionId: session.id,
+            claimToken: session.cleanupClaimToken,
+            markExpired,
+          },
+          tx,
+        );
+        if (!isFinalized) {
+          return { finalized: false, released: false };
+        }
+        const isReleased = await this.quotaService.releaseReservationForSession(
+          session.organizationId,
+          session.id,
+          tx,
+        );
+        return { finalized: true, released: isReleased };
+      },
+    );
     if (!finalized) {
       return { outcome: 'SKIPPED', releasedBytes: 0 };
     }
@@ -299,10 +296,6 @@ export class UploadCleanupRecoveryService {
       });
     }
 
-    const released = await this.quotaService.releaseReservationForSession(
-      session.organizationId,
-      session.id,
-    );
     const releasedBytes = released ? Number(session.reservedBytes) : 0;
     if (released) {
       await this.cleanupAudit.record({

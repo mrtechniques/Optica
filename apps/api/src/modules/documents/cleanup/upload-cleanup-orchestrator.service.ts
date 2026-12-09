@@ -101,7 +101,14 @@ export class UploadCleanupOrchestratorService {
             { status: 'UPLOADING', leaseExpiresAt: { lte: cutoff } },
             {
               status: { in: ['FAILED', 'CANCELLED', 'EXPIRED'] },
-              cleanupPending: true,
+              OR: [
+                { cleanupPending: true },
+                {
+                  quotaCommitted: false,
+                  quotaReleased: false,
+                  reservedBytes: { gt: BigInt(0) },
+                },
+              ],
             },
           ],
         },

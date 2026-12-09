@@ -353,6 +353,12 @@ describe('Upload Cleanup & Recovery Concurrency & RBAC (Module 19 Phase 6.2 E2E)
       markExpired: true,
     });
     expect(freshFinalized).toBe(true);
+
+    // Mark test-only synthetic sessions as quotaReleased so later tests have clean quota state
+    await prisma.documentUploadSession.updateMany({
+      where: { id: { in: [sessionA.id, sessionB.id] } },
+      data: { quotaReleased: true },
+    });
   });
 
   it('enforces platform RBAC on manual upload-cleanup endpoints', async () => {
@@ -397,6 +403,7 @@ describe('Upload Cleanup & Recovery Concurrency & RBAC (Module 19 Phase 6.2 E2E)
         expectedMimeType: 'application/pdf',
         reservedBytes: BigInt(100),
         status: 'EXPIRED',
+        quotaReleased: true,
         expiresAt: oldCutoff,
       },
     });
@@ -535,6 +542,7 @@ describe('Upload Cleanup & Recovery Concurrency & RBAC (Module 19 Phase 6.2 E2E)
         expectedMimeType: 'application/pdf',
         reservedBytes: BigInt(100),
         status: 'EXPIRED',
+        quotaReleased: true,
         expiresAt: oldCutoff,
       },
     });
@@ -624,5 +632,239 @@ describe('Upload Cleanup & Recovery Concurrency & RBAC (Module 19 Phase 6.2 E2E)
     });
     expect(finalAtt.status).toBe('CLEANED');
     expect(finalAtt.cleanupPending).toBe(false);
+  });
+
+  it('handles in-flight physical deletion race deterministically without corrupting newer claims or keys', async () => {
+    const oldCutoff = new Date(Date.now() - 60 * 60_000);
+    const keyA = `${orgId}/2026/12/${randomUUID()}.pdf`;
+    const keyB = `${orgId}/2026/12/${randomUUID()}.pdf`;
+    expect(keyA).not.toBe(keyB);
+
+    await storageService.putObject({
+      key: keyA,
+      body: Buffer.from('%PDF-1.7\n%%EOF\n'),
+      contentType: 'application/pdf',
+    });
+    await storageService.putObject({
+      key: keyB,
+      body: Buffer.from('%PDF-1.7\n%%EOF\n'),
+      contentType: 'application/pdf',
+    });
+
+    const sess = await prisma.documentUploadSession.create({
+      data: {
+        organizationId: orgId,
+        storageProvider: 'local',
+        storageKey: keyA,
+        expectedMimeType: 'application/pdf',
+        reservedBytes: BigInt(128),
+        status: 'EXPIRED',
+        quotaReleased: true,
+        expiresAt: oldCutoff,
+      },
+    });
+    const attemptA = await prisma.documentUploadAttempt.create({
+      data: {
+        organizationId: orgId,
+        uploadSessionId: sess.id,
+        leaseOwnerToken: randomUUID(),
+        storageProvider: 'local',
+        storageKey: keyA,
+        status: 'ABORTED',
+        cleanupPending: true,
+        startedAt: oldCutoff,
+      },
+    });
+    await prisma.documentUploadAttempt.create({
+      data: {
+        organizationId: orgId,
+        uploadSessionId: sess.id,
+        leaseOwnerToken: randomUUID(),
+        storageProvider: 'local',
+        storageKey: keyB,
+        status: 'ACTIVE',
+        startedAt: new Date(),
+      },
+    });
+
+    const [workerAClaim] = await claimService.claimEligibleAttempts({
+      organizationId: orgId,
+      batchSize: 1,
+      cutoff: new Date(Date.now() - 15 * 60_000),
+      claimTtlMs: 5_000,
+    });
+    expect(workerAClaim.id).toBe(attemptA.id);
+
+    // Pause Worker A mid-flight inside deleteObject
+    let releaseDelete!: () => void;
+    let enteredDelete!: () => void;
+    const deleteEnteredPromise = new Promise<void>((r) => {
+      enteredDelete = r;
+    });
+    const deleteGate = new Promise<void>((r) => {
+      releaseDelete = r;
+    });
+
+    const origDelete = storageService.deleteObject.bind(storageService);
+    const spy = jest
+      .spyOn(storageService, 'deleteObject')
+      .mockImplementationOnce(async (k: string) => {
+        enteredDelete();
+        await deleteGate;
+        return origDelete(k);
+      });
+
+    const workerAPromise = recoveryService.recoverClaimedAttempt(workerAClaim);
+    await deleteEnteredPromise;
+
+    // Expire Worker A's claim while deleteObject is in-flight -> Worker B takes over
+    await prisma.documentUploadAttempt.update({
+      where: { id: attemptA.id },
+      data: { cleanupClaimExpiresAt: new Date(Date.now() - 1_000) },
+    });
+    const [workerBClaim] = await claimService.claimEligibleAttempts({
+      organizationId: orgId,
+      batchSize: 1,
+      cutoff: new Date(Date.now() - 15 * 60_000),
+      claimTtlMs: 5_000,
+    });
+    expect(workerBClaim.id).toBe(attemptA.id);
+    expect(workerBClaim.cleanupClaimToken).not.toBe(
+      workerAClaim.cleanupClaimToken,
+    );
+
+    // Let Worker A's in-flight delete finish -> Worker A's finalization & failure-release must both be blocked
+    releaseDelete();
+    const workerAOutcome = await workerAPromise;
+    spy.mockRestore();
+    expect(workerAOutcome).toBe('SKIPPED');
+    expect(
+      await claimService.recordAttemptFailure({
+        attemptId: attemptA.id,
+        claimToken: workerAClaim.cleanupClaimToken,
+        errorMessage: 'stale release',
+      }),
+    ).toBe(false);
+
+    // Worker B's claim is intact and duplicate deleteObject on keyA is idempotent
+    const workerBOutcome =
+      await recoveryService.recoverClaimedAttempt(workerBClaim);
+    expect(workerBOutcome).toBe('CLEANED');
+    expect(await storageService.objectExists(keyA)).toBe(false);
+    // Distinct ACTIVE attempt keyB remains untouched
+    expect(await storageService.objectExists(keyB)).toBe(true);
+  });
+
+  it('recovers unreleased quota atomically and handles storage timeout/unavailable without false quota release', async () => {
+    const oldCutoff = new Date(Date.now() - 60 * 60_000);
+    await quotaService.reserveStorage(orgId, 2048);
+    const usageStart = await prisma.documentStorageUsage.findUniqueOrThrow({
+      where: { organizationId: orgId },
+    });
+
+    // 1. Storage timeout/unavailable does NOT release quota
+    const timeoutKey = `${orgId}/2026/12/${randomUUID()}.pdf`;
+    await storageService.putObject({
+      key: timeoutKey,
+      body: Buffer.from('%PDF-1.7\n%%EOF\n'),
+      contentType: 'application/pdf',
+    });
+    const timeoutSess = await prisma.documentUploadSession.create({
+      data: {
+        organizationId: orgId,
+        storageProvider: 'local',
+        storageKey: timeoutKey,
+        expectedMimeType: 'application/pdf',
+        reservedBytes: BigInt(1024),
+        status: 'RESERVED',
+        expiresAt: oldCutoff,
+      },
+    });
+
+    const timeoutSpy = jest
+      .spyOn(storageService, 'deleteObject')
+      .mockRejectedValueOnce(new Error('ETIMEDOUT: storage timeout'));
+    const timeoutRes = await orchestrator.executeCleanupBatch({
+      organizationId: orgId,
+      gracePeriodMinutes: 15,
+      batchSize: 10,
+    });
+    timeoutSpy.mockRestore();
+    expect(timeoutRes.failedCount).toBe(1);
+    expect(timeoutRes.releasedQuotaBytes).toBe(0);
+    const afterTimeoutUsage =
+      await prisma.documentStorageUsage.findUniqueOrThrow({
+        where: { organizationId: orgId },
+      });
+    expect(afterTimeoutUsage.reservedBytes).toBe(usageStart.reservedBytes);
+
+    // Quota release failure rolls back DB finalization atomically, then retry succeeds once
+    const quotaFailSpy = jest
+      .spyOn(quotaService, 'releaseReservationForSession')
+      .mockRejectedValueOnce(new Error('Simulated quota tx failure'));
+    await expect(
+      orchestrator.executeCleanupBatch({
+        organizationId: orgId,
+        gracePeriodMinutes: 15,
+        batchSize: 10,
+      }),
+    ).rejects.toThrow(/Simulated quota tx failure/);
+    quotaFailSpy.mockRestore();
+
+    // Clear claim expiry for immediate recovery retry
+    await prisma.documentUploadSession.update({
+      where: { id: timeoutSess.id },
+      data: { cleanupClaimExpiresAt: new Date(Date.now() - 1_000) },
+    });
+    const recoverRes = await orchestrator.executeCleanupBatch({
+      organizationId: orgId,
+      gracePeriodMinutes: 15,
+      batchSize: 10,
+    });
+    expect(recoverRes.releasedQuotaBytes).toBe(1024);
+
+    // 2. Stranded finalized EXPIRED session (quotaCommitted=false, quotaReleased=false) is still recoverable
+    const strandedSess = await prisma.documentUploadSession.create({
+      data: {
+        organizationId: orgId,
+        storageProvider: 'local',
+        storageKey: `${orgId}/2026/12/${randomUUID()}.pdf`,
+        expectedMimeType: 'application/pdf',
+        reservedBytes: BigInt(1024),
+        status: 'EXPIRED',
+        cleanupPending: false,
+        quotaCommitted: false,
+        quotaReleased: false,
+        expiresAt: oldCutoff,
+      },
+    });
+
+    const [c1, c2] = await Promise.all([
+      orchestrator.executeCleanupBatch({
+        organizationId: orgId,
+        gracePeriodMinutes: 15,
+        batchSize: 10,
+      }),
+      orchestrator.executeCleanupBatch({
+        organizationId: orgId,
+        gracePeriodMinutes: 15,
+        batchSize: 10,
+      }),
+    ]);
+    expect(c1.releasedQuotaBytes + c2.releasedQuotaBytes).toBe(1024);
+
+    const usageEnd = await prisma.documentStorageUsage.findUniqueOrThrow({
+      where: { organizationId: orgId },
+    });
+    expect(usageEnd.reservedBytes).toBe(
+      usageStart.reservedBytes - BigInt(2048),
+    );
+    expect(
+      (
+        await prisma.documentUploadSession.findUniqueOrThrow({
+          where: { id: strandedSess.id },
+        })
+      ).quotaReleased,
+    ).toBe(true);
   });
 });

@@ -76,7 +76,14 @@ export class UploadCleanupClaimService {
             )
             OR (
               s."status" IN ('FAILED', 'CANCELLED', 'EXPIRED')
-              AND s."cleanup_pending" = true
+              AND (
+                s."cleanup_pending" = true
+                OR (
+                  s."quota_committed" = false
+                  AND s."quota_released" = false
+                  AND s."reserved_bytes" > 0
+                )
+              )
             )
           )
         ORDER BY s."created_at" ASC
@@ -342,12 +349,16 @@ export class UploadCleanupClaimService {
     return res.count > 0;
   }
 
-  async finalizeSessionSuccess(params: {
-    sessionId: string;
-    claimToken: string;
-    markExpired: boolean;
-  }): Promise<boolean> {
-    const res = await this.prisma.documentUploadSession.updateMany({
+  async finalizeSessionSuccess(
+    params: {
+      sessionId: string;
+      claimToken: string;
+      markExpired: boolean;
+    },
+    externalTx?: Prisma.TransactionClient,
+  ): Promise<boolean> {
+    const client = externalTx ?? this.prisma;
+    const res = await client.documentUploadSession.updateMany({
       where: {
         id: params.sessionId,
         cleanupClaimToken: params.claimToken,
