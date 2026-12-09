@@ -2,12 +2,14 @@ import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { createConnection } from 'node:net';
 import { PrismaService } from '../../database/prisma.service';
+import { QueueHealthService } from '../../infrastructure/queue/queue-health.service';
 
 @Injectable()
 export class PlatformHealthService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly configService: ConfigService,
+    private readonly queueHealthService: QueueHealthService,
   ) {}
 
   private async pingRedis(): Promise<{
@@ -79,7 +81,10 @@ export class PlatformHealthService {
       dbStatus = 'DOWN';
     }
 
-    const redisCheck = await this.pingRedis();
+    const [redisCheck, queueHealth] = await Promise.all([
+      this.pingRedis(),
+      this.queueHealthService.getHealthSummary(),
+    ]);
 
     const [
       failedNotificationsLast24h,
@@ -143,6 +148,7 @@ export class PlatformHealthService {
         queuedNotifications,
         failedNotificationsLast24h,
         failedReportJobsLast24h,
+        bullmq: queueHealth,
       },
       platformSummary: {
         activeOrganizations: activeOrgCount,

@@ -35,6 +35,21 @@ const envSchema = z.object({
   DOCUMENT_S3_FORCE_PATH_STYLE: z.enum(['true', 'false']).default('false'),
   DOCUMENT_S3_SERVER_SIDE_ENCRYPTION: z.string().trim().optional(),
   DOCUMENT_SCANNER_PROVIDER: z.enum(['disabled', 'clamav']).default('disabled'),
+  QUEUE_WORKER_MODE: z.enum(['integrated', 'worker', 'disabled']).optional(),
+  QUEUE_CONCURRENCY: z.coerce.number().int().min(1).max(100).default(5),
+  QUEUE_JOB_TIMEOUT_MS: z.coerce
+    .number()
+    .int()
+    .min(1000)
+    .max(3600000)
+    .default(120000),
+  QUEUE_SHUTDOWN_GRACE_MS: z.coerce
+    .number()
+    .int()
+    .min(1000)
+    .max(300000)
+    .default(30000),
+  QUEUE_KEY_PREFIX: z.string().trim().min(1).default('optica:bullmq'),
 });
 
 export interface ValidatedEnv {
@@ -68,6 +83,11 @@ export interface ValidatedEnv {
   DOCUMENT_S3_FORCE_PATH_STYLE: boolean;
   DOCUMENT_S3_SERVER_SIDE_ENCRYPTION?: string;
   DOCUMENT_SCANNER_PROVIDER: 'disabled' | 'clamav';
+  QUEUE_WORKER_MODE: 'integrated' | 'worker' | 'disabled';
+  QUEUE_CONCURRENCY: number;
+  QUEUE_JOB_TIMEOUT_MS: number;
+  QUEUE_SHUTDOWN_GRACE_MS: number;
+  QUEUE_KEY_PREFIX: string;
 }
 
 export function validateEnv(config: Record<string, unknown>): ValidatedEnv {
@@ -91,6 +111,19 @@ export function validateEnv(config: Record<string, unknown>): ValidatedEnv {
         'Invalid environment configuration: JWT_ACCESS_SECRET and JWT_REFRESH_SECRET are required in production',
       );
     }
+  }
+
+  const resolvedQueueMode: 'integrated' | 'worker' | 'disabled' =
+    data.QUEUE_WORKER_MODE ?? (data.REDIS_URL ? 'integrated' : 'disabled');
+
+  if (
+    data.NODE_ENV === 'production' &&
+    resolvedQueueMode !== 'disabled' &&
+    !data.REDIS_URL
+  ) {
+    throw new Error(
+      'Invalid environment configuration: REDIS_URL is required in production when QUEUE_WORKER_MODE is not disabled',
+    );
   }
 
   const resolvedPort = data.API_PORT ?? data.PORT ?? DEFAULT_API_PORT;
@@ -162,5 +195,10 @@ export function validateEnv(config: Record<string, unknown>): ValidatedEnv {
     DOCUMENT_S3_SERVER_SIDE_ENCRYPTION:
       data.DOCUMENT_S3_SERVER_SIDE_ENCRYPTION || undefined,
     DOCUMENT_SCANNER_PROVIDER: data.DOCUMENT_SCANNER_PROVIDER,
+    QUEUE_WORKER_MODE: resolvedQueueMode,
+    QUEUE_CONCURRENCY: data.QUEUE_CONCURRENCY,
+    QUEUE_JOB_TIMEOUT_MS: data.QUEUE_JOB_TIMEOUT_MS,
+    QUEUE_SHUTDOWN_GRACE_MS: data.QUEUE_SHUTDOWN_GRACE_MS,
+    QUEUE_KEY_PREFIX: data.QUEUE_KEY_PREFIX,
   };
 }

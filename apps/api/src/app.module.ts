@@ -22,6 +22,7 @@ import { RolesModule } from './core/roles/roles.module';
 import { UsersModule } from './core/users/users.module';
 import { DatabaseModule } from './database/database.module';
 import { HealthModule } from './health/health.module';
+import { QueueModule } from './infrastructure/queue/queue.module';
 import { AccountingModule } from './modules/accounting/accounting.module';
 import { AnalyticsModule } from './modules/analytics/analytics.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
@@ -51,6 +52,7 @@ import { SuppliersModule } from './modules/suppliers/suppliers.module';
       validate: validateEnv,
     }),
     DatabaseModule,
+    QueueModule,
     AuditModule,
     TenantContextModule,
     AuthModule,

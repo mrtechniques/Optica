@@ -47,6 +47,8 @@ import { PlatformAnalyticsService } from './platform-analytics.service';
 import { PlatformAuditService } from './platform-audit.service';
 import { PlatformAuthService } from './platform-auth.service';
 import { PlatformHealthService } from './platform-health.service';
+import { QueueHealthService } from '../../infrastructure/queue/queue-health.service';
+import { QueueRegistryService } from '../../infrastructure/queue/queue-registry.service';
 import { PlatformModulesService } from './platform-modules.service';
 import { PlatformOrganizationsService } from './platform-organizations.service';
 import { PlatformSettingsService } from './platform-settings.service';
@@ -67,6 +69,8 @@ export class PlatformController {
     private readonly modulesService: PlatformModulesService,
     private readonly settingsService: PlatformSettingsService,
     private readonly healthService: PlatformHealthService,
+    private readonly queueHealthService: QueueHealthService,
+    private readonly queueRegistryService: QueueRegistryService,
     private readonly supportService: PlatformSupportService,
     private readonly auditService: PlatformAuditService,
     private readonly analyticsService: PlatformAnalyticsService,
@@ -429,6 +433,28 @@ export class PlatformController {
   @RequirePlatformPermissions(PLATFORM_PERMISSIONS.HEALTH_VIEW)
   getSystemHealth() {
     return this.healthService.getSystemHealth();
+  }
+
+  @Get('queues/health')
+  @RequirePlatformPermissions(PLATFORM_PERMISSIONS.HEALTH_VIEW)
+  getQueueHealth() {
+    return this.queueHealthService.getHealthSummary();
+  }
+
+  @Get('queues/:queueName/failed')
+  @RequirePlatformPermissions(PLATFORM_PERMISSIONS.HEALTH_VIEW)
+  getFailedQueueJobs(
+    @Param('queueName') queueName: string,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+  ) {
+    const validQueue =
+      this.queueRegistryService.assertValidQueueName(queueName);
+    return this.queueRegistryService.getFailedJobs(
+      validQueue,
+      page ? Number(page) : 1,
+      limit ? Number(limit) : 20,
+    );
   }
 
   @Get('audit-logs')
