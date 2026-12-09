@@ -6253,8 +6253,14 @@ model DocumentUploadSession {
   metadata         Json?
   leaseOwnerToken  String?                     @map("lease_owner_token") @db.VarChar(80)
   leaseExpiresAt   DateTime?                   @map("lease_expires_at") @db.Timestamptz(6)
-  cleanupPending   Boolean                     @default(false) @map("cleanup_pending")
-  quotaCommitted   Boolean                     @default(false) @map("quota_committed")
+  cleanupPending        Boolean                     @default(false) @map("cleanup_pending")
+  cleanupClaimToken     String?                     @map("cleanup_claim_token") @db.VarChar(80)
+  cleanupClaimedAt      DateTime?                   @map("cleanup_claimed_at") @db.Timestamptz(6)
+  cleanupClaimExpiresAt DateTime?                   @map("cleanup_claim_expires_at") @db.Timestamptz(6)
+  cleanupAttemptCount   Int                         @default(0) @map("cleanup_attempt_count")
+  lastCleanupAttemptAt  DateTime?                   @map("last_cleanup_attempt_at") @db.Timestamptz(6)
+  lastCleanupError      String?                     @map("last_cleanup_error") @db.VarChar(500)
+  quotaCommitted        Boolean                     @default(false) @map("quota_committed")
   quotaReleased    Boolean                     @default(false) @map("quota_released")
   status           DocumentUploadSessionStatus @default(RESERVED)
   expiresAt        DateTime                    @map("expires_at") @db.Timestamptz(6)
@@ -6272,6 +6278,7 @@ model DocumentUploadSession {
   @@index([organizationId, status, expiresAt])
   @@index([status, leaseExpiresAt])
   @@index([organizationId, cleanupPending])
+  @@index([cleanupClaimExpiresAt])
   @@map("document_upload_sessions")
 }
 
@@ -6283,8 +6290,14 @@ model DocumentUploadAttempt {
   storageProvider String    @map("storage_provider") @db.VarChar(40)
   storageKey      String    @unique @map("storage_key") @db.VarChar(500)
   status          String    @default("ACTIVE") @db.VarChar(30)
-  cleanupPending  Boolean   @default(false) @map("cleanup_pending")
-  startedAt       DateTime  @default(now()) @map("started_at") @db.Timestamptz(6)
+  cleanupPending        Boolean   @default(false) @map("cleanup_pending")
+  cleanupClaimToken     String?   @map("cleanup_claim_token") @db.VarChar(80)
+  cleanupClaimedAt      DateTime? @map("cleanup_claimed_at") @db.Timestamptz(6)
+  cleanupClaimExpiresAt DateTime? @map("cleanup_claim_expires_at") @db.Timestamptz(6)
+  cleanupAttemptCount   Int       @default(0) @map("cleanup_attempt_count")
+  lastCleanupAttemptAt  DateTime? @map("last_cleanup_attempt_at") @db.Timestamptz(6)
+  lastCleanupError      String?   @map("last_cleanup_error") @db.VarChar(500)
+  startedAt             DateTime  @default(now()) @map("started_at") @db.Timestamptz(6)
   completedAt     DateTime? @map("completed_at") @db.Timestamptz(6)
 
   organization  Organization          @relation(fields: [organizationId], references: [id], onDelete: Cascade)
@@ -6292,6 +6305,7 @@ model DocumentUploadAttempt {
 
   @@index([uploadSessionId, status])
   @@index([organizationId, cleanupPending])
+  @@index([cleanupClaimExpiresAt])
   @@map("document_upload_attempts")
 }
 

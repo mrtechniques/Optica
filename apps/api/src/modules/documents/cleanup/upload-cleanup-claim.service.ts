@@ -1,0 +1,324 @@
+import { Injectable } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+import { randomUUID } from 'node:crypto';
+import { PrismaService } from '../../../database/prisma.service';
+import {
+  ClaimedUploadAttempt,
+  ClaimedUploadSession,
+  DEFAULT_CLEANUP_CLAIM_TTL_MS,
+  MAX_CLEANUP_ATTEMPTS,
+} from './upload-cleanup.types';
+
+@Injectable()
+export class UploadCleanupClaimService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  async claimEligibleSessions(params: {
+    organizationId?: string;
+    batchSize: number;
+    cutoff: Date;
+    claimTtlMs?: number;
+  }): Promise<ClaimedUploadSession[]> {
+    const claimToken = randomUUID();
+    const now = new Date();
+    const claimExpiresAt = new Date(
+      now.getTime() + (params.claimTtlMs ?? DEFAULT_CLEANUP_CLAIM_TTL_MS),
+    );
+    const limit = Math.min(500, Math.max(1, params.batchSize));
+
+    return this.prisma.$transaction(async (tx) => {
+      const orgCondition = params.organizationId
+        ? Prisma.sql`AND s."organization_id" = ${params.organizationId}::uuid`
+        : Prisma.empty;
+
+      const rows = await tx.$queryRaw<
+        Array<{
+          id: string;
+          organization_id: string;
+          branch_id: string | null;
+          storage_key: string;
+          reserved_bytes: bigint;
+          status: string;
+          cleanup_pending: boolean;
+          cleanup_attempt_count: number;
+          created_by_id: string | null;
+          had_stale_claim: boolean;
+        }>
+      >`
+        SELECT
+          s."id",
+          s."organization_id",
+          s."branch_id",
+          s."storage_key",
+          s."reserved_bytes",
+          s."status"::text AS "status",
+          s."cleanup_pending",
+          s."cleanup_attempt_count",
+          s."created_by_id",
+          (s."cleanup_claim_token" IS NOT NULL) AS "had_stale_claim"
+        FROM "document_upload_sessions" s
+        WHERE s."document_id" IS NULL
+          ${orgCondition}
+          AND s."cleanup_attempt_count" < ${MAX_CLEANUP_ATTEMPTS}
+          AND (s."cleanup_claim_token" IS NULL OR s."cleanup_claim_expires_at" <= ${now})
+          AND (
+            (s."status" = 'RESERVED' AND s."expires_at" <= ${params.cutoff})
+            OR (
+              s."status" = 'UPLOADING'
+              AND s."lease_expires_at" <= ${params.cutoff}
+              AND NOT EXISTS (
+                SELECT 1
+                FROM "document_upload_attempts" a
+                WHERE a."upload_session_id" = s."id"
+                  AND a."status" = 'ACTIVE'
+                  AND a."started_at" > ${params.cutoff}
+              )
+            )
+            OR (
+              s."status" IN ('FAILED', 'CANCELLED', 'EXPIRED')
+              AND s."cleanup_pending" = true
+            )
+          )
+        ORDER BY s."created_at" ASC
+        LIMIT ${limit}
+        FOR UPDATE OF s SKIP LOCKED
+      `;
+
+      if (rows.length === 0) return [];
+
+      const ids = rows.map((r) => r.id);
+      await tx.$executeRaw`
+        UPDATE "document_upload_sessions"
+        SET
+          "cleanup_claim_token" = ${claimToken},
+          "cleanup_claimed_at" = ${now},
+          "cleanup_claim_expires_at" = ${claimExpiresAt},
+          "cleanup_attempt_count" = "cleanup_attempt_count" + 1,
+          "last_cleanup_attempt_at" = ${now}
+        WHERE "id" = ANY(${ids}::uuid[])
+      `;
+
+      return rows.map((r) => ({
+        id: r.id,
+        organizationId: r.organization_id,
+        branchId: r.branch_id,
+        storageKey: r.storage_key,
+        reservedBytes: BigInt(r.reserved_bytes),
+        status: r.status,
+        cleanupPending: r.cleanup_pending,
+        cleanupClaimToken: claimToken,
+        cleanupAttemptCount: Number(r.cleanup_attempt_count) + 1,
+        createdById: r.created_by_id,
+        recoveredStaleClaim: Boolean(r.had_stale_claim),
+      }));
+    });
+  }
+
+  async claimEligibleAttempts(params: {
+    organizationId?: string;
+    batchSize: number;
+    cutoff: Date;
+    claimTtlMs?: number;
+  }): Promise<ClaimedUploadAttempt[]> {
+    const claimToken = randomUUID();
+    const now = new Date();
+    const claimExpiresAt = new Date(
+      now.getTime() + (params.claimTtlMs ?? DEFAULT_CLEANUP_CLAIM_TTL_MS),
+    );
+    const limit = Math.min(500, Math.max(1, params.batchSize));
+
+    return this.prisma.$transaction(async (tx) => {
+      const orgCondition = params.organizationId
+        ? Prisma.sql`AND a."organization_id" = ${params.organizationId}::uuid`
+        : Prisma.empty;
+
+      const rows = await tx.$queryRaw<
+        Array<{
+          id: string;
+          organization_id: string;
+          upload_session_id: string;
+          storage_key: string;
+          status: string;
+          cleanup_pending: boolean;
+          cleanup_attempt_count: number;
+          had_stale_claim: boolean;
+        }>
+      >`
+        SELECT
+          a."id",
+          a."organization_id",
+          a."upload_session_id",
+          a."storage_key",
+          a."status",
+          a."cleanup_pending",
+          a."cleanup_attempt_count",
+          (a."cleanup_claim_token" IS NOT NULL) AS "had_stale_claim"
+        FROM "document_upload_attempts" a
+        WHERE a."cleanup_pending" = true
+          ${orgCondition}
+          AND a."status" IN ('FAILED', 'ABORTED')
+          AND a."started_at" <= ${params.cutoff}
+          AND a."cleanup_attempt_count" < ${MAX_CLEANUP_ATTEMPTS}
+          AND (a."cleanup_claim_token" IS NULL OR a."cleanup_claim_expires_at" <= ${now})
+        ORDER BY a."started_at" ASC
+        LIMIT ${limit}
+        FOR UPDATE OF a SKIP LOCKED
+      `;
+
+      if (rows.length === 0) return [];
+
+      const ids = rows.map((r) => r.id);
+      await tx.$executeRaw`
+        UPDATE "document_upload_attempts"
+        SET
+          "cleanup_claim_token" = ${claimToken},
+          "cleanup_claimed_at" = ${now},
+          "cleanup_claim_expires_at" = ${claimExpiresAt},
+          "cleanup_attempt_count" = "cleanup_attempt_count" + 1,
+          "last_cleanup_attempt_at" = ${now}
+        WHERE "id" = ANY(${ids}::uuid[])
+      `;
+
+      return rows.map((r) => ({
+        id: r.id,
+        organizationId: r.organization_id,
+        uploadSessionId: r.upload_session_id,
+        storageKey: r.storage_key,
+        status: r.status,
+        cleanupPending: r.cleanup_pending,
+        cleanupClaimToken: claimToken,
+        cleanupAttemptCount: Number(r.cleanup_attempt_count) + 1,
+        recoveredStaleClaim: Boolean(r.had_stale_claim),
+      }));
+    });
+  }
+
+  async verifyAttemptClaim(
+    attemptId: string,
+    claimToken: string,
+  ): Promise<boolean> {
+    const count = await this.prisma.documentUploadAttempt.count({
+      where: {
+        id: attemptId,
+        cleanupClaimToken: claimToken,
+        cleanupClaimExpiresAt: { gt: new Date() },
+      },
+    });
+    return count > 0;
+  }
+
+  async verifySessionClaim(
+    sessionId: string,
+    claimToken: string,
+  ): Promise<boolean> {
+    const count = await this.prisma.documentUploadSession.count({
+      where: {
+        id: sessionId,
+        cleanupClaimToken: claimToken,
+        cleanupClaimExpiresAt: { gt: new Date() },
+      },
+    });
+    return count > 0;
+  }
+
+  async finalizeAttemptSuccess(params: {
+    attemptId: string;
+    claimToken: string;
+    newStatus: 'CLEANED' | 'FAILED' | 'ABORTED';
+  }): Promise<boolean> {
+    const res = await this.prisma.documentUploadAttempt.updateMany({
+      where: {
+        id: params.attemptId,
+        cleanupClaimToken: params.claimToken,
+      },
+      data: {
+        status: params.newStatus,
+        cleanupPending: false,
+        cleanupClaimToken: null,
+        cleanupClaimedAt: null,
+        cleanupClaimExpiresAt: null,
+        lastCleanupError: null,
+      },
+    });
+    return res.count > 0;
+  }
+
+  async recordAttemptFailure(params: {
+    attemptId: string;
+    claimToken: string;
+    errorMessage: string;
+  }): Promise<boolean> {
+    const res = await this.prisma.documentUploadAttempt.updateMany({
+      where: {
+        id: params.attemptId,
+        cleanupClaimToken: params.claimToken,
+      },
+      data: {
+        cleanupPending: true,
+        cleanupClaimToken: null,
+        cleanupClaimedAt: null,
+        cleanupClaimExpiresAt: null,
+        lastCleanupError: params.errorMessage.slice(0, 480),
+      },
+    });
+    return res.count > 0;
+  }
+
+  async finalizeSessionSuccess(params: {
+    sessionId: string;
+    claimToken: string;
+    markExpired: boolean;
+  }): Promise<boolean> {
+    const res = await this.prisma.documentUploadSession.updateMany({
+      where: {
+        id: params.sessionId,
+        cleanupClaimToken: params.claimToken,
+        documentId: null,
+      },
+      data: {
+        ...(params.markExpired
+          ? {
+              status: 'EXPIRED',
+              leaseOwnerToken: null,
+              leaseExpiresAt: null,
+            }
+          : {}),
+        cleanupPending: false,
+        cleanupClaimToken: null,
+        cleanupClaimedAt: null,
+        cleanupClaimExpiresAt: null,
+        lastCleanupError: null,
+      },
+    });
+    return res.count > 0;
+  }
+
+  async recordSessionFailure(params: {
+    sessionId: string;
+    claimToken: string;
+    markExpired: boolean;
+    errorMessage: string;
+  }): Promise<boolean> {
+    const res = await this.prisma.documentUploadSession.updateMany({
+      where: {
+        id: params.sessionId,
+        cleanupClaimToken: params.claimToken,
+      },
+      data: {
+        ...(params.markExpired
+          ? {
+              status: 'EXPIRED',
+              leaseOwnerToken: null,
+              leaseExpiresAt: null,
+            }
+          : {}),
+        cleanupPending: true,
+        cleanupClaimToken: null,
+        cleanupClaimedAt: null,
+        cleanupClaimExpiresAt: null,
+        lastCleanupError: params.errorMessage.slice(0, 480),
+      },
+    });
+    return res.count > 0;
+  }
+}

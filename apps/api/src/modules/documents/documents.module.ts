@@ -6,6 +6,14 @@ import { DocumentsController } from './documents.controller';
 import { DocumentLifecycleService } from './lifecycle/document-lifecycle.service';
 import { DocumentRetrievalService } from './retrieval/document-retrieval.service';
 import { DocumentStorageModule } from './storage/storage.module';
+import { PlatformModule } from '../platform/platform.module';
+import { UploadCleanupAuditService } from './cleanup/upload-cleanup.audit.service';
+import { UploadCleanupClaimService } from './cleanup/upload-cleanup-claim.service';
+import { UploadCleanupController } from './cleanup/upload-cleanup.controller';
+import { UploadCleanupOrchestratorService } from './cleanup/upload-cleanup-orchestrator.service';
+import { UploadCleanupProcessor } from './cleanup/upload-cleanup.processor';
+import { UploadCleanupRecoveryService } from './cleanup/upload-cleanup-recovery.service';
+import { UploadCleanupScheduler } from './cleanup/upload-cleanup.scheduler';
 import { DocumentVersionService } from './versioning/document-version.service';
 import { DocumentUploadService } from './upload/document-upload.service';
 import { DocumentsUploadController } from './upload/documents-upload.controller';
@@ -18,8 +26,12 @@ import { FileValidationService } from './validation/file-validation.service';
 import { OoxmlValidationSemaphore } from './validation/ooxml-validation-semaphore';
 
 @Module({
-  imports: [DocumentStorageModule, AuditModule],
-  controllers: [DocumentsUploadController, DocumentsController],
+  imports: [DocumentStorageModule, AuditModule, PlatformModule],
+  controllers: [
+    DocumentsUploadController,
+    DocumentsController,
+    UploadCleanupController,
+  ],
   providers: [
     DocumentAuditService,
     DocumentAccessService,
@@ -32,6 +44,12 @@ import { OoxmlValidationSemaphore } from './validation/ooxml-validation-semaphor
     StorageQuotaService,
     UploadSessionService,
     DocumentUploadService,
+    UploadCleanupAuditService,
+    UploadCleanupClaimService,
+    UploadCleanupRecoveryService,
+    UploadCleanupOrchestratorService,
+    UploadCleanupProcessor,
+    UploadCleanupScheduler,
     UploadCleanupService,
     StorageReconciliationService,
   ],
@@ -47,6 +65,9 @@ import { OoxmlValidationSemaphore } from './validation/ooxml-validation-semaphor
     StorageQuotaService,
     UploadSessionService,
     DocumentUploadService,
+    UploadCleanupOrchestratorService,
+    UploadCleanupClaimService,
+    UploadCleanupRecoveryService,
     UploadCleanupService,
     StorageReconciliationService,
   ],

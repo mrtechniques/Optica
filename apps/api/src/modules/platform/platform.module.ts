@@ -31,6 +31,13 @@ import { PlatformSupportService } from './platform-support.service';
     PlatformSupportService,
     PlatformAnalyticsService,
   ],
-  exports: [PlatformAuditService, PlatformModulesService],
+  exports: [
+    JwtModule,
+    PlatformAuthGuard,
+    PlatformRolesGuard,
+    PlatformPermissionsGuard,
+    PlatformAuditService,
+    PlatformModulesService,
+  ],
 })
 export class PlatformModule {}

@@ -52,6 +52,28 @@ const envSchema = z.object({
     .max(300000)
     .default(30000),
   QUEUE_KEY_PREFIX: z.string().trim().min(1).default('optica:bullmq'),
+  DOCUMENT_UPLOAD_CLEANUP_ENABLED: z.enum(['true', 'false']).default('false'),
+  DOCUMENT_UPLOAD_CLEANUP_SCHEDULER_ENABLED: z
+    .enum(['true', 'false'])
+    .default('false'),
+  DOCUMENT_UPLOAD_CLEANUP_BATCH_SIZE: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(500)
+    .default(100),
+  DOCUMENT_UPLOAD_CLEANUP_GRACE_PERIOD_MINUTES: z.coerce
+    .number()
+    .int()
+    .min(0)
+    .max(10080)
+    .default(15),
+  DOCUMENT_UPLOAD_CLEANUP_INTERVAL_MINUTES: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(1440)
+    .default(15),
 });
 
 export interface ValidatedEnv {
@@ -90,6 +112,11 @@ export interface ValidatedEnv {
   QUEUE_JOB_TIMEOUT_MS: number;
   QUEUE_SHUTDOWN_GRACE_MS: number;
   QUEUE_KEY_PREFIX: string;
+  DOCUMENT_UPLOAD_CLEANUP_ENABLED: boolean;
+  DOCUMENT_UPLOAD_CLEANUP_SCHEDULER_ENABLED: boolean;
+  DOCUMENT_UPLOAD_CLEANUP_BATCH_SIZE: number;
+  DOCUMENT_UPLOAD_CLEANUP_GRACE_PERIOD_MINUTES: number;
+  DOCUMENT_UPLOAD_CLEANUP_INTERVAL_MINUTES: number;
 }
 
 export function validateEnv(config: Record<string, unknown>): ValidatedEnv {
@@ -125,6 +152,26 @@ export function validateEnv(config: Record<string, unknown>): ValidatedEnv {
   ) {
     throw new Error(
       'Invalid environment configuration: REDIS_URL is required in production when QUEUE_WORKER_MODE is not disabled',
+    );
+  }
+
+  const cleanupEnabled = data.DOCUMENT_UPLOAD_CLEANUP_ENABLED === 'true';
+  const cleanupSchedulerEnabled =
+    data.DOCUMENT_UPLOAD_CLEANUP_SCHEDULER_ENABLED === 'true';
+
+  if (cleanupSchedulerEnabled && !cleanupEnabled) {
+    throw new Error(
+      'Invalid environment configuration: DOCUMENT_UPLOAD_CLEANUP_SCHEDULER_ENABLED requires DOCUMENT_UPLOAD_CLEANUP_ENABLED=true',
+    );
+  }
+
+  if (
+    data.NODE_ENV === 'production' &&
+    (cleanupEnabled || cleanupSchedulerEnabled) &&
+    (resolvedQueueMode === 'disabled' || !data.REDIS_URL)
+  ) {
+    throw new Error(
+      'Invalid environment configuration: DOCUMENT_UPLOAD_CLEANUP_ENABLED requires Redis and non-disabled QUEUE_WORKER_MODE in production',
     );
   }
 
@@ -202,5 +249,12 @@ export function validateEnv(config: Record<string, unknown>): ValidatedEnv {
     QUEUE_JOB_TIMEOUT_MS: data.QUEUE_JOB_TIMEOUT_MS,
     QUEUE_SHUTDOWN_GRACE_MS: data.QUEUE_SHUTDOWN_GRACE_MS,
     QUEUE_KEY_PREFIX: data.QUEUE_KEY_PREFIX,
+    DOCUMENT_UPLOAD_CLEANUP_ENABLED: cleanupEnabled,
+    DOCUMENT_UPLOAD_CLEANUP_SCHEDULER_ENABLED: cleanupSchedulerEnabled,
+    DOCUMENT_UPLOAD_CLEANUP_BATCH_SIZE: data.DOCUMENT_UPLOAD_CLEANUP_BATCH_SIZE,
+    DOCUMENT_UPLOAD_CLEANUP_GRACE_PERIOD_MINUTES:
+      data.DOCUMENT_UPLOAD_CLEANUP_GRACE_PERIOD_MINUTES,
+    DOCUMENT_UPLOAD_CLEANUP_INTERVAL_MINUTES:
+      data.DOCUMENT_UPLOAD_CLEANUP_INTERVAL_MINUTES,
   };
 }
