@@ -318,6 +318,9 @@ export const OPTICA_PERMISSIONS = {
   DOCUMENTS_RETENTION_MANAGE: 'documents.retention.manage',
   DOCUMENTS_AUDIT_VIEW: 'documents.audit.view',
   DOCUMENTS_STORAGE_USAGE_VIEW: 'documents.storage_usage.view',
+  DOCUMENTS_RECONCILIATION_VIEW: 'documents.reconciliation.view',
+  DOCUMENTS_RECONCILIATION_MANAGE: 'documents.reconciliation.manage',
+  DOCUMENTS_RECONCILIATION_CANCEL: 'documents.reconciliation.cancel',
 } as const;
 
 export type OpticaPermission =
@@ -2873,6 +2876,36 @@ export const PERMISSION_CATALOGUE: readonly PermissionDefinition[] = [
     scope: 'organization',
     label: 'View document storage usage',
     description: 'View organization storage consumption and quota breakdown',
+  },
+  {
+    key: OPTICA_PERMISSIONS.DOCUMENTS_RECONCILIATION_VIEW,
+    moduleKey: OPTICA_MODULE_KEYS.DOCUMENTS,
+    moduleLabel: 'Document & File Management',
+    resource: 'documents',
+    action: 'view',
+    scope: 'organization',
+    label: 'View document storage reconciliation',
+    description: 'View organization storage reconciliation reports and issues',
+  },
+  {
+    key: OPTICA_PERMISSIONS.DOCUMENTS_RECONCILIATION_MANAGE,
+    moduleKey: OPTICA_MODULE_KEYS.DOCUMENTS,
+    moduleLabel: 'Document & File Management',
+    resource: 'documents',
+    action: 'manage',
+    scope: 'organization',
+    label: 'Initiate document storage reconciliation',
+    description: 'Trigger non-destructive storage reconciliation scans',
+  },
+  {
+    key: OPTICA_PERMISSIONS.DOCUMENTS_RECONCILIATION_CANCEL,
+    moduleKey: OPTICA_MODULE_KEYS.DOCUMENTS,
+    moduleLabel: 'Document & File Management',
+    resource: 'documents',
+    action: 'cancel',
+    scope: 'organization',
+    label: 'Cancel document storage reconciliation',
+    description: 'Cancel an in-progress storage reconciliation scan',
   },
 ] as const;
 

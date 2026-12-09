@@ -44,7 +44,7 @@ export class ReconciliationController {
   @ApiOperation({
     summary: 'Run non-destructive storage reconciliation for organization',
   })
-  @RequirePermissions(OPTICA_PERMISSIONS.DOCUMENTS_AUDIT_VIEW)
+  @RequirePermissions(OPTICA_PERMISSIONS.DOCUMENTS_RECONCILIATION_MANAGE)
   async triggerReconciliation(
     @TenantContext() context: FullTenantContext,
     @CurrentUser() user: AuthenticatedUser,
@@ -77,7 +77,7 @@ export class ReconciliationController {
 
   @Get()
   @ApiOperation({ summary: 'List organization storage reconciliation reports' })
-  @RequirePermissions(OPTICA_PERMISSIONS.DOCUMENTS_AUDIT_VIEW)
+  @RequirePermissions(OPTICA_PERMISSIONS.DOCUMENTS_RECONCILIATION_VIEW)
   listReports(
     @TenantContext() context: FullTenantContext,
     @Query('page') page?: string,
@@ -92,7 +92,7 @@ export class ReconciliationController {
 
   @Get(':id')
   @ApiOperation({ summary: 'Get organization reconciliation report' })
-  @RequirePermissions(OPTICA_PERMISSIONS.DOCUMENTS_AUDIT_VIEW)
+  @RequirePermissions(OPTICA_PERMISSIONS.DOCUMENTS_RECONCILIATION_VIEW)
   getReport(
     @TenantContext() context: FullTenantContext,
     @CurrentUser() user: AuthenticatedUser,
@@ -109,7 +109,7 @@ export class ReconciliationController {
   @ApiOperation({
     summary: 'List paginated issues for a reconciliation report',
   })
-  @RequirePermissions(OPTICA_PERMISSIONS.DOCUMENTS_AUDIT_VIEW)
+  @RequirePermissions(OPTICA_PERMISSIONS.DOCUMENTS_RECONCILIATION_VIEW)
   listIssues(
     @TenantContext() context: FullTenantContext,
     @CurrentUser() user: AuthenticatedUser,
@@ -132,7 +132,7 @@ export class ReconciliationController {
 
   @Post(':id/cancel')
   @ApiOperation({ summary: 'Cancel a running reconciliation report' })
-  @RequirePermissions(OPTICA_PERMISSIONS.DOCUMENTS_AUDIT_VIEW)
+  @RequirePermissions(OPTICA_PERMISSIONS.DOCUMENTS_RECONCILIATION_CANCEL)
   cancelReport(
     @TenantContext() context: FullTenantContext,
     @CurrentUser() user: AuthenticatedUser,

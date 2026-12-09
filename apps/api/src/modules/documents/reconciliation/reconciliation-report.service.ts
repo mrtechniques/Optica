@@ -260,7 +260,6 @@ export class ReconciliationReportService {
         take: safeLimit,
         select: {
           id: true,
-          organizationId: true,
           provider: true,
           status: true,
           dryRun: true,

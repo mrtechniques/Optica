@@ -41,14 +41,14 @@ export class PlatformReconciliationController {
 
   @Get(':id')
   @ApiOperation({ summary: 'Inspect reconciliation report metadata' })
-  @RequirePlatformPermissions(PLATFORM_PERMISSIONS.HEALTH_VIEW)
+  @RequirePlatformPermissions(PLATFORM_PERMISSIONS.RECONCILIATION_VIEW)
   getReport(@Param('id', ParseUUIDPipe) id: string) {
     return this.reportService.getPlatformReport(id);
   }
 
   @Get(':id/issues')
   @ApiOperation({ summary: 'List paginated reconciliation issues' })
-  @RequirePlatformPermissions(PLATFORM_PERMISSIONS.HEALTH_VIEW)
+  @RequirePlatformPermissions(PLATFORM_PERMISSIONS.RECONCILIATION_VIEW)
   listIssues(
     @Param('id', ParseUUIDPipe) id: string,
     @Query('category') category?: StorageReconciliationIssueCategory,

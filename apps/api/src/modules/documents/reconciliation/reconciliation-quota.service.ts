@@ -5,6 +5,22 @@ import type {
   QuotaDriftSummary,
 } from './reconciliation.types';
 
+/**
+ * Quota Reconciliation Invariants (Phase 6.3.1):
+ * 1. `usedBytes` represents committed, retained physical document/version storage
+ *    (includes AVAILABLE, SCAN_NOT_CONFIGURED, PENDING_SCAN, QUARANTINED, ARCHIVED,
+ *    DELETION_PENDING, and soft-DELETED/FAILED docs that still retain DocumentVersion rows).
+ * 2. `archivedBytes` is strictly a subset of `usedBytes` (sum of retained versions for ARCHIVED docs).
+ * 3. `reservedBytes` represents ALL outstanding, uncommitted, and unreleased upload reservations
+ *    across RESERVED, UPLOADING, FAILED, CANCELLED, and EXPIRED sessions (`quotaCommitted=false`,
+ *    `quotaReleased=false`, `reservedBytes > 0`).
+ * 4. Every reservation is counted at most once.
+ * 5. Committed uploads (`quotaCommitted=true`) are excluded from `reservedBytes`.
+ * 6. Released reservations (`quotaReleased=true`) are excluded from `reservedBytes`.
+ * 7. Historical retained versions remain included in `usedBytes` without double-counting Document rows.
+ * 8. `fileCount` counts logical documents (not physical versions).
+ * 9. Reconciliation detects drift only and never mutates quota counters in Phase 6.3.1.
+ */
 @Injectable()
 export class ReconciliationQuotaService {
   constructor(private readonly prisma: PrismaService) {}
@@ -14,10 +30,10 @@ export class ReconciliationQuotaService {
   ): Promise<QuotaDriftSummary> {
     const [
       usage,
-      activeDocsCount,
+      logicalDocsCount,
       versionAgg,
       archivedVersionAgg,
-      activeSessions,
+      outstandingSessions,
     ] = await Promise.all([
       this.prisma.documentStorageUsage.findUnique({
         where: { organizationId },
@@ -25,14 +41,18 @@ export class ReconciliationQuotaService {
       this.prisma.document.count({
         where: {
           organizationId,
-          status: { notIn: ['DELETED', 'FAILED'] },
+          OR: [
+            { status: { notIn: ['UPLOADING', 'FAILED', 'DELETED'] } },
+            { status: 'DELETED', versions: { some: {} } },
+            { status: 'FAILED', versions: { some: {} } },
+          ],
         },
       }),
       this.prisma.documentVersion.aggregate({
         where: {
           document: {
             organizationId,
-            status: { notIn: ['DELETED', 'FAILED'] },
+            status: { not: 'UPLOADING' },
           },
         },
         _sum: { fileSizeBytes: true },
@@ -49,9 +69,9 @@ export class ReconciliationQuotaService {
       this.prisma.documentUploadSession.aggregate({
         where: {
           organizationId,
-          status: { in: ['RESERVED', 'UPLOADING'] },
           quotaCommitted: false,
           quotaReleased: false,
+          reservedBytes: { gt: BigInt(0) },
         },
         _sum: { reservedBytes: true },
       }),
@@ -66,9 +86,11 @@ export class ReconciliationQuotaService {
 
     const expected: QuotaCountersSnapshot = {
       usedBytes: Number(versionAgg._sum.fileSizeBytes ?? BigInt(0)),
-      reservedBytes: Number(activeSessions._sum.reservedBytes ?? BigInt(0)),
+      reservedBytes: Number(
+        outstandingSessions._sum.reservedBytes ?? BigInt(0),
+      ),
       archivedBytes: Number(archivedVersionAgg._sum.fileSizeBytes ?? BigInt(0)),
-      fileCount: activeDocsCount,
+      fileCount: logicalDocsCount,
     };
 
     const drift: QuotaCountersSnapshot = {
