@@ -575,7 +575,6 @@ export class DocumentVersionService {
     limit = 50,
     claimTtlMs = 120_000,
     ioGracePeriodMs = 60_000,
-    tombstoneRetentionMs = 24 * 60 * 60 * 1000,
   ): Promise<{
     scanned: number;
     released: number;
@@ -755,9 +754,8 @@ export class DocumentVersionService {
                 skipped += 1;
               }
             } else {
-              const retentionElapsed =
-                now.getTime() - res.createdAt.getTime() >= tombstoneRetentionMs;
-              const finalize = Boolean(res.ioCompletedAt) || retentionElapsed;
+              // Never transition UNCERTAIN_LATE_WRITE -> CLEANED on timeout; only confirmed I/O completion may finalize an absent tombstone
+              const finalize = Boolean(res.ioCompletedAt);
               const updated =
                 await this.quotaService.recordUncertainTombstoneAbsentRecheck({
                   organizationId: res.organizationId,
