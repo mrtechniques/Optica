@@ -1,9 +1,11 @@
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { createHash } from 'node:crypto';
+import { PassThrough } from 'node:stream';
 import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { PrismaService } from '../src/database/prisma.service';
+import { DocumentUploadService } from '../src/modules/documents/upload/document-upload.service';
 import { UploadCleanupService } from '../src/modules/documents/upload/upload-cleanup.service';
 import { StorageQuotaService } from '../src/modules/documents/upload/storage-quota.service';
 import { StorageReconciliationService } from '../src/modules/documents/upload/storage-reconciliation.service';
@@ -20,6 +22,7 @@ describe('Document Upload Pipeline, Validation & Quota (Module 19 Phase 4 E2E)',
   let quotaService: StorageQuotaService;
   let reconciliationService: StorageReconciliationService;
   let storageService: DocumentStorageService;
+  let uploadService: DocumentUploadService;
 
   let orgAId = '';
   let orgBId = '';
@@ -53,6 +56,7 @@ describe('Document Upload Pipeline, Validation & Quota (Module 19 Phase 4 E2E)',
     quotaService = app.get(StorageQuotaService);
     reconciliationService = app.get(StorageReconciliationService);
     storageService = app.get(DocumentStorageService);
+    uploadService = app.get(DocumentUploadService);
 
     const suffix = Date.now().toString(36);
 
@@ -546,5 +550,178 @@ describe('Document Upload Pipeline, Validation & Quota (Module 19 Phase 4 E2E)',
     });
     expect(actualRun.deletedKeys).toContain(orphanKey);
     expect(await storageService.objectExists(orphanKey)).toBe(false);
+  });
+
+  it('isolates physical storage per attempt so stale Worker A cannot delete reclaimed Worker B object (Scenario A)', async () => {
+    const sRes = await request(httpServer)
+      .post('/api/v1/documents/upload-sessions')
+      .set('Authorization', `Bearer ${tokenA}`)
+      .send({
+        title: 'Stale Worker Isolation',
+        categoryCode: 'GENERAL_DOCUMENT',
+        documentType: 'OTHER',
+        originalFileName: 'isolation.pdf',
+        declaredMimeType: 'application/pdf',
+        declaredSizeBytes: 512,
+      })
+      .expect(201);
+    const sid = (sRes.body as { id: string }).id;
+    const sess = await prisma.documentUploadSession.findUnique({
+      where: { id: sid },
+    });
+    const userAId = sess!.createdById!;
+
+    // Worker A starts streaming via PassThrough
+    const streamA = new PassThrough();
+    const uploadAPromise = uploadService.uploadToSession({
+      organizationId: orgAId,
+      branchId: sess!.branchId,
+      actorUserId: userAId,
+      sessionId: sid,
+      stream: streamA,
+    });
+    streamA.write(pdfPayload.subarray(0, 12));
+
+    // Wait briefly for Worker A's claim & attempt row to be persisted
+    let attemptAKey = '';
+    for (let i = 0; i < 20; i += 1) {
+      const a = await prisma.documentUploadAttempt.findFirst({
+        where: { uploadSessionId: sid, status: 'ACTIVE' },
+      });
+      if (a) {
+        attemptAKey = a.storageKey;
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    expect(attemptAKey).toBeTruthy();
+
+    // Expire Worker A's lease and let Worker B reclaim & complete
+    await prisma.documentUploadSession.update({
+      where: { id: sid },
+      data: { leaseExpiresAt: new Date(Date.now() - 5_000) },
+    });
+
+    const uploadB = await uploadService.uploadToSession({
+      organizationId: orgAId,
+      branchId: sess!.branchId,
+      actorUserId: userAId,
+      sessionId: sid,
+      stream: PassThrough.from([pdfPayload]),
+    });
+    expect(uploadB.documentId).toBeTruthy();
+
+    const docB = await prisma.document.findUnique({
+      where: { id: uploadB.documentId },
+    });
+    expect(docB?.storageKey).not.toBe(attemptAKey);
+    expect(await storageService.objectExists(docB!.storageKey)).toBe(true);
+
+    // Worker A finishes with an error -> must NOT delete Worker B's committed object
+    streamA.destroy(new Error('Simulated Worker A failure'));
+    await expect(uploadAPromise).rejects.toThrow();
+
+    expect(await storageService.objectExists(docB!.storageKey)).toBe(true);
+    expect(await storageService.objectExists(attemptAKey)).toBe(false);
+  });
+
+  it('aborts stream immediately when lease renewal fails and enforces single quota commit/release (Scenarios B & C)', async () => {
+    const sRes = await request(httpServer)
+      .post('/api/v1/documents/upload-sessions')
+      .set('Authorization', `Bearer ${tokenA}`)
+      .send({
+        title: 'Lease Renewal Abort',
+        categoryCode: 'GENERAL_DOCUMENT',
+        documentType: 'OTHER',
+        originalFileName: 'lease-abort.pdf',
+        declaredMimeType: 'application/pdf',
+        declaredSizeBytes: 512,
+      })
+      .expect(201);
+    const sid = (sRes.body as { id: string }).id;
+    const sess = await prisma.documentUploadSession.findUnique({
+      where: { id: sid },
+    });
+    const userAId = sess!.createdById!;
+
+    const stream = new PassThrough();
+    const uploadPromise = uploadService.uploadToSession({
+      organizationId: orgAId,
+      branchId: sess!.branchId,
+      actorUserId: userAId,
+      sessionId: sid,
+      stream,
+      leaseRenewalIntervalMs: 1,
+    });
+
+    // Wait for lease claim, then steal leaseOwnerToken in DB before sending next chunk
+    let attemptKey = '';
+    for (let i = 0; i < 20; i += 1) {
+      const a = await prisma.documentUploadAttempt.findFirst({
+        where: { uploadSessionId: sid, status: 'ACTIVE' },
+      });
+      if (a) {
+        attemptKey = a.storageKey;
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    expect(attemptKey).toBeTruthy();
+
+    await prisma.documentUploadSession.update({
+      where: { id: sid },
+      data: { leaseOwnerToken: 'stolen-by-other-worker' },
+    });
+
+    stream.write(pdfPayload);
+    await expect(uploadPromise).rejects.toThrow(/lease/i);
+    expect(await storageService.objectExists(attemptKey)).toBe(false);
+
+    // Concurrent quota commit idempotency check
+    const s2Res = await request(httpServer)
+      .post('/api/v1/documents/upload-sessions')
+      .set('Authorization', `Bearer ${tokenB}`)
+      .send({
+        title: 'Quota Double Commit Check',
+        categoryCode: 'GENERAL_DOCUMENT',
+        documentType: 'OTHER',
+        originalFileName: 'quota-commit.pdf',
+        declaredMimeType: 'application/pdf',
+        declaredSizeBytes: pdfPayload.length,
+      })
+      .expect(201);
+    const s2Id = (s2Res.body as { id: string }).id;
+
+    const up2 = await request(httpServer)
+      .post(`/api/v1/documents/upload-sessions/${s2Id}/upload`)
+      .set('Authorization', `Bearer ${tokenB}`)
+      .set('Content-Type', 'application/pdf')
+      .send(pdfPayload)
+      .expect(201);
+    expect((up2.body as { documentId: string }).documentId).toBeTruthy();
+
+    const [c1, c2] = await Promise.all([
+      quotaService.commitStorageForSession(
+        orgBId,
+        s2Id,
+        BigInt(pdfPayload.length),
+      ),
+      quotaService.commitStorageForSession(
+        orgBId,
+        s2Id,
+        BigInt(pdfPayload.length),
+      ),
+    ]);
+    // Already committed during upload -> both concurrent retries must return false
+    expect(c1).toBe(false);
+    expect(c2).toBe(false);
+
+    // Reconciliation must preserve committed doc
+    const rec = await reconciliationService.reconcileOrganizationStorage({
+      organizationId: orgBId,
+      dryRun: false,
+      gracePeriodMs: -1000,
+    });
+    expect(rec.deletedKeys).toHaveLength(0);
   });
 });

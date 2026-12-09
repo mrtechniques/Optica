@@ -424,9 +424,9 @@ export class UploadSessionService {
       );
     }
 
-    await this.quotaService.releaseReservation(
+    await this.quotaService.releaseReservationForSession(
       params.organizationId,
-      session.reservedBytes,
+      session.id,
     );
 
     let deleteFailed = false;

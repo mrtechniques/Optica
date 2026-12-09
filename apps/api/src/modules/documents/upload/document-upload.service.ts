@@ -14,12 +14,14 @@ import { PrismaService } from '../../../database/prisma.service';
 import { StorageConfigService } from '../storage/storage-config.service';
 import { StorageChecksumMismatchError } from '../storage/storage-errors';
 import { DocumentStorageService } from '../storage/storage.service';
+import { normalizeSafeFileName } from '../validation/file-type-policy';
 import { FileValidationService } from '../validation/file-validation.service';
+import { OoxmlValidationSemaphore } from '../validation/ooxml-validation-semaphore';
 import { validateZipOoxmlStream } from '../validation/zip-ooxml.validator';
 import { StorageQuotaService } from './storage-quota.service';
 
 const INSPECTION_BUFFER_BYTES = 64 * 1024;
-const UPLOAD_LEASE_TTL_MS = 2 * 60 * 1000; // 2 minutes renewable lease
+const UPLOAD_LEASE_TTL_MS = 2 * 60 * 1000;
 const LEASE_RENEWAL_INTERVAL_MS = 30 * 1000;
 
 const OOXML_DOCX =
@@ -35,6 +37,7 @@ export class DocumentUploadService {
     private readonly quotaService: StorageQuotaService,
     private readonly storageService: DocumentStorageService,
     private readonly storageConfig: StorageConfigService,
+    private readonly ooxmlSemaphore: OoxmlValidationSemaphore,
     private readonly auditService: AuditService,
   ) {}
 
@@ -65,6 +68,7 @@ export class DocumentUploadService {
     stream: Readable;
     requestId?: string;
     ipAddress?: string;
+    leaseRenewalIntervalMs?: number;
   }) {
     const session = await this.prisma.documentUploadSession.findFirst({
       where: {
@@ -101,9 +105,9 @@ export class DocumentUploadService {
         data: { status: 'EXPIRED' },
       });
       if (expiredClaim.count > 0) {
-        await this.quotaService.releaseReservation(
+        await this.quotaService.releaseReservationForSession(
           params.organizationId,
-          session.reservedBytes,
+          session.id,
         );
         await this.auditService.log({
           organizationId: params.organizationId,
@@ -119,27 +123,67 @@ export class DocumentUploadService {
       throw new BadRequestException('Upload session has expired');
     }
 
+    const { extension } = normalizeSafeFileName(
+      session.originalFileName ?? 'document.bin',
+    );
+    const attemptStorageKey = this.storageService.generateKey({
+      organizationId: params.organizationId,
+      versionNumber: 1,
+      extension,
+    });
     const leaseOwnerToken = randomUUID();
     const initialLeaseExpiry = new Date(Date.now() + UPLOAD_LEASE_TTL_MS);
 
-    // Atomic ownership claim: either RESERVED (unexpired) or stale UPLOADING (expired lease)
-    const claim = await this.prisma.documentUploadSession.updateMany({
-      where: {
-        id: session.id,
-        organizationId: params.organizationId,
-        OR: [
-          { status: 'RESERVED', expiresAt: { gt: now } },
-          { status: 'UPLOADING', leaseExpiresAt: { lte: now } },
-        ],
-      },
-      data: {
-        status: 'UPLOADING',
-        leaseOwnerToken,
-        leaseExpiresAt: initialLeaseExpiry,
-      },
+    const claimed = await this.prisma.$transaction(async (tx) => {
+      const claimRes = await tx.documentUploadSession.updateMany({
+        where: {
+          id: session.id,
+          organizationId: params.organizationId,
+          OR: [
+            { status: 'RESERVED', expiresAt: { gt: now } },
+            { status: 'UPLOADING', leaseExpiresAt: { lte: now } },
+          ],
+        },
+        data: {
+          status: 'UPLOADING',
+          leaseOwnerToken,
+          leaseExpiresAt: initialLeaseExpiry,
+          storageKey: attemptStorageKey,
+        },
+      });
+
+      if (claimRes.count === 0) {
+        return false;
+      }
+
+      // Mark any prior expired/abandoned attempt as ABORTED before recording the new attempt
+      await tx.documentUploadAttempt.updateMany({
+        where: {
+          uploadSessionId: session.id,
+          status: 'ACTIVE',
+        },
+        data: {
+          status: 'ABORTED',
+          cleanupPending: true,
+          completedAt: new Date(),
+        },
+      });
+
+      await tx.documentUploadAttempt.create({
+        data: {
+          organizationId: params.organizationId,
+          uploadSessionId: session.id,
+          leaseOwnerToken,
+          storageProvider: this.storageService.getProviderName(),
+          storageKey: attemptStorageKey,
+          status: 'ACTIVE',
+        },
+      });
+
+      return true;
     });
 
-    if (claim.count === 0) {
+    if (!claimed) {
       throw new ConflictException(
         `Upload session cannot accept upload in status ${session.status}`,
       );
@@ -170,13 +214,18 @@ export class DocumentUploadService {
     let inspectionCaptured = 0;
     let streamedBytes = 0;
     let lastLeaseRenewalMs = Date.now();
+    const renewalInterval =
+      params.leaseRenewalIntervalMs ?? LEASE_RENEWAL_INTERVAL_MS;
 
     const renewFn = () =>
-      this.renewUploadLease(
-        params.organizationId,
-        session.id,
-        leaseOwnerToken,
-      ).catch(() => false);
+      this.renewUploadLease(params.organizationId, session.id, leaseOwnerToken);
+
+    const abortController = new AbortController();
+    params.stream.once('close', () => {
+      if (!params.stream.readableEnded) {
+        abortController.abort();
+      }
+    });
 
     const guardTransform = new Transform({
       transform(chunk: Buffer | string, _encoding, callback) {
@@ -196,16 +245,40 @@ export class DocumentUploadService {
           inspectionChunks.push(slice);
           inspectionCaptured += slice.length;
         }
+
         const currentMs = Date.now();
-        if (currentMs - lastLeaseRenewalMs >= LEASE_RENEWAL_INTERVAL_MS) {
+        if (currentMs - lastLeaseRenewalMs >= renewalInterval) {
           lastLeaseRenewalMs = currentMs;
-          void renewFn();
+          renewFn()
+            .then((ok) => {
+              if (!ok) {
+                abortController.abort();
+                callback(
+                  new ConflictException(
+                    'Upload lease ownership lost during streaming',
+                  ),
+                );
+              } else {
+                callback(null, buf);
+              }
+            })
+            .catch(() => {
+              abortController.abort();
+              callback(
+                new ConflictException(
+                  'Upload lease renewal failed during streaming',
+                ),
+              );
+            });
+          return;
         }
+
         callback(null, buf);
       },
     });
 
     params.stream.on('error', (err) => {
+      abortController.abort();
       guardTransform.destroy(err);
     });
     const inspectedStream = params.stream.pipe(guardTransform);
@@ -220,7 +293,7 @@ export class DocumentUploadService {
 
     try {
       putResult = await this.storageService.putObject({
-        key: session.storageKey,
+        key: attemptStorageKey,
         body: inspectedStream,
         contentType: session.expectedMimeType,
         expectedSha256: session.expectedSha256 ?? undefined,
@@ -235,99 +308,52 @@ export class DocumentUploadService {
         policy,
       });
 
-      // Full ZIP EOCD & Central Directory validation for OOXML (DOCX / XLSX)
       if (
         session.expectedMimeType === OOXML_DOCX ||
         session.expectedMimeType === OOXML_XLSX
       ) {
         const ooxmlKind =
           session.expectedMimeType === OOXML_DOCX ? 'docx' : 'xlsx';
-        const stored = await this.storageService.getObject(session.storageKey);
-        const zipResult = await validateZipOoxmlStream(
-          stored.stream,
-          ooxmlKind,
-          maxAllowedBytes,
+        const releasePermit = await this.ooxmlSemaphore.acquire(
+          abortController.signal,
         );
-        if (!zipResult.valid) {
-          throw new BadRequestException(
-            zipResult.reason ?? 'Invalid OOXML archive structure',
+        try {
+          const stored = await this.storageService.getObject(attemptStorageKey);
+          const zipResult = await validateZipOoxmlStream(
+            stored.stream,
+            ooxmlKind,
+            maxAllowedBytes,
           );
+          if (!zipResult.valid) {
+            throw new BadRequestException(
+              zipResult.reason ?? 'Invalid OOXML archive structure',
+            );
+          }
+        } finally {
+          releasePermit();
         }
       }
     } catch (err) {
-      let deleteFailed = false;
-      try {
-        await this.storageService.deleteObject(session.storageKey);
-      } catch {
-        deleteFailed = true;
-      }
-
-      // Only release reservation if this worker still holds the lease
-      const failedClaim = await this.prisma.documentUploadSession.updateMany({
-        where: {
-          id: session.id,
-          organizationId: params.organizationId,
-          status: 'UPLOADING',
-          leaseOwnerToken,
-        },
-        data: {
-          status: 'FAILED',
-          leaseOwnerToken: null,
-          leaseExpiresAt: null,
-          cleanupPending: deleteFailed,
-        },
+      await this.compensateFailedAttempt({
+        organizationId: params.organizationId,
+        sessionId: session.id,
+        branchId: session.branchId,
+        actorUserId: params.actorUserId,
+        leaseOwnerToken,
+        attemptStorageKey,
+        requestId: params.requestId,
+        ipAddress: params.ipAddress,
+        isChecksumMismatch: err instanceof StorageChecksumMismatchError,
+        reason: err instanceof Error ? err.message : 'Upload failed',
       });
 
-      if (failedClaim.count > 0) {
-        await this.quotaService.releaseReservation(
-          params.organizationId,
-          session.reservedBytes,
-        );
-      }
-
       if (err instanceof StorageChecksumMismatchError) {
-        await this.auditService.log({
-          organizationId: params.organizationId,
-          branchId: session.branchId,
-          actorUserId: params.actorUserId,
-          action: 'DOCUMENT_INTEGRITY_FAILED',
-          entityType: 'DocumentUploadSession',
-          entityId: session.id,
-          requestId: params.requestId,
-          ipAddress: params.ipAddress,
-        });
-        await this.auditService.log({
-          organizationId: params.organizationId,
-          branchId: session.branchId,
-          actorUserId: params.actorUserId,
-          action: 'DOCUMENT_UPLOAD_FAILED',
-          entityType: 'DocumentUploadSession',
-          entityId: session.id,
-          metadata: { reason: 'CHECKSUM_MISMATCH' },
-          requestId: params.requestId,
-          ipAddress: params.ipAddress,
-        });
         throw new BadRequestException({
           code: 'CHECKSUM_MISMATCH',
           message:
             'Uploaded file SHA-256 checksum does not match expectedSha256',
         });
       }
-
-      await this.auditService.log({
-        organizationId: params.organizationId,
-        branchId: session.branchId,
-        actorUserId: params.actorUserId,
-        action: 'DOCUMENT_UPLOAD_FAILED',
-        entityType: 'DocumentUploadSession',
-        entityId: session.id,
-        metadata: {
-          reason: err instanceof Error ? err.message : 'Upload failed',
-        },
-        requestId: params.requestId,
-        ipAddress: params.ipAddress,
-      });
-
       throw err;
     }
 
@@ -342,7 +368,6 @@ export class DocumentUploadService {
 
     try {
       const document = await this.prisma.$transaction(async (tx) => {
-        // Verify this worker still owns the lease before persisting document metadata
         const ownedSession = await tx.documentUploadSession.findFirst({
           where: {
             id: session.id,
@@ -373,9 +398,9 @@ export class DocumentUploadService {
                 : 'GENERAL',
             mimeType: session.expectedMimeType,
             originalFileName: session.originalFileName ?? 'document',
-            storedFileName: path.basename(session.storageKey),
+            storedFileName: path.basename(attemptStorageKey),
             storageProvider: putResult.provider,
-            storageKey: session.storageKey,
+            storageKey: attemptStorageKey,
             fileSizeBytes: BigInt(putResult.sizeBytes),
             checksumSha256: putResult.checksumSha256,
             scanStatus,
@@ -416,7 +441,7 @@ export class DocumentUploadService {
             documentId: created.id,
             versionNumber: 1,
             storageProvider: putResult.provider,
-            storageKey: session.storageKey,
+            storageKey: attemptStorageKey,
             originalFileName: created.originalFileName,
             mimeType: created.mimeType,
             fileSizeBytes: created.fileSizeBytes,
@@ -449,14 +474,23 @@ export class DocumentUploadService {
           );
         }
 
+        await tx.documentUploadAttempt.updateMany({
+          where: { leaseOwnerToken },
+          data: {
+            status: 'SUCCEEDED',
+            cleanupPending: false,
+            completedAt: new Date(),
+          },
+        });
+
         return created;
       });
 
-      await this.quotaService.commitStorage(params.organizationId, {
-        reservedBytes: session.reservedBytes,
-        actualBytes: BigInt(putResult.sizeBytes),
-        incrementFileCount: true,
-      });
+      await this.quotaService.commitStorageForSession(
+        params.organizationId,
+        session.id,
+        BigInt(putResult.sizeBytes),
+      );
 
       await this.auditService.log({
         organizationId: params.organizationId,
@@ -499,34 +533,99 @@ export class DocumentUploadService {
         originalFileName: document.originalFileName,
       };
     } catch (err) {
-      let deleteFailed = false;
-      try {
-        await this.storageService.deleteObject(session.storageKey);
-      } catch {
-        deleteFailed = true;
-      }
-
-      const failClaim = await this.prisma.documentUploadSession.updateMany({
-        where: {
-          id: session.id,
-          organizationId: params.organizationId,
-          status: 'UPLOADING',
-          leaseOwnerToken,
-        },
-        data: {
-          status: 'FAILED',
-          leaseOwnerToken: null,
-          leaseExpiresAt: null,
-          cleanupPending: deleteFailed,
-        },
+      await this.compensateFailedAttempt({
+        organizationId: params.organizationId,
+        sessionId: session.id,
+        branchId: session.branchId,
+        actorUserId: params.actorUserId,
+        leaseOwnerToken,
+        attemptStorageKey,
+        requestId: params.requestId,
+        ipAddress: params.ipAddress,
+        isChecksumMismatch: false,
+        reason: err instanceof Error ? err.message : 'Finalization failed',
       });
-
-      if (failClaim.count > 0) {
-        await this.quotaService
-          .releaseReservation(params.organizationId, session.reservedBytes)
-          .catch(() => undefined);
-      }
       throw err;
     }
+  }
+
+  private async compensateFailedAttempt(params: {
+    organizationId: string;
+    sessionId: string;
+    branchId: string | null;
+    actorUserId: string;
+    leaseOwnerToken: string;
+    attemptStorageKey: string;
+    requestId?: string;
+    ipAddress?: string;
+    isChecksumMismatch: boolean;
+    reason: string;
+  }): Promise<void> {
+    // Only delete THIS attempt's isolated storageKey, never any newer attempt's key!
+    let deleteFailed = false;
+    try {
+      await this.storageService.deleteObject(params.attemptStorageKey);
+    } catch {
+      deleteFailed = true;
+    }
+
+    await this.prisma.documentUploadAttempt
+      .updateMany({
+        where: { leaseOwnerToken: params.leaseOwnerToken },
+        data: {
+          status: 'FAILED',
+          cleanupPending: deleteFailed,
+          completedAt: new Date(),
+        },
+      })
+      .catch(() => undefined);
+
+    const failClaim = await this.prisma.documentUploadSession.updateMany({
+      where: {
+        id: params.sessionId,
+        organizationId: params.organizationId,
+        status: 'UPLOADING',
+        leaseOwnerToken: params.leaseOwnerToken,
+      },
+      data: {
+        status: 'FAILED',
+        leaseOwnerToken: null,
+        leaseExpiresAt: null,
+        cleanupPending: deleteFailed,
+      },
+    });
+
+    if (failClaim.count > 0) {
+      await this.quotaService
+        .releaseReservationForSession(params.organizationId, params.sessionId)
+        .catch(() => undefined);
+    }
+
+    if (params.isChecksumMismatch) {
+      await this.auditService.log({
+        organizationId: params.organizationId,
+        branchId: params.branchId,
+        actorUserId: params.actorUserId,
+        action: 'DOCUMENT_INTEGRITY_FAILED',
+        entityType: 'DocumentUploadSession',
+        entityId: params.sessionId,
+        requestId: params.requestId,
+        ipAddress: params.ipAddress,
+      });
+    }
+
+    await this.auditService.log({
+      organizationId: params.organizationId,
+      branchId: params.branchId,
+      actorUserId: params.actorUserId,
+      action: 'DOCUMENT_UPLOAD_FAILED',
+      entityType: 'DocumentUploadSession',
+      entityId: params.sessionId,
+      metadata: {
+        reason: params.isChecksumMismatch ? 'CHECKSUM_MISMATCH' : params.reason,
+      },
+      requestId: params.requestId,
+      ipAddress: params.ipAddress,
+    });
   }
 }

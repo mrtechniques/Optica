@@ -35,9 +35,6 @@ export class UploadCleanupService {
       ? { organizationId: params.organizationId }
       : {};
 
-    // 1. Expired RESERVED sessions
-    // 2. Stale UPLOADING sessions whose active lease has expired (never touch active leases!)
-    // 3. FAILED/CANCELLED/EXPIRED sessions with cleanupPending = true and documentId = null
     const sessions = await this.prisma.documentUploadSession.findMany({
       where: {
         ...orgFilter,
@@ -54,12 +51,21 @@ export class UploadCleanupService {
       take: 200,
     });
 
+    const pendingAttempts = await this.prisma.documentUploadAttempt.findMany({
+      where: {
+        ...orgFilter,
+        cleanupPending: true,
+        status: { in: ['FAILED', 'ABORTED'] },
+      },
+      take: 200,
+    });
+
     if (params?.dryRun) {
       const total = sessions
         .filter((s) => s.status === 'RESERVED' || s.status === 'UPLOADING')
         .reduce((acc, s) => acc + Number(s.reservedBytes), 0);
       return {
-        eligibleCount: sessions.length,
+        eligibleCount: sessions.length + pendingAttempts.length,
         cleanedCount: 0,
         pendingRetryCount: 0,
         releasedBytes: total,
@@ -69,6 +75,27 @@ export class UploadCleanupService {
     let cleanedCount = 0;
     let pendingRetryCount = 0;
     let releasedBytes = 0;
+
+    for (const attempt of pendingAttempts) {
+      const referenced = await this.isStorageKeyReferenced(attempt.storageKey);
+      if (referenced) {
+        await this.prisma.documentUploadAttempt.update({
+          where: { id: attempt.id },
+          data: { cleanupPending: false },
+        });
+        continue;
+      }
+      try {
+        await this.storageService.deleteObject(attempt.storageKey);
+        await this.prisma.documentUploadAttempt.update({
+          where: { id: attempt.id },
+          data: { status: 'CLEANED', cleanupPending: false },
+        });
+        cleanedCount += 1;
+      } catch {
+        pendingRetryCount += 1;
+      }
+    }
 
     for (const session of sessions) {
       const isPendingRetryOnly =
@@ -136,9 +163,9 @@ export class UploadCleanupService {
         pendingRetryCount += 1;
       }
 
-      await this.quotaService.releaseReservation(
+      const released = await this.quotaService.releaseReservationForSession(
         session.organizationId,
-        session.reservedBytes,
+        session.id,
       );
 
       await this.auditService.log({
@@ -149,17 +176,19 @@ export class UploadCleanupService {
         entityType: 'DocumentUploadSession',
         entityId: session.id,
         metadata: {
-          releasedBytes: Number(session.reservedBytes),
+          releasedBytes: released ? Number(session.reservedBytes) : 0,
           cleanupPending: deleteFailed,
         },
       });
 
       cleanedCount += 1;
-      releasedBytes += Number(session.reservedBytes);
+      if (released) {
+        releasedBytes += Number(session.reservedBytes);
+      }
     }
 
     return {
-      eligibleCount: sessions.length,
+      eligibleCount: sessions.length + pendingAttempts.length,
       cleanedCount,
       pendingRetryCount,
       releasedBytes,

@@ -1,3 +1,4 @@
+import { HttpException } from '@nestjs/common';
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
 import * as fs from 'node:fs/promises';
@@ -132,6 +133,7 @@ export class LocalStorageProvider implements IStorageProvider {
 
   private mapFsError(err: unknown, key: string): StorageError {
     if (err instanceof StorageError) return err;
+    if (err instanceof HttpException) throw err;
     const code = (err as NodeJS.ErrnoException)?.code;
     if (code === 'ENOENT') {
       return new StorageObjectNotFoundError(key, err);

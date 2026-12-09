@@ -153,6 +153,109 @@ export class StorageQuotaService {
     return { quota, reservedBytes: requestedBytes };
   }
 
+  async commitStorageForSession(
+    organizationId: string,
+    sessionId: string,
+    actualBytes: bigint,
+  ): Promise<boolean> {
+    const updatedUsedBytes = await this.prisma.$transaction(async (tx) => {
+      const claimed = await tx.documentUploadSession.updateMany({
+        where: {
+          id: sessionId,
+          organizationId,
+          status: 'COMPLETED',
+          quotaCommitted: false,
+          quotaReleased: false,
+        },
+        data: { quotaCommitted: true },
+      });
+
+      if (claimed.count === 0) {
+        return null;
+      }
+
+      const session = await tx.documentUploadSession.findUnique({
+        where: { id: sessionId },
+        select: { reservedBytes: true },
+      });
+      if (!session) return null;
+
+      const usage = await this.ensureAndLockUsageRow(tx, organizationId);
+      const releaseAmt =
+        usage.reservedBytes >= session.reservedBytes
+          ? session.reservedBytes
+          : usage.reservedBytes;
+
+      const newReserved = usage.reservedBytes - releaseAmt;
+      const newUsed = usage.usedBytes + actualBytes;
+
+      await tx.documentStorageUsage.update({
+        where: { organizationId },
+        data: {
+          reservedBytes: newReserved,
+          usedBytes: newUsed,
+          fileCount: usage.fileCount + 1,
+        },
+      });
+
+      return newUsed;
+    });
+
+    if (updatedUsedBytes === null) {
+      return false;
+    }
+
+    await this.syncSubscriptionSnapshot(organizationId, updatedUsedBytes);
+    return true;
+  }
+
+  async releaseReservationForSession(
+    organizationId: string,
+    sessionId: string,
+  ): Promise<boolean> {
+    return this.prisma.$transaction(async (tx) => {
+      const claimed = await tx.documentUploadSession.updateMany({
+        where: {
+          id: sessionId,
+          organizationId,
+          status: {
+            in: ['RESERVED', 'UPLOADING', 'FAILED', 'CANCELLED', 'EXPIRED'],
+          },
+          quotaCommitted: false,
+          quotaReleased: false,
+        },
+        data: { quotaReleased: true },
+      });
+
+      if (claimed.count === 0) {
+        return false;
+      }
+
+      const session = await tx.documentUploadSession.findUnique({
+        where: { id: sessionId },
+        select: { reservedBytes: true },
+      });
+      if (!session || session.reservedBytes <= BigInt(0)) {
+        return true;
+      }
+
+      const usage = await this.ensureAndLockUsageRow(tx, organizationId);
+      const releaseAmt =
+        usage.reservedBytes >= session.reservedBytes
+          ? session.reservedBytes
+          : usage.reservedBytes;
+
+      await tx.documentStorageUsage.update({
+        where: { organizationId },
+        data: {
+          reservedBytes: usage.reservedBytes - releaseAmt,
+        },
+      });
+
+      return true;
+    });
+  }
+
   async commitStorage(
     organizationId: string,
     params: {

@@ -72,3 +72,20 @@
 ### Idempotency & Checksum Error Semantics
 - `UploadSessionService.computeRequestHash` hashes all normalized DTO fields (`organizationId`, `branchId`, `visibility`, `description`, and all 12 target entity IDs) deterministically and handles concurrent `P2002` conflicts safely.
 - Client `StorageChecksumMismatchError` maps to HTTP `400 Bad Request` (`code: 'CHECKSUM_MISMATCH'`) without exposing storage keys or filesystem paths.
+
+## Phase 4.2 — Concurrency, Storage Isolation & Reliability Fixes
+
+### Migration (`0022_module19_upload_attempt_isolation`)
+- Added `document_upload_attempts` (`DocumentUploadAttempt`) with unique `lease_owner_token` and `storage_key`, plus `quota_committed` and `quota_released` flags on `document_upload_sessions`.
+
+### Physical Storage Attempt Isolation & Lease Abort
+- Every `uploadToSession` attempt generates a unique `attemptStorageKey` and `DocumentUploadAttempt` record; stale worker compensation deletes only its own `attemptStorageKey`, preventing deletion or overwrite of reclaimed attempts.
+- Failed `renewUploadLease` calls during streaming immediately abort the `Transform` stream and prevent finalization.
+
+### Snapshot-Consistent Reconciliation & Quota Guards
+- `StorageReconciliationService.loadConsistentReferences` runs inside `Prisma.TransactionIsolationLevel.RepeatableRead` and performs a final point-in-time check (`isKeyReferencedPointInTime`) before deleting any object.
+- `StorageQuotaService.commitStorageForSession` and `releaseReservationForSession` enforce single-commit and single-release semantics atomically at the database level via `quotaCommitted` / `quotaReleased`.
+
+### Bounded OOXML Validation Concurrency & Memory Analysis
+- `OoxmlValidationSemaphore` limits concurrent 25 MiB OOXML validations per process (`maxConcurrent: 4`, `maxQueueSize: 16`, `queueTimeoutMs: 10,000 ms`, `AbortSignal` support).
+- **Per-Process Peak Memory**: `4` concurrent × `25 MiB` = `100 MiB` raw buffers (~`120–130 MiB` with V8/stream overhead); across `N` API replicas, total peak memory is `N × ~125 MiB`. (This semaphore is per-process, not globally distributed.)

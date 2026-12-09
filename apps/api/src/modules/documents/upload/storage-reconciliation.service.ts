@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { AuditService } from '../../../core/audit/audit.service';
 import { PrismaService } from '../../../database/prisma.service';
 import { StorageKeyService } from '../storage/storage-key.service';
@@ -25,13 +26,83 @@ export class StorageReconciliationService {
     private readonly auditService: AuditService,
   ) {}
 
+  private async loadConsistentReferences(
+    organizationId: string,
+  ): Promise<Set<string>> {
+    return this.prisma.$transaction(
+      async (tx) => {
+        const [docs, versions, activeSessions, activeAttempts] =
+          await Promise.all([
+            tx.document.findMany({
+              where: { organizationId },
+              select: { storageKey: true },
+            }),
+            tx.documentVersion.findMany({
+              where: { document: { organizationId } },
+              select: { storageKey: true },
+            }),
+            tx.documentUploadSession.findMany({
+              where: {
+                organizationId,
+                status: { in: ['RESERVED', 'UPLOADING'] },
+              },
+              select: { storageKey: true },
+            }),
+            tx.documentUploadAttempt.findMany({
+              where: {
+                organizationId,
+                status: 'ACTIVE',
+              },
+              select: { storageKey: true },
+            }),
+          ]);
+
+        return new Set<string>([
+          ...docs.map((d) => d.storageKey),
+          ...versions.map((v) => v.storageKey),
+          ...activeSessions.map((s) => s.storageKey),
+          ...activeAttempts.map((a) => a.storageKey),
+        ]);
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+    );
+  }
+
+  private async isKeyReferencedPointInTime(
+    organizationId: string,
+    storageKey: string,
+  ): Promise<boolean> {
+    const [docCount, versionCount, sessionCount, attemptCount] =
+      await Promise.all([
+        this.prisma.document.count({ where: { organizationId, storageKey } }),
+        this.prisma.documentVersion.count({
+          where: { storageKey, document: { organizationId } },
+        }),
+        this.prisma.documentUploadSession.count({
+          where: {
+            organizationId,
+            storageKey,
+            status: { in: ['RESERVED', 'UPLOADING', 'COMPLETED'] },
+          },
+        }),
+        this.prisma.documentUploadAttempt.count({
+          where: {
+            organizationId,
+            storageKey,
+            status: { in: ['ACTIVE', 'SUCCEEDED'] },
+          },
+        }),
+      ]);
+    return docCount + versionCount + sessionCount + attemptCount > 0;
+  }
+
   async reconcileOrganizationStorage(params: {
     organizationId: string;
     dryRun?: boolean;
     gracePeriodMs?: number;
     actorUserId?: string;
   }): Promise<OrphanReconciliationResult> {
-    const dryRun = params.dryRun ?? true; // Safety default: dry-run
+    const dryRun = params.dryRun ?? true;
     const graceMs = params.gracePeriodMs ?? DEFAULT_GRACE_PERIOD_MS;
     const cutoff = new Date(Date.now() - graceMs);
 
@@ -39,29 +110,9 @@ export class StorageReconciliationService {
       `${params.organizationId}/`,
     );
 
-    const [docs, versions, activeSessions] = await Promise.all([
-      this.prisma.document.findMany({
-        where: { organizationId: params.organizationId },
-        select: { storageKey: true },
-      }),
-      this.prisma.documentVersion.findMany({
-        where: { document: { organizationId: params.organizationId } },
-        select: { storageKey: true },
-      }),
-      this.prisma.documentUploadSession.findMany({
-        where: {
-          organizationId: params.organizationId,
-          status: { in: ['RESERVED', 'UPLOADING'] },
-        },
-        select: { storageKey: true },
-      }),
-    ]);
-
-    const referencedKeys = new Set<string>([
-      ...docs.map((d) => d.storageKey),
-      ...versions.map((v) => v.storageKey),
-      ...activeSessions.map((s) => s.storageKey),
-    ]);
+    const referencedKeys = await this.loadConsistentReferences(
+      params.organizationId,
+    );
 
     const orphanKeys: string[] = [];
     const deletedKeys: string[] = [];
@@ -69,7 +120,6 @@ export class StorageReconciliationService {
     let preservedWithinGraceCount = 0;
 
     for (const obj of listed) {
-      // Never delete objects belonging to another organization
       this.keyService.assertKeyBelongsToOrganization(
         params.organizationId,
         obj.key,
@@ -81,6 +131,15 @@ export class StorageReconciliationService {
 
       if (obj.lastModified && obj.lastModified > cutoff) {
         preservedWithinGraceCount += 1;
+        continue;
+      }
+
+      // Final point-in-time check prevents deleting an object committed after RepeatableRead snapshot
+      const committedAfterSnapshot = await this.isKeyReferencedPointInTime(
+        params.organizationId,
+        obj.key,
+      );
+      if (committedAfterSnapshot) {
         continue;
       }
 

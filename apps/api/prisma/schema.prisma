@@ -977,6 +977,7 @@ model Organization {
   documentShares            DocumentShare[]
   documentAccessLogs        DocumentAccessLog[]
   documentUploadSessions    DocumentUploadSession[]
+  documentUploadAttempts    DocumentUploadAttempt[]
   documentStorageUsage      DocumentStorageUsage?
 
   @@index([status])
@@ -6253,22 +6254,45 @@ model DocumentUploadSession {
   leaseOwnerToken  String?                     @map("lease_owner_token") @db.VarChar(80)
   leaseExpiresAt   DateTime?                   @map("lease_expires_at") @db.Timestamptz(6)
   cleanupPending   Boolean                     @default(false) @map("cleanup_pending")
+  quotaCommitted   Boolean                     @default(false) @map("quota_committed")
+  quotaReleased    Boolean                     @default(false) @map("quota_released")
   status           DocumentUploadSessionStatus @default(RESERVED)
   expiresAt        DateTime                    @map("expires_at") @db.Timestamptz(6)
   completedAt      DateTime?                   @map("completed_at") @db.Timestamptz(6)
   createdById      String?                     @map("created_by_id") @db.Uuid
   createdAt        DateTime                    @default(now()) @map("created_at") @db.Timestamptz(6)
 
-  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  branch       Branch?      @relation(fields: [branchId], references: [id], onDelete: SetNull)
-  document     Document?    @relation(fields: [documentId], references: [id], onDelete: SetNull)
-  createdBy    User?        @relation("DocumentUploadSessionCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  organization Organization            @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  branch       Branch?                 @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  document     Document?               @relation(fields: [documentId], references: [id], onDelete: SetNull)
+  createdBy    User?                   @relation("DocumentUploadSessionCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  attempts     DocumentUploadAttempt[]
 
   @@unique([organizationId, idempotencyKey])
   @@index([organizationId, status, expiresAt])
   @@index([status, leaseExpiresAt])
   @@index([organizationId, cleanupPending])
   @@map("document_upload_sessions")
+}
+
+model DocumentUploadAttempt {
+  id              String    @id @default(uuid()) @db.Uuid
+  organizationId  String    @map("organization_id") @db.Uuid
+  uploadSessionId String    @map("upload_session_id") @db.Uuid
+  leaseOwnerToken String    @unique @map("lease_owner_token") @db.VarChar(80)
+  storageProvider String    @map("storage_provider") @db.VarChar(40)
+  storageKey      String    @unique @map("storage_key") @db.VarChar(500)
+  status          String    @default("ACTIVE") @db.VarChar(30)
+  cleanupPending  Boolean   @default(false) @map("cleanup_pending")
+  startedAt       DateTime  @default(now()) @map("started_at") @db.Timestamptz(6)
+  completedAt     DateTime? @map("completed_at") @db.Timestamptz(6)
+
+  organization  Organization          @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  uploadSession DocumentUploadSession @relation(fields: [uploadSessionId], references: [id], onDelete: Cascade)
+
+  @@index([uploadSessionId, status])
+  @@index([organizationId, cleanupPending])
+  @@map("document_upload_attempts")
 }
 
 model DocumentStorageUsage {

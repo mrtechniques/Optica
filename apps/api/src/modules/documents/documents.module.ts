@@ -9,6 +9,7 @@ import { UploadCleanupService } from './upload/upload-cleanup.service';
 import { UploadSessionService } from './upload/upload-session.service';
 import { FileSignatureInspector } from './validation/file-signature.inspector';
 import { FileValidationService } from './validation/file-validation.service';
+import { OoxmlValidationSemaphore } from './validation/ooxml-validation-semaphore';
 
 @Module({
   imports: [DocumentStorageModule, AuditModule],
@@ -16,6 +17,7 @@ import { FileValidationService } from './validation/file-validation.service';
   providers: [
     FileSignatureInspector,
     FileValidationService,
+    OoxmlValidationSemaphore,
     StorageQuotaService,
     UploadSessionService,
     DocumentUploadService,
@@ -25,6 +27,7 @@ import { FileValidationService } from './validation/file-validation.service';
   exports: [
     DocumentStorageModule,
     FileValidationService,
+    OoxmlValidationSemaphore,
     StorageQuotaService,
     UploadSessionService,
     DocumentUploadService,
