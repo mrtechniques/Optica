@@ -25,6 +25,16 @@ const envSchema = z.object({
   GOOGLE_CLIENT_SECRET: z.string().trim().optional(),
   GOOGLE_REDIRECT_URI: z.string().trim().optional(),
   APP_WEB_URL: z.string().trim().default('http://localhost:3000'),
+  DOCUMENT_STORAGE_PROVIDER: z.enum(['local', 's3']).default('local'),
+  DOCUMENT_LOCAL_STORAGE_ROOT: z.string().trim().optional(),
+  DOCUMENT_S3_ENDPOINT: z.string().trim().optional(),
+  DOCUMENT_S3_REGION: z.string().trim().optional(),
+  DOCUMENT_S3_BUCKET: z.string().trim().optional(),
+  DOCUMENT_S3_ACCESS_KEY_ID: z.string().trim().optional(),
+  DOCUMENT_S3_SECRET_ACCESS_KEY: z.string().trim().optional(),
+  DOCUMENT_S3_FORCE_PATH_STYLE: z.enum(['true', 'false']).default('false'),
+  DOCUMENT_S3_SERVER_SIDE_ENCRYPTION: z.string().trim().optional(),
+  DOCUMENT_SCANNER_PROVIDER: z.enum(['disabled', 'clamav']).default('disabled'),
 });
 
 export interface ValidatedEnv {
@@ -48,6 +58,16 @@ export interface ValidatedEnv {
   GOOGLE_CLIENT_SECRET?: string;
   GOOGLE_REDIRECT_URI?: string;
   APP_WEB_URL: string;
+  DOCUMENT_STORAGE_PROVIDER: 'local' | 's3';
+  DOCUMENT_LOCAL_STORAGE_ROOT?: string;
+  DOCUMENT_S3_ENDPOINT?: string;
+  DOCUMENT_S3_REGION?: string;
+  DOCUMENT_S3_BUCKET?: string;
+  DOCUMENT_S3_ACCESS_KEY_ID?: string;
+  DOCUMENT_S3_SECRET_ACCESS_KEY?: string;
+  DOCUMENT_S3_FORCE_PATH_STYLE: boolean;
+  DOCUMENT_S3_SERVER_SIDE_ENCRYPTION?: string;
+  DOCUMENT_SCANNER_PROVIDER: 'disabled' | 'clamav';
 }
 
 export function validateEnv(config: Record<string, unknown>): ValidatedEnv {
@@ -94,6 +114,19 @@ export function validateEnv(config: Record<string, unknown>): ValidatedEnv {
     );
   }
 
+  if (data.DOCUMENT_STORAGE_PROVIDER === 's3') {
+    if (
+      !data.DOCUMENT_S3_REGION ||
+      !data.DOCUMENT_S3_BUCKET ||
+      !data.DOCUMENT_S3_ACCESS_KEY_ID ||
+      !data.DOCUMENT_S3_SECRET_ACCESS_KEY
+    ) {
+      throw new Error(
+        'Invalid environment configuration: DOCUMENT_S3_REGION, DOCUMENT_S3_BUCKET, DOCUMENT_S3_ACCESS_KEY_ID, and DOCUMENT_S3_SECRET_ACCESS_KEY are required when DOCUMENT_STORAGE_PROVIDER=s3',
+      );
+    }
+  }
+
   return {
     NODE_ENV: data.NODE_ENV,
     APP_NAME: data.APP_NAME,
@@ -117,5 +150,17 @@ export function validateEnv(config: Record<string, unknown>): ValidatedEnv {
     GOOGLE_CLIENT_SECRET: data.GOOGLE_CLIENT_SECRET || undefined,
     GOOGLE_REDIRECT_URI: data.GOOGLE_REDIRECT_URI || undefined,
     APP_WEB_URL: data.APP_WEB_URL,
+    DOCUMENT_STORAGE_PROVIDER: data.DOCUMENT_STORAGE_PROVIDER,
+    DOCUMENT_LOCAL_STORAGE_ROOT: data.DOCUMENT_LOCAL_STORAGE_ROOT || undefined,
+    DOCUMENT_S3_ENDPOINT: data.DOCUMENT_S3_ENDPOINT || undefined,
+    DOCUMENT_S3_REGION: data.DOCUMENT_S3_REGION || undefined,
+    DOCUMENT_S3_BUCKET: data.DOCUMENT_S3_BUCKET || undefined,
+    DOCUMENT_S3_ACCESS_KEY_ID: data.DOCUMENT_S3_ACCESS_KEY_ID || undefined,
+    DOCUMENT_S3_SECRET_ACCESS_KEY:
+      data.DOCUMENT_S3_SECRET_ACCESS_KEY || undefined,
+    DOCUMENT_S3_FORCE_PATH_STYLE: data.DOCUMENT_S3_FORCE_PATH_STYLE === 'true',
+    DOCUMENT_S3_SERVER_SIDE_ENCRYPTION:
+      data.DOCUMENT_S3_SERVER_SIDE_ENCRYPTION || undefined,
+    DOCUMENT_SCANNER_PROVIDER: data.DOCUMENT_SCANNER_PROVIDER,
   };
 }
