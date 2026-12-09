@@ -8,6 +8,8 @@ import type {
   GetObjectResult,
   HeadObjectResult,
   ListedStorageObject,
+  ListObjectsPageOptions,
+  ListObjectsPageResult,
   PutObjectInput,
   PutObjectResult,
   StorageHealthResult,
@@ -69,6 +71,13 @@ export class DocumentStorageService {
 
   listObjects(prefix: string): Promise<ListedStorageObject[]> {
     return this.provider.listObjects(prefix);
+  }
+
+  listObjectsPage(
+    prefix: string,
+    options?: ListObjectsPageOptions,
+  ): Promise<ListObjectsPageResult> {
+    return this.provider.listObjectsPage(prefix, options);
   }
 
   checkHealth(): Promise<StorageHealthResult> {

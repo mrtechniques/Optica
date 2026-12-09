@@ -74,6 +74,36 @@ const envSchema = z.object({
     .min(1)
     .max(1440)
     .default(15),
+  DOCUMENT_STORAGE_RECONCILIATION_ENABLED: z
+    .enum(['true', 'false'])
+    .default('false'),
+  DOCUMENT_STORAGE_RECONCILIATION_SCHEDULER_ENABLED: z
+    .enum(['true', 'false'])
+    .default('false'),
+  DOCUMENT_STORAGE_RECONCILIATION_INTERVAL_MINUTES: z.coerce
+    .number()
+    .int()
+    .min(5)
+    .max(43200)
+    .default(1440),
+  DOCUMENT_STORAGE_ORPHAN_GRACE_HOURS: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(720)
+    .default(24),
+  DOCUMENT_STORAGE_RECONCILIATION_BATCH_SIZE: z.coerce
+    .number()
+    .int()
+    .min(10)
+    .max(1000)
+    .default(200),
+  DOCUMENT_STORAGE_RECONCILIATION_CONCURRENCY: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(16)
+    .default(4),
 });
 
 export interface ValidatedEnv {
@@ -117,6 +147,12 @@ export interface ValidatedEnv {
   DOCUMENT_UPLOAD_CLEANUP_BATCH_SIZE: number;
   DOCUMENT_UPLOAD_CLEANUP_GRACE_PERIOD_MINUTES: number;
   DOCUMENT_UPLOAD_CLEANUP_INTERVAL_MINUTES: number;
+  DOCUMENT_STORAGE_RECONCILIATION_ENABLED: boolean;
+  DOCUMENT_STORAGE_RECONCILIATION_SCHEDULER_ENABLED: boolean;
+  DOCUMENT_STORAGE_RECONCILIATION_INTERVAL_MINUTES: number;
+  DOCUMENT_STORAGE_ORPHAN_GRACE_HOURS: number;
+  DOCUMENT_STORAGE_RECONCILIATION_BATCH_SIZE: number;
+  DOCUMENT_STORAGE_RECONCILIATION_CONCURRENCY: number;
 }
 
 export function validateEnv(config: Record<string, unknown>): ValidatedEnv {
@@ -172,6 +208,27 @@ export function validateEnv(config: Record<string, unknown>): ValidatedEnv {
   ) {
     throw new Error(
       'Invalid environment configuration: DOCUMENT_UPLOAD_CLEANUP_ENABLED requires Redis and non-disabled QUEUE_WORKER_MODE in production',
+    );
+  }
+
+  const reconciliationEnabled =
+    data.DOCUMENT_STORAGE_RECONCILIATION_ENABLED === 'true';
+  const reconciliationSchedulerEnabled =
+    data.DOCUMENT_STORAGE_RECONCILIATION_SCHEDULER_ENABLED === 'true';
+
+  if (reconciliationSchedulerEnabled && !reconciliationEnabled) {
+    throw new Error(
+      'Invalid environment configuration: DOCUMENT_STORAGE_RECONCILIATION_SCHEDULER_ENABLED requires DOCUMENT_STORAGE_RECONCILIATION_ENABLED=true',
+    );
+  }
+
+  if (
+    data.NODE_ENV === 'production' &&
+    (reconciliationEnabled || reconciliationSchedulerEnabled) &&
+    (resolvedQueueMode === 'disabled' || !data.REDIS_URL)
+  ) {
+    throw new Error(
+      'Invalid environment configuration: DOCUMENT_STORAGE_RECONCILIATION_ENABLED requires Redis and non-disabled QUEUE_WORKER_MODE in production',
     );
   }
 
@@ -256,5 +313,16 @@ export function validateEnv(config: Record<string, unknown>): ValidatedEnv {
       data.DOCUMENT_UPLOAD_CLEANUP_GRACE_PERIOD_MINUTES,
     DOCUMENT_UPLOAD_CLEANUP_INTERVAL_MINUTES:
       data.DOCUMENT_UPLOAD_CLEANUP_INTERVAL_MINUTES,
+    DOCUMENT_STORAGE_RECONCILIATION_ENABLED: reconciliationEnabled,
+    DOCUMENT_STORAGE_RECONCILIATION_SCHEDULER_ENABLED:
+      reconciliationSchedulerEnabled,
+    DOCUMENT_STORAGE_RECONCILIATION_INTERVAL_MINUTES:
+      data.DOCUMENT_STORAGE_RECONCILIATION_INTERVAL_MINUTES,
+    DOCUMENT_STORAGE_ORPHAN_GRACE_HOURS:
+      data.DOCUMENT_STORAGE_ORPHAN_GRACE_HOURS,
+    DOCUMENT_STORAGE_RECONCILIATION_BATCH_SIZE:
+      data.DOCUMENT_STORAGE_RECONCILIATION_BATCH_SIZE,
+    DOCUMENT_STORAGE_RECONCILIATION_CONCURRENCY:
+      data.DOCUMENT_STORAGE_RECONCILIATION_CONCURRENCY,
   };
 }

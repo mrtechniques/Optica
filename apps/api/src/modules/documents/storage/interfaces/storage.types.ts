@@ -63,6 +63,17 @@ export interface ListedStorageObject {
   lastModified?: Date;
 }
 
+export interface ListObjectsPageOptions {
+  cursor?: string;
+  limit?: number;
+}
+
+export interface ListObjectsPageResult {
+  items: ListedStorageObject[];
+  nextCursor?: string;
+  isTruncated: boolean;
+}
+
 export interface MalwareScanOutcome {
   scanStatus:
     'PENDING' | 'CLEAN' | 'INFECTED' | 'FAILED' | 'SCAN_NOT_CONFIGURED';

@@ -11,6 +11,8 @@ import type {
   GetObjectResult,
   HeadObjectResult,
   ListedStorageObject,
+  ListObjectsPageOptions,
+  ListObjectsPageResult,
   PutObjectInput,
   PutObjectResult,
   StorageHealthResult,
@@ -387,6 +389,28 @@ export class LocalStorageProvider implements IStorageProvider {
 
     await walk(startDir);
     return results;
+  }
+
+  async listObjectsPage(
+    prefix: string,
+    options?: ListObjectsPageOptions,
+  ): Promise<ListObjectsPageResult> {
+    const all = await this.listObjects(prefix);
+    all.sort((a, b) => a.key.localeCompare(b.key));
+    const limit = Math.min(1000, Math.max(1, options?.limit ?? 200));
+    const startIdx = options?.cursor
+      ? all.findIndex((item) => item.key > options.cursor!)
+      : 0;
+    if (startIdx < 0) {
+      return { items: [], isTruncated: false };
+    }
+    const items = all.slice(startIdx, startIdx + limit);
+    const hasMore = startIdx + limit < all.length;
+    return {
+      items,
+      nextCursor: hasMore ? items[items.length - 1]?.key : undefined,
+      isTruncated: hasMore,
+    };
   }
 
   async healthCheck(): Promise<StorageHealthResult> {

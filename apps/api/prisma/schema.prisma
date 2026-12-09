@@ -979,6 +979,8 @@ model Organization {
   documentUploadSessions    DocumentUploadSession[]
   documentUploadAttempts    DocumentUploadAttempt[]
   documentStorageUsage      DocumentStorageUsage?
+  reconciliationReports     StorageReconciliationReport[]
+  reconciliationIssues      StorageReconciliationIssue[]
 
   @@index([status])
   @@map("organizations")
@@ -6323,4 +6325,84 @@ model DocumentStorageUsage {
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
 
   @@map("document_storage_usages")
+}
+
+enum StorageReconciliationStatus {
+  RUNNING
+  COMPLETED
+  PARTIAL
+  FAILED
+  CANCELLED
+}
+
+enum StorageReconciliationIssueCategory {
+  ORPHANED_OBJECT
+  MISSING_OBJECT
+  CHECKSUM_MISMATCH
+  DUPLICATE_REFERENCE
+  METADATA_MISMATCH
+  UNVERIFIED_OBJECT
+}
+
+enum StorageReconciliationSeverity {
+  INFO
+  WARNING
+  HIGH
+  CRITICAL
+}
+
+model StorageReconciliationReport {
+  id                      String                       @id @default(uuid()) @db.Uuid
+  organizationId          String?                      @map("organization_id") @db.Uuid
+  provider                String                       @db.VarChar(40)
+  status                  StorageReconciliationStatus  @default(RUNNING)
+  startedAt               DateTime                     @default(now()) @map("started_at") @db.Timestamptz(6)
+  completedAt             DateTime?                    @map("completed_at") @db.Timestamptz(6)
+  durationMs              Int?                         @map("duration_ms")
+  scannedObjectCount      Int                          @default(0) @map("scanned_object_count")
+  scannedDocumentCount    Int                          @default(0) @map("scanned_document_count")
+  scannedVersionCount     Int                          @default(0) @map("scanned_version_count")
+  orphanedObjectCount     Int                          @default(0) @map("orphaned_object_count")
+  missingObjectCount      Int                          @default(0) @map("missing_object_count")
+  checksumMismatchCount   Int                          @default(0) @map("checksum_mismatch_count")
+  duplicateReferenceCount Int                          @default(0) @map("duplicate_reference_count")
+  metadataMismatchCount   Int                          @default(0) @map("metadata_mismatch_count")
+  unverifiedCount         Int                          @default(0) @map("unverified_count")
+  errorCount              Int                          @default(0) @map("error_count")
+  dryRun                  Boolean                      @default(true) @map("dry_run")
+  initiatedBy             String?                      @map("initiated_by") @db.VarChar(80)
+  summary                 Json?
+  createdAt               DateTime                     @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  organization Organization?               @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  issues       StorageReconciliationIssue[]
+
+  @@index([organizationId, createdAt])
+  @@index([status, createdAt])
+  @@map("storage_reconciliation_reports")
+}
+
+model StorageReconciliationIssue {
+  id                  String                             @id @default(uuid()) @db.Uuid
+  reportId            String                             @map("report_id") @db.Uuid
+  organizationId      String                             @map("organization_id") @db.Uuid
+  category            StorageReconciliationIssueCategory
+  severity            StorageReconciliationSeverity      @default(WARNING)
+  documentId          String?                            @map("document_id") @db.Uuid
+  versionNumber       Int?                               @map("version_number")
+  objectKeyHash       String?                            @map("object_key_hash") @db.VarChar(64)
+  expectedSizeBytes   BigInt?                            @map("expected_size_bytes")
+  actualSizeBytes     BigInt?                            @map("actual_size_bytes")
+  expectedChecksum    String?                            @map("expected_checksum") @db.VarChar(64)
+  actualChecksum      String?                            @map("actual_checksum") @db.VarChar(64)
+  remediationEligible Boolean                            @default(false) @map("remediation_eligible")
+  details             Json?
+  createdAt           DateTime                           @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  report       StorageReconciliationReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  organization Organization                @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([reportId, category, severity])
+  @@index([organizationId, createdAt])
+  @@map("storage_reconciliation_issues")
 }

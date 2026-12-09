@@ -14,6 +14,13 @@ import { UploadCleanupOrchestratorService } from './cleanup/upload-cleanup-orche
 import { UploadCleanupProcessor } from './cleanup/upload-cleanup.processor';
 import { UploadCleanupRecoveryService } from './cleanup/upload-cleanup-recovery.service';
 import { UploadCleanupScheduler } from './cleanup/upload-cleanup.scheduler';
+import { PlatformReconciliationController } from './reconciliation/platform-reconciliation.controller';
+import { ReconciliationController } from './reconciliation/reconciliation.controller';
+import { ReconciliationEngineService } from './reconciliation/reconciliation-engine.service';
+import { ReconciliationProcessor } from './reconciliation/reconciliation.processor';
+import { ReconciliationQuotaService } from './reconciliation/reconciliation-quota.service';
+import { ReconciliationReportService } from './reconciliation/reconciliation-report.service';
+import { ReconciliationScheduler } from './reconciliation/reconciliation.scheduler';
 import { DocumentVersionService } from './versioning/document-version.service';
 import { DocumentUploadService } from './upload/document-upload.service';
 import { DocumentsUploadController } from './upload/documents-upload.controller';
@@ -29,8 +36,10 @@ import { OoxmlValidationSemaphore } from './validation/ooxml-validation-semaphor
   imports: [DocumentStorageModule, AuditModule, PlatformModule],
   controllers: [
     DocumentsUploadController,
+    ReconciliationController,
     DocumentsController,
     UploadCleanupController,
+    PlatformReconciliationController,
   ],
   providers: [
     DocumentAuditService,
@@ -52,6 +61,11 @@ import { OoxmlValidationSemaphore } from './validation/ooxml-validation-semaphor
     UploadCleanupScheduler,
     UploadCleanupService,
     StorageReconciliationService,
+    ReconciliationQuotaService,
+    ReconciliationReportService,
+    ReconciliationEngineService,
+    ReconciliationProcessor,
+    ReconciliationScheduler,
   ],
   exports: [
     DocumentStorageModule,
@@ -70,6 +84,9 @@ import { OoxmlValidationSemaphore } from './validation/ooxml-validation-semaphor
     UploadCleanupRecoveryService,
     UploadCleanupService,
     StorageReconciliationService,
+    ReconciliationQuotaService,
+    ReconciliationReportService,
+    ReconciliationEngineService,
   ],
 })
 export class DocumentsModule {}

@@ -16,6 +16,8 @@ import type {
   GetObjectResult,
   HeadObjectResult,
   ListedStorageObject,
+  ListObjectsPageOptions,
+  ListObjectsPageResult,
   PutObjectInput,
   PutObjectResult,
   StorageHealthResult,
@@ -351,6 +353,41 @@ export class S3StorageProvider implements IStorageProvider {
       } while (continuationToken);
 
       return results;
+    } catch (err) {
+      throw this.mapS3Error(err, cleanPrefix);
+    }
+  }
+
+  async listObjectsPage(
+    prefix: string,
+    options?: ListObjectsPageOptions,
+  ): Promise<ListObjectsPageResult> {
+    const cleanPrefix = prefix.trim().replace(/^\/+/, '');
+    const limit = Math.min(1000, Math.max(1, options?.limit ?? 200));
+    try {
+      const res = await this.client.send(
+        new ListObjectsV2Command({
+          Bucket: this.config.bucket,
+          Prefix: cleanPrefix,
+          MaxKeys: limit,
+          ContinuationToken: options?.cursor,
+        }),
+      );
+      const items: ListedStorageObject[] = [];
+      for (const item of res.Contents ?? []) {
+        if (item.Key) {
+          items.push({
+            key: item.Key,
+            sizeBytes: item.Size,
+            lastModified: item.LastModified,
+          });
+        }
+      }
+      return {
+        items,
+        nextCursor: res.IsTruncated ? res.NextContinuationToken : undefined,
+        isTruncated: Boolean(res.IsTruncated),
+      };
     } catch (err) {
       throw this.mapS3Error(err, cleanPrefix);
     }

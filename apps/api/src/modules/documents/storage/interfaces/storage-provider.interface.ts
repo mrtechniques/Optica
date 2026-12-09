@@ -3,6 +3,8 @@ import type {
   GetObjectResult,
   HeadObjectResult,
   ListedStorageObject,
+  ListObjectsPageOptions,
+  ListObjectsPageResult,
   PutObjectInput,
   PutObjectResult,
   StorageHealthResult,
@@ -33,6 +35,11 @@ export interface IStorageProvider {
   ): Promise<VerifyChecksumResult>;
 
   listObjects(prefix: string): Promise<ListedStorageObject[]>;
+
+  listObjectsPage(
+    prefix: string,
+    options?: ListObjectsPageOptions,
+  ): Promise<ListObjectsPageResult>;
 
   healthCheck(): Promise<StorageHealthResult>;
 }
