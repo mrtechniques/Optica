@@ -234,6 +234,15 @@ export class DocumentVersionService {
       const updated = await this.quotaService.withOrganizationQuotaLock(
         ctx.organizationId,
         async (tx) => {
+          await this.quotaService.assertAndLockReservationForCommit(
+            {
+              organizationId: ctx.organizationId,
+              reservationId: reservation.id,
+              leaseOwnerToken,
+            },
+            tx,
+          );
+
           const locked = await tx.$queryRaw<
             Array<{ current_version_number: number }>
           >`
@@ -383,6 +392,15 @@ export class DocumentVersionService {
       const updated = await this.quotaService.withOrganizationQuotaLock(
         ctx.organizationId,
         async (tx) => {
+          await this.quotaService.assertAndLockReservationForCommit(
+            {
+              organizationId: ctx.organizationId,
+              reservationId: reservation.id,
+              leaseOwnerToken,
+            },
+            tx,
+          );
+
           const locked = await tx.$queryRaw<
             Array<{ current_version_number: number }>
           >`
@@ -509,17 +527,42 @@ export class DocumentVersionService {
   async recoverAbandonedVersionReservations(
     organizationId?: string,
     limit = 50,
-  ): Promise<{ scanned: number; released: number; failed: number }> {
+    claimTtlMs = 120_000,
+  ): Promise<{
+    scanned: number;
+    released: number;
+    skipped: number;
+    failed: number;
+  }> {
     const now = new Date();
     const candidates = await this.prisma.documentStorageReservation.findMany({
       where: {
         ...(organizationId ? { organizationId } : {}),
         quotaCommitted: false,
         quotaReleased: false,
-        OR: [
-          { leaseExpiresAt: { lte: now } },
-          { cleanupPending: true },
-          { status: { in: ['FAILED', 'EXPIRED'] } },
+        AND: [
+          {
+            OR: [
+              { leaseOwnerToken: null },
+              { leaseExpiresAt: null },
+              { leaseExpiresAt: { lte: now } },
+            ],
+          },
+          {
+            OR: [
+              { recoveryClaimToken: null },
+              { recoveryClaimExpiresAt: null },
+              { recoveryClaimExpiresAt: { lte: now } },
+            ],
+          },
+          {
+            OR: [
+              { leaseExpiresAt: { lte: now } },
+              { recoveryClaimExpiresAt: { lte: now } },
+              { cleanupPending: true },
+              { status: { in: ['FAILED', 'EXPIRED'] } },
+            ],
+          },
         ],
       },
       orderBy: { createdAt: 'asc' },
@@ -527,9 +570,23 @@ export class DocumentVersionService {
     });
 
     let released = 0;
+    let skipped = 0;
     let failed = 0;
 
     for (const res of candidates) {
+      const claimToken = randomUUID();
+      const claimed =
+        await this.quotaService.claimVersionReservationForRecovery({
+          organizationId: res.organizationId,
+          reservationId: res.id,
+          claimToken,
+          claimTtlMs,
+        });
+      if (!claimed) {
+        skipped += 1;
+        continue;
+      }
+
       try {
         if (res.attemptStorageKey) {
           const versionRef = await this.prisma.documentVersion.findFirst({
@@ -540,6 +597,22 @@ export class DocumentVersionService {
             select: { id: true },
           });
           if (versionRef) {
+            await this.quotaService.clearVersionRecoveryClaim({
+              organizationId: res.organizationId,
+              reservationId: res.id,
+              claimToken,
+            });
+            skipped += 1;
+            continue;
+          }
+
+          const claimStillValid =
+            await this.quotaService.isVersionRecoveryClaimValid(
+              res.id,
+              claimToken,
+            );
+          if (!claimStillValid) {
+            skipped += 1;
             continue;
           }
 
@@ -547,6 +620,15 @@ export class DocumentVersionService {
             res.attemptStorageKey,
           );
           if (exists) {
+            const validBeforeDelete =
+              await this.quotaService.isVersionRecoveryClaimValid(
+                res.id,
+                claimToken,
+              );
+            if (!validBeforeDelete) {
+              skipped += 1;
+              continue;
+            }
             await this.storageService.deleteObject(res.attemptStorageKey);
             const stillExists = await this.storageService.objectExists(
               res.attemptStorageKey,
@@ -560,6 +642,7 @@ export class DocumentVersionService {
         const wasReleased = await this.quotaService.releaseVersionReservation({
           organizationId: res.organizationId,
           reservationId: res.id,
+          recoveryClaimToken: claimToken,
           markExpired: true,
         });
         if (wasReleased) {
@@ -573,6 +656,8 @@ export class DocumentVersionService {
               reason: `Released abandoned ${res.operationType} reservation ${res.id}`,
             })
             .catch(() => undefined);
+        } else {
+          skipped += 1;
         }
       } catch (err) {
         failed += 1;
@@ -580,6 +665,7 @@ export class DocumentVersionService {
           .markVersionReservationFailedCleanupPending({
             organizationId: res.organizationId,
             reservationId: res.id,
+            recoveryClaimToken: claimToken,
             failureReason:
               err instanceof Error ? err.message : 'RECOVERY_CLEANUP_FAILED',
           })
@@ -587,6 +673,6 @@ export class DocumentVersionService {
       }
     }
 
-    return { scanned: candidates.length, released, failed };
+    return { scanned: candidates.length, released, skipped, failed };
   }
 }

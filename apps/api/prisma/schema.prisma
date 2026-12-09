@@ -6353,9 +6353,11 @@ model DocumentStorageReservation {
   reservedBytes      BigInt                           @map("reserved_bytes")
   status             DocumentStorageReservationStatus @default(RESERVED)
   idempotencyKey     String?                          @map("idempotency_key") @db.VarChar(128)
-  leaseOwnerToken    String?                          @unique @map("lease_owner_token") @db.VarChar(80)
-  leaseExpiresAt     DateTime?                        @map("lease_expires_at") @db.Timestamptz(6)
-  storageProvider    String?                          @map("storage_provider") @db.VarChar(40)
+  leaseOwnerToken        String?                          @unique @map("lease_owner_token") @db.VarChar(80)
+  leaseExpiresAt         DateTime?                        @map("lease_expires_at") @db.Timestamptz(6)
+  recoveryClaimToken     String?                          @unique @map("recovery_claim_token") @db.VarChar(80)
+  recoveryClaimExpiresAt DateTime?                        @map("recovery_claim_expires_at") @db.Timestamptz(6)
+  storageProvider        String?                          @map("storage_provider") @db.VarChar(40)
   attemptStorageKey  String?                          @map("attempt_storage_key") @db.VarChar(500)
   quotaCommitted     Boolean                          @default(false) @map("quota_committed")
   quotaReleased      Boolean                          @default(false) @map("quota_released")
@@ -6377,6 +6379,7 @@ model DocumentStorageReservation {
   @@index([organizationId, status, expiresAt])
   @@index([documentId, status])
   @@index([cleanupPending, expiresAt])
+  @@index([recoveryClaimExpiresAt])
   @@map("document_storage_reservations")
 }
 

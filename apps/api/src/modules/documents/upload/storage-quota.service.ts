@@ -631,6 +631,148 @@ export class StorageQuotaService {
     );
   }
 
+  async assertAndLockReservationForCommit(
+    params: {
+      organizationId: string;
+      reservationId: string;
+      leaseOwnerToken: string;
+    },
+    tx: Prisma.TransactionClient,
+  ): Promise<void> {
+    const rows = await tx.$queryRaw<
+      Array<{
+        id: string;
+        lease_owner_token: string | null;
+        lease_expires_at: Date | null;
+        recovery_claim_token: string | null;
+        quota_committed: boolean;
+        quota_released: boolean;
+        status: string;
+      }>
+    >`
+      SELECT
+        "id",
+        "lease_owner_token",
+        "lease_expires_at",
+        "recovery_claim_token",
+        "quota_committed",
+        "quota_released",
+        "status"::text
+      FROM "document_storage_reservations"
+      WHERE "id" = ${params.reservationId}::uuid
+        AND "organization_id" = ${params.organizationId}::uuid
+      FOR UPDATE
+    `;
+    const row = rows[0];
+    const now = new Date();
+    if (
+      !row ||
+      row.quota_committed ||
+      row.quota_released ||
+      row.recovery_claim_token !== null ||
+      row.lease_owner_token !== params.leaseOwnerToken ||
+      !row.lease_expires_at ||
+      row.lease_expires_at <= now ||
+      (row.status !== 'RESERVED' && row.status !== 'IN_PROGRESS')
+    ) {
+      throw new ConflictException(
+        'Version reservation lease expired, was already finalized, or was claimed by recovery',
+      );
+    }
+  }
+
+  async claimVersionReservationForRecovery(params: {
+    organizationId: string;
+    reservationId: string;
+    claimToken: string;
+    claimTtlMs?: number;
+  }): Promise<boolean> {
+    const now = new Date();
+    const claimExpiresAt = new Date(
+      now.getTime() + (params.claimTtlMs ?? 120_000),
+    );
+
+    return this.withOrganizationQuotaLock(params.organizationId, async (tx) => {
+      const claimed = await tx.documentStorageReservation.updateMany({
+        where: {
+          id: params.reservationId,
+          organizationId: params.organizationId,
+          quotaCommitted: false,
+          quotaReleased: false,
+          AND: [
+            {
+              OR: [
+                { leaseOwnerToken: null },
+                { leaseExpiresAt: null },
+                { leaseExpiresAt: { lte: now } },
+              ],
+            },
+            {
+              OR: [
+                { recoveryClaimToken: null },
+                { recoveryClaimExpiresAt: null },
+                { recoveryClaimExpiresAt: { lte: now } },
+              ],
+            },
+            {
+              OR: [
+                { leaseExpiresAt: { lte: now } },
+                { recoveryClaimExpiresAt: { lte: now } },
+                { cleanupPending: true },
+                { status: { in: ['FAILED', 'EXPIRED'] } },
+              ],
+            },
+          ],
+        },
+        data: {
+          recoveryClaimToken: params.claimToken,
+          recoveryClaimExpiresAt: claimExpiresAt,
+          cleanupPending: true,
+          leaseOwnerToken: null,
+          leaseExpiresAt: null,
+        },
+      });
+
+      return claimed.count === 1;
+    });
+  }
+
+  async isVersionRecoveryClaimValid(
+    reservationId: string,
+    claimToken: string,
+  ): Promise<boolean> {
+    const count = await this.prisma.documentStorageReservation.count({
+      where: {
+        id: reservationId,
+        recoveryClaimToken: claimToken,
+        recoveryClaimExpiresAt: { gt: new Date() },
+        quotaCommitted: false,
+        quotaReleased: false,
+      },
+    });
+    return count > 0;
+  }
+
+  async clearVersionRecoveryClaim(params: {
+    organizationId: string;
+    reservationId: string;
+    claimToken: string;
+  }): Promise<void> {
+    await this.withOrganizationQuotaLock(params.organizationId, async (tx) => {
+      await tx.documentStorageReservation.updateMany({
+        where: {
+          id: params.reservationId,
+          organizationId: params.organizationId,
+          recoveryClaimToken: params.claimToken,
+        },
+        data: {
+          recoveryClaimToken: null,
+          recoveryClaimExpiresAt: null,
+        },
+      });
+    });
+  }
+
   async commitVersionReservation(
     params: {
       organizationId: string;
@@ -650,6 +792,7 @@ export class StorageQuotaService {
             id: params.reservationId,
             organizationId: params.organizationId,
             leaseOwnerToken: params.leaseOwnerToken,
+            recoveryClaimToken: null,
             status: { in: ['RESERVED', 'IN_PROGRESS'] },
             quotaCommitted: false,
             quotaReleased: false,
@@ -709,6 +852,7 @@ export class StorageQuotaService {
       organizationId: string;
       reservationId: string;
       leaseOwnerToken?: string;
+      recoveryClaimToken?: string;
       failureReason?: string;
       markExpired?: boolean;
     },
@@ -725,6 +869,12 @@ export class StorageQuotaService {
             ...(params.leaseOwnerToken
               ? { leaseOwnerToken: params.leaseOwnerToken }
               : {}),
+            ...(params.recoveryClaimToken
+              ? {
+                  recoveryClaimToken: params.recoveryClaimToken,
+                  recoveryClaimExpiresAt: { gt: now },
+                }
+              : {}),
             quotaCommitted: false,
             quotaReleased: false,
           },
@@ -740,6 +890,8 @@ export class StorageQuotaService {
             failureReason: params.failureReason?.slice(0, 500) ?? null,
             leaseOwnerToken: null,
             leaseExpiresAt: null,
+            recoveryClaimToken: null,
+            recoveryClaimExpiresAt: null,
           },
         });
 
@@ -777,6 +929,7 @@ export class StorageQuotaService {
     organizationId: string;
     reservationId: string;
     leaseOwnerToken?: string;
+    recoveryClaimToken?: string;
     failureReason: string;
   }): Promise<void> {
     await this.withOrganizationQuotaLock(params.organizationId, async (tx) => {
@@ -787,6 +940,9 @@ export class StorageQuotaService {
           ...(params.leaseOwnerToken
             ? { leaseOwnerToken: params.leaseOwnerToken }
             : {}),
+          ...(params.recoveryClaimToken
+            ? { recoveryClaimToken: params.recoveryClaimToken }
+            : {}),
           quotaCommitted: false,
           quotaReleased: false,
         },
@@ -796,6 +952,8 @@ export class StorageQuotaService {
           failureReason: params.failureReason.slice(0, 500),
           leaseOwnerToken: null,
           leaseExpiresAt: null,
+          recoveryClaimToken: null,
+          recoveryClaimExpiresAt: null,
         },
       });
     });
