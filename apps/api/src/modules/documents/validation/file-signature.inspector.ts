@@ -82,18 +82,7 @@ export class FileSignatureInspector {
           reason: 'OOXML document does not have a valid ZIP container header',
         };
       }
-
-      const asciiWindow = buffer.toString('latin1');
-      const hasContentTypes = asciiWindow.includes('[Content_Types].xml');
-      const requiredFolder = mime === OOXML_DOCX ? 'word/' : 'xl/';
-      const hasOfficeDir = asciiWindow.includes(requiredFolder);
-
-      if (!hasContentTypes || !hasOfficeDir) {
-        return {
-          valid: false,
-          reason: `ZIP container is missing required OOXML entries (${requiredFolder} and [Content_Types].xml)`,
-        };
-      }
+      // Full EOCD & Central Directory validation is executed via validateZipOoxmlBuffer / validateZipOoxmlStream
       return { valid: true, detectedMimeType: mime };
     }
 

@@ -6,6 +6,9 @@ import { AppModule } from '../src/app.module';
 import { PrismaService } from '../src/database/prisma.service';
 import { UploadCleanupService } from '../src/modules/documents/upload/upload-cleanup.service';
 import { StorageQuotaService } from '../src/modules/documents/upload/storage-quota.service';
+import { StorageReconciliationService } from '../src/modules/documents/upload/storage-reconciliation.service';
+import { DocumentStorageService } from '../src/modules/documents/storage/storage.service';
+import { buildSyntheticZip } from '../src/modules/documents/validation/zip-ooxml.validator.spec';
 
 type HttpServer = Parameters<typeof request>[0];
 
@@ -15,6 +18,8 @@ describe('Document Upload Pipeline, Validation & Quota (Module 19 Phase 4 E2E)',
   let prisma: PrismaService;
   let cleanupService: UploadCleanupService;
   let quotaService: StorageQuotaService;
+  let reconciliationService: StorageReconciliationService;
+  let storageService: DocumentStorageService;
 
   let orgAId = '';
   let orgBId = '';
@@ -46,6 +51,8 @@ describe('Document Upload Pipeline, Validation & Quota (Module 19 Phase 4 E2E)',
     prisma = app.get(PrismaService);
     cleanupService = app.get(UploadCleanupService);
     quotaService = app.get(StorageQuotaService);
+    reconciliationService = app.get(StorageReconciliationService);
+    storageService = app.get(DocumentStorageService);
 
     const suffix = Date.now().toString(36);
 
@@ -241,12 +248,16 @@ describe('Document Upload Pipeline, Validation & Quota (Module 19 Phase 4 E2E)',
 
     const sessionId = (sRes.body as { id: string }).id;
 
-    await request(httpServer)
+    const checksumErrRes = await request(httpServer)
       .post(`/api/v1/documents/upload-sessions/${sessionId}/upload`)
       .set('Authorization', `Bearer ${tokenA}`)
       .set('Content-Type', 'application/pdf')
       .send(pdfPayload)
-      .expect(500);
+      .expect(400);
+
+    expect((checksumErrRes.body as { code?: string }).code).toBe(
+      'CHECKSUM_MISMATCH',
+    );
 
     const sessionAfter = await prisma.documentUploadSession.findUnique({
       where: { id: sessionId },
@@ -380,5 +391,160 @@ describe('Document Upload Pipeline, Validation & Quota (Module 19 Phase 4 E2E)',
       where: { organizationId: orgBId },
     });
     expect(usageReleased?.reservedBytes).toBe(BigInt(0));
+  });
+
+  it('validates real DOCX/XLSX ZIP structure and rejects arbitrary ZIP renamed to DOCX', async () => {
+    const docxZip = buildSyntheticZip([
+      { name: '[Content_Types].xml' },
+      { name: 'word/document.xml' },
+    ]);
+    const sDocx = await request(httpServer)
+      .post('/api/v1/documents/upload-sessions')
+      .set('Authorization', `Bearer ${tokenA}`)
+      .send({
+        title: 'Valid DOCX',
+        categoryCode: 'GENERAL_DOCUMENT',
+        documentType: 'REPORT',
+        originalFileName: 'valid.docx',
+        declaredMimeType:
+          'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        declaredSizeBytes: docxZip.length,
+      })
+      .expect(201);
+    await request(httpServer)
+      .post(
+        `/api/v1/documents/upload-sessions/${(sDocx.body as { id: string }).id}/upload`,
+      )
+      .set('Authorization', `Bearer ${tokenA}`)
+      .set(
+        'Content-Type',
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      )
+      .send(docxZip)
+      .expect(201);
+
+    const fakeZip = buildSyntheticZip([{ name: 'plain.txt' }]);
+    const sFake = await request(httpServer)
+      .post('/api/v1/documents/upload-sessions')
+      .set('Authorization', `Bearer ${tokenA}`)
+      .send({
+        title: 'Fake DOCX',
+        categoryCode: 'GENERAL_DOCUMENT',
+        documentType: 'REPORT',
+        originalFileName: 'fake.docx',
+        declaredMimeType:
+          'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        declaredSizeBytes: fakeZip.length,
+      })
+      .expect(201);
+    await request(httpServer)
+      .post(
+        `/api/v1/documents/upload-sessions/${(sFake.body as { id: string }).id}/upload`,
+      )
+      .set('Authorization', `Bearer ${tokenA}`)
+      .set(
+        'Content-Type',
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      )
+      .send(fakeZip)
+      .expect(400);
+  });
+
+  it('handles concurrent idempotent session creation and protects active upload leases from cleanup', async () => {
+    const idem = `concurrent-idem-${Date.now()}`;
+    const payload = {
+      title: 'Concurrent Session',
+      categoryCode: 'GENERAL_DOCUMENT',
+      documentType: 'OTHER',
+      originalFileName: 'concurrent.pdf',
+      declaredMimeType: 'application/pdf',
+      declaredSizeBytes: 256,
+      visibility: 'PRIVATE',
+      description: 'Lease & idempotency test',
+      idempotencyKey: idem,
+    };
+
+    const [r1, r2] = await Promise.all([
+      request(httpServer)
+        .post('/api/v1/documents/upload-sessions')
+        .set('Authorization', `Bearer ${tokenA}`)
+        .send(payload),
+      request(httpServer)
+        .post('/api/v1/documents/upload-sessions')
+        .set('Authorization', `Bearer ${tokenA}`)
+        .send(payload),
+    ]);
+    expect(r1.status).toBe(201);
+    expect(r2.status).toBe(201);
+    const sid = (r1.body as { id: string }).id;
+    expect((r2.body as { id: string }).id).toBe(sid);
+
+    // Changing visibility with the same idempotency key must return 409 Conflict
+    await request(httpServer)
+      .post('/api/v1/documents/upload-sessions')
+      .set('Authorization', `Bearer ${tokenA}`)
+      .send({ ...payload, visibility: 'ORGANIZATION' })
+      .expect(409);
+
+    // Simulate active UPLOADING lease past original expiresAt: cleanup must NOT expire it
+    await prisma.documentUploadSession.update({
+      where: { id: sid },
+      data: {
+        status: 'UPLOADING',
+        leaseOwnerToken: 'active-worker-1',
+        expiresAt: new Date(Date.now() - 60_000),
+        leaseExpiresAt: new Date(Date.now() + 120_000),
+      },
+    });
+
+    // Cancellation during active lease must be rejected (409)
+    await request(httpServer)
+      .post(`/api/v1/documents/upload-sessions/${sid}/cancel`)
+      .set('Authorization', `Bearer ${tokenA}`)
+      .expect(409);
+
+    const activeCleanup = await cleanupService.cleanupExpiredSessions({
+      organizationId: orgAId,
+    });
+    expect(activeCleanup.cleanedCount).toBe(0);
+
+    // Once lease expires, cleanup recovers the stale session
+    await prisma.documentUploadSession.update({
+      where: { id: sid },
+      data: { leaseExpiresAt: new Date(Date.now() - 5_000) },
+    });
+    const staleCleanup = await cleanupService.cleanupExpiredSessions({
+      organizationId: orgAId,
+    });
+    expect(staleCleanup.cleanedCount).toBe(1);
+  });
+
+  it('detects and reconciles orphan objects in dry-run and delete modes while preserving committed docs', async () => {
+    const orphanKey = storageService.generateKey({
+      organizationId: orgBId,
+      extension: 'pdf',
+    });
+    await storageService.putObject({
+      key: orphanKey,
+      body: pdfPayload,
+      contentType: 'application/pdf',
+    });
+
+    const dryRun = await reconciliationService.reconcileOrganizationStorage({
+      organizationId: orgBId,
+      dryRun: true,
+      gracePeriodMs: -1000, // immediately eligible for test
+    });
+    expect(dryRun.orphanKeys).toContain(orphanKey);
+    expect(dryRun.deletedKeys).toHaveLength(0);
+    expect(await storageService.objectExists(orphanKey)).toBe(true);
+
+    const actualRun = await reconciliationService.reconcileOrganizationStorage({
+      organizationId: orgBId,
+      dryRun: false,
+      gracePeriodMs: -1000,
+    });
+    expect(actualRun.deletedKeys).toContain(orphanKey);
+    expect(await storageService.objectExists(orphanKey)).toBe(false);
   });
 });

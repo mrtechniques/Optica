@@ -54,3 +54,21 @@
   - `POST /api/v1/documents/upload-sessions/:id/upload`
 - When `DOCUMENT_SCANNER_PROVIDER=disabled`, uploaded documents transition to `SCAN_NOT_CONFIGURED` (never `CLEAN` or `AVAILABLE`).
 - `UploadCleanupService.cleanupExpiredSessions` cleans expired uncommitted sessions and releases quota reservations idempotently without touching committed documents or legal-hold objects.
+
+## Phase 4.1 — Upload Pipeline Hardening & Consistency Corrections
+
+### Schema & Additive Migration (`0021_module19_upload_lease_and_recovery`)
+- Added `leaseOwnerToken`, `leaseExpiresAt`, and `cleanupPending` to `DocumentUploadSession` with indexes `(status, leaseExpiresAt)` and `(organizationId, cleanupPending)`.
+
+### ZIP EOCD & Central Directory Validation (`zip-ooxml.validator.ts`)
+- Parses ZIP EOCD and Central Directory headers with zero decompression and bounded reads (`<= 25 MiB` upload cap).
+- Enforces single-disk archives, valid CD offsets, no encryption flags, no path-traversal entry names, duplicate critical-entry rejection, entry-count (`10,000`), uncompressed size (`100 MiB`/entry, `250 MiB` total), and compression-ratio (`100x`) limits, and verifies `[Content_Types].xml` + `word/document.xml` (DOCX) or `xl/workbook.xml` (XLSX).
+
+### Upload Lease, Orphan Recovery & Reconciliation
+- `DocumentUploadService` claims `RESERVED -> UPLOADING` with a unique `leaseOwnerToken` and `2`-minute renewable `leaseExpiresAt`, renews during streaming, and verifies lease ownership before committing `Document`.
+- `UploadCleanupService` expires `RESERVED` sessions past `expiresAt`, recovers stale `UPLOADING` sessions only after `leaseExpiresAt <= now` (never interrupting active leases), and retries `cleanupPending = true` deletions after confirming the key is unreferenced in `documents` and `document_versions`.
+- `StorageReconciliationService` defaults to `dryRun: true`, compares `storageService.listObjects` against `documents`, `document_versions`, and active `document_upload_sessions`, preserves grace-period and legal-hold objects, and deletes only confirmed unreferenced orphans within the organization.
+
+### Idempotency & Checksum Error Semantics
+- `UploadSessionService.computeRequestHash` hashes all normalized DTO fields (`organizationId`, `branchId`, `visibility`, `description`, and all 12 target entity IDs) deterministically and handles concurrent `P2002` conflicts safely.
+- Client `StorageChecksumMismatchError` maps to HTTP `400 Bad Request` (`code: 'CHECKSUM_MISMATCH'`) without exposing storage keys or filesystem paths.

@@ -31,3 +31,4 @@ Status states: `Planned` | `In progress` | `Implemented` | `Tested` | `Verified`
 | Module 16 | Notifications & Integrations | Planned | Email, SMS, WhatsApp, in-app alerts. |
 
 | Module 18 | Advanced Optical Tools | Implemented & Verified | Deterministic optical calculators, lens compatibility, order validation, history/reports, reference library. |
+| Module 19 (Phases 1–4.1) | Document & File Management | In progress | Phases 1–4.1 verified (Schema `0019`–`0021`, Local & S3 storage providers, OOXML ZIP validator, lease-protected upload pipeline, atomic quota reservation, orphan reconciliation). Phases 5–11 pending. |

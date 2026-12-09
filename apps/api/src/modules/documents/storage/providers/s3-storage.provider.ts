@@ -4,6 +4,7 @@ import {
   GetObjectCommand,
   HeadBucketCommand,
   HeadObjectCommand,
+  ListObjectsV2Command,
   PutObjectCommand,
   S3Client,
 } from '@aws-sdk/client-s3';
@@ -14,6 +15,7 @@ import type {
   CopyObjectInput,
   GetObjectResult,
   HeadObjectResult,
+  ListedStorageObject,
   PutObjectInput,
   PutObjectResult,
   StorageHealthResult,
@@ -318,6 +320,40 @@ export class S3StorageProvider implements IStorageProvider {
       actualSha256,
       status: matches ? 'VERIFIED' : 'MISMATCH',
     };
+  }
+
+  async listObjects(prefix: string): Promise<ListedStorageObject[]> {
+    const cleanPrefix = prefix.trim().replace(/^\/+/, '');
+    const results: ListedStorageObject[] = [];
+    let continuationToken: string | undefined;
+
+    try {
+      do {
+        const res = await this.client.send(
+          new ListObjectsV2Command({
+            Bucket: this.config.bucket,
+            Prefix: cleanPrefix,
+            ContinuationToken: continuationToken,
+          }),
+        );
+        for (const item of res.Contents ?? []) {
+          if (item.Key) {
+            results.push({
+              key: item.Key,
+              sizeBytes: item.Size,
+              lastModified: item.LastModified,
+            });
+          }
+        }
+        continuationToken = res.IsTruncated
+          ? res.NextContinuationToken
+          : undefined;
+      } while (continuationToken);
+
+      return results;
+    } catch (err) {
+      throw this.mapS3Error(err, cleanPrefix);
+    }
   }
 
   async healthCheck(): Promise<StorageHealthResult> {

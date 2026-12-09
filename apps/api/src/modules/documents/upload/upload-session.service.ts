@@ -5,6 +5,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { createHash } from 'node:crypto';
 import { AuditService } from '../../../core/audit/audit.service';
 import { PrismaService } from '../../../database/prisma.service';
@@ -25,21 +26,39 @@ export class UploadSessionService {
     private readonly auditService: AuditService,
   ) {}
 
-  private computeRequestHash(dto: CreateUploadSessionDto): string {
-    const canonical = JSON.stringify({
-      title: dto.title.trim(),
+  computeRequestHash(params: {
+    organizationId: string;
+    branchId: string | null;
+    dto: CreateUploadSessionDto;
+  }): string {
+    const { organizationId, branchId, dto } = params;
+    const normalizedObj: Record<string, unknown> = {
+      appointmentId: dto.appointmentId ?? null,
+      branchId: branchId ?? null,
       categoryCode: dto.categoryCode.trim().toUpperCase(),
-      documentType: dto.documentType.trim().toUpperCase(),
-      originalFileName: dto.originalFileName.trim(),
+      customerId: dto.customerId ?? null,
       declaredMimeType: dto.declaredMimeType.trim().toLowerCase(),
       declaredSizeBytes: dto.declaredSizeBytes,
-      expectedSha256: dto.expectedSha256?.toLowerCase() ?? null,
-      customerId: dto.customerId ?? null,
+      description: dto.description?.trim() || null,
+      documentType: dto.documentType.trim().toUpperCase(),
+      encounterId: dto.encounterId ?? null,
+      expectedSha256: dto.expectedSha256?.trim().toLowerCase() || null,
+      grnId: dto.grnId ?? null,
+      opticalCalculationId: dto.opticalCalculationId ?? null,
+      organizationId,
+      originalFileName: dto.originalFileName.trim(),
       patientId: dto.patientId ?? null,
+      prescriptionId: dto.prescriptionId ?? null,
+      purchaseOrderId: dto.purchaseOrderId ?? null,
+      salesInvoiceId: dto.salesInvoiceId ?? null,
       spectacleOrderId: dto.spectacleOrderId ?? null,
       supplierId: dto.supplierId ?? null,
-      salesInvoiceId: dto.salesInvoiceId ?? null,
-    });
+      supportTicketId: dto.supportTicketId ?? null,
+      title: dto.title.trim(),
+      visibility: dto.visibility ?? 'ORGANIZATION',
+    };
+    const sortedKeys = Object.keys(normalizedObj).sort();
+    const canonical = JSON.stringify(normalizedObj, sortedKeys);
     return createHash('sha256').update(canonical).digest('hex');
   }
 
@@ -73,6 +92,26 @@ export class UploadSessionService {
       if (!rx)
         throw new NotFoundException(
           'Target prescription not found in organization',
+        );
+    }
+    if (dto.encounterId) {
+      const enc = await this.prisma.clinicalEncounter.findFirst({
+        where: { id: dto.encounterId, organizationId },
+        select: { id: true },
+      });
+      if (!enc)
+        throw new NotFoundException(
+          'Target clinical encounter not found in organization',
+        );
+    }
+    if (dto.appointmentId) {
+      const apt = await this.prisma.appointment.findFirst({
+        where: { id: dto.appointmentId, organizationId },
+        select: { id: true },
+      });
+      if (!apt)
+        throw new NotFoundException(
+          'Target appointment not found in organization',
         );
     }
     if (dto.spectacleOrderId) {
@@ -123,6 +162,26 @@ export class UploadSessionService {
       if (!grn)
         throw new NotFoundException('Target GRN not found in organization');
     }
+    if (dto.opticalCalculationId) {
+      const calc = await this.prisma.opticalCalculationRecord.findFirst({
+        where: { id: dto.opticalCalculationId, organizationId },
+        select: { id: true },
+      });
+      if (!calc)
+        throw new NotFoundException(
+          'Target optical calculation not found in organization',
+        );
+    }
+    if (dto.supportTicketId) {
+      const tkt = await this.prisma.customerPortalSupportTicket.findFirst({
+        where: { id: dto.supportTicketId, organizationId },
+        select: { id: true },
+      });
+      if (!tkt)
+        throw new NotFoundException(
+          'Target support ticket not found in organization',
+        );
+    }
   }
 
   async createSession(params: {
@@ -134,7 +193,11 @@ export class UploadSessionService {
     ipAddress?: string;
   }) {
     const { organizationId, branchId, actorUserId, dto } = params;
-    const requestHash = this.computeRequestHash(dto);
+    const requestHash = this.computeRequestHash({
+      organizationId,
+      branchId,
+      dto,
+    });
 
     if (dto.idempotencyKey) {
       const existing = await this.prisma.documentUploadSession.findUnique({
@@ -227,7 +290,7 @@ export class UploadSessionService {
           storageKey,
           expectedMimeType: precheck.normalizedMimeType,
           reservedBytes: BigInt(dto.declaredSizeBytes),
-          expectedSha256: dto.expectedSha256?.toLowerCase() ?? null,
+          expectedSha256: dto.expectedSha256?.trim().toLowerCase() ?? null,
           idempotencyKey: dto.idempotencyKey ?? null,
           requestHash,
           categoryCode: precheck.policy.categoryCode,
@@ -261,6 +324,30 @@ export class UploadSessionService {
         organizationId,
         BigInt(dto.declaredSizeBytes),
       );
+
+      if (
+        err instanceof Prisma.PrismaClientKnownRequestError &&
+        err.code === 'P2002' &&
+        dto.idempotencyKey
+      ) {
+        const existing = await this.prisma.documentUploadSession.findUnique({
+          where: {
+            organizationId_idempotencyKey: {
+              organizationId,
+              idempotencyKey: dto.idempotencyKey,
+            },
+          },
+        });
+        if (existing) {
+          if (existing.requestHash && existing.requestHash !== requestHash) {
+            throw new ConflictException(
+              'Idempotency key has already been used with a different upload payload',
+            );
+          }
+          return this.sanitizeSessionResponse(existing);
+        }
+      }
+
       throw err;
     }
   }
@@ -299,47 +386,84 @@ export class UploadSessionService {
     if (session.status === 'CANCELLED') {
       return this.sanitizeSessionResponse(session);
     }
+    if (
+      session.status === 'UPLOADING' &&
+      session.leaseExpiresAt &&
+      session.leaseExpiresAt > new Date()
+    ) {
+      throw new ConflictException(
+        'Active upload is in progress; cannot cancel until upload finishes or lease expires',
+      );
+    }
 
     const updated = await this.prisma.documentUploadSession.updateMany({
       where: {
         id: session.id,
         organizationId: params.organizationId,
-        status: { in: ['RESERVED', 'UPLOADING'] },
+        OR: [
+          { status: 'RESERVED' },
+          {
+            status: 'UPLOADING',
+            OR: [
+              { leaseExpiresAt: null },
+              { leaseExpiresAt: { lte: new Date() } },
+            ],
+          },
+        ],
       },
-      data: { status: 'CANCELLED' },
+      data: {
+        status: 'CANCELLED',
+        leaseOwnerToken: null,
+        leaseExpiresAt: null,
+      },
     });
 
-    if (updated.count > 0) {
-      await this.quotaService.releaseReservation(
-        params.organizationId,
-        session.reservedBytes,
+    if (updated.count === 0) {
+      throw new ConflictException(
+        'Upload session state changed concurrently and could not be cancelled',
       );
-      await this.storageService
-        .deleteObject(session.storageKey)
-        .catch(() => undefined);
+    }
 
-      await this.auditService.log({
-        organizationId: params.organizationId,
-        branchId: session.branchId,
-        actorUserId: params.actorUserId,
-        action: 'DOCUMENT_UPLOAD_CANCELLED',
-        entityType: 'DocumentUploadSession',
-        entityId: session.id,
-        requestId: params.requestId,
-        ipAddress: params.ipAddress,
-      });
-      await this.auditService.log({
-        organizationId: params.organizationId,
-        branchId: session.branchId,
-        actorUserId: params.actorUserId,
-        action: 'DOCUMENT_QUOTA_RELEASED',
-        entityType: 'DocumentUploadSession',
-        entityId: session.id,
-        metadata: { releasedBytes: Number(session.reservedBytes) },
-        requestId: params.requestId,
-        ipAddress: params.ipAddress,
+    await this.quotaService.releaseReservation(
+      params.organizationId,
+      session.reservedBytes,
+    );
+
+    let deleteFailed = false;
+    try {
+      await this.storageService.deleteObject(session.storageKey);
+    } catch {
+      deleteFailed = true;
+    }
+
+    if (deleteFailed) {
+      await this.prisma.documentUploadSession.update({
+        where: { id: session.id },
+        data: { cleanupPending: true },
       });
     }
+
+    await this.auditService.log({
+      organizationId: params.organizationId,
+      branchId: session.branchId,
+      actorUserId: params.actorUserId,
+      action: 'DOCUMENT_UPLOAD_CANCELLED',
+      entityType: 'DocumentUploadSession',
+      entityId: session.id,
+      requestId: params.requestId,
+      ipAddress: params.ipAddress,
+    });
+    await this.auditService.log({
+      organizationId: params.organizationId,
+      branchId: session.branchId,
+      actorUserId: params.actorUserId,
+      action: 'DOCUMENT_QUOTA_RELEASED',
+      entityType: 'DocumentUploadSession',
+      entityId: session.id,
+      metadata: { releasedBytes: Number(session.reservedBytes) },
+      requestId: params.requestId,
+      ipAddress: params.ipAddress,
+    });
 
     return this.getSession(params.organizationId, session.id);
   }
@@ -356,6 +480,7 @@ export class UploadSessionService {
     originalFileName: string | null;
     status: string;
     expiresAt: Date;
+    leaseExpiresAt?: Date | null;
     completedAt: Date | null;
     createdAt: Date;
   }) {
@@ -371,6 +496,7 @@ export class UploadSessionService {
       originalFileName: session.originalFileName,
       status: session.status,
       expiresAt: session.expiresAt,
+      leaseExpiresAt: session.leaseExpiresAt ?? null,
       completedAt: session.completedAt,
       createdAt: session.createdAt,
     };

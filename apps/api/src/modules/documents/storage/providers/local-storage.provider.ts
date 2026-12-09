@@ -9,6 +9,7 @@ import type {
   CopyObjectInput,
   GetObjectResult,
   HeadObjectResult,
+  ListedStorageObject,
   PutObjectInput,
   PutObjectResult,
   StorageHealthResult,
@@ -332,6 +333,58 @@ export class LocalStorageProvider implements IStorageProvider {
       actualSha256,
       status: matches ? 'VERIFIED' : 'MISMATCH',
     };
+  }
+
+  async listObjects(prefix: string): Promise<ListedStorageObject[]> {
+    const cleanPrefix = prefix
+      .trim()
+      .replace(/\\/g, '/')
+      .replace(/^\/+|\/+$/g, '');
+    if (
+      !cleanPrefix ||
+      cleanPrefix.includes('..') ||
+      cleanPrefix.includes('\0')
+    ) {
+      throw new StoragePathTraversalError('Unsafe storage list prefix');
+    }
+
+    const rootRealPath = await this.ensureRootReady();
+    const startDir = path.resolve(rootRealPath, cleanPrefix);
+    if (!startDir.startsWith(`${rootRealPath}${path.sep}`)) {
+      throw new StoragePathTraversalError();
+    }
+
+    const results: ListedStorageObject[] = [];
+    const walk = async (dir: string): Promise<void> => {
+      let entries;
+      try {
+        entries = await fs.readdir(dir, { withFileTypes: true });
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return;
+        throw this.mapFsError(err, cleanPrefix);
+      }
+
+      for (const entry of entries) {
+        if (entry.isSymbolicLink()) continue;
+        const fullPath = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          await walk(fullPath);
+        } else if (entry.isFile() && !entry.name.includes('.tmp-')) {
+          const stat = await fs.stat(fullPath);
+          const relKey = path
+            .relative(rootRealPath, fullPath)
+            .replace(/\\/g, '/');
+          results.push({
+            key: relKey,
+            sizeBytes: stat.size,
+            lastModified: stat.mtime,
+          });
+        }
+      }
+    };
+
+    await walk(startDir);
+    return results;
   }
 
   async healthCheck(): Promise<StorageHealthResult> {

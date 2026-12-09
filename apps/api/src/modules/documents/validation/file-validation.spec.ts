@@ -2,6 +2,7 @@ import { BadRequestException, PayloadTooLargeException } from '@nestjs/common';
 import { PrismaService } from '../../../database/prisma.service';
 import { FileSignatureInspector } from './file-signature.inspector';
 import { FileValidationService } from './file-validation.service';
+import { validateZipOoxmlBuffer } from './zip-ooxml.validator';
 
 describe('FileValidationService & FileSignatureInspector (Module 19 Phase 4)', () => {
   const inspector = new FileSignatureInspector();
@@ -70,17 +71,12 @@ describe('FileValidationService & FileSignatureInspector (Module 19 Phase 4)', (
     ).toBe(true);
   });
 
-  it('rejects arbitrary ZIP renamed to DOCX/XLSX and spoofed signatures', () => {
+  it('rejects arbitrary ZIP renamed to DOCX/XLSX via EOCD validator and spoofed signatures', () => {
     const plainZip = Buffer.concat([
       Buffer.from([0x50, 0x4b, 0x03, 0x04]),
       Buffer.from('random.txt'),
     ]);
-    expect(
-      inspector.inspectBuffer(
-        plainZip,
-        'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-      ).valid,
-    ).toBe(false);
+    expect(validateZipOoxmlBuffer(plainZip, 'docx').valid).toBe(false);
 
     expect(
       inspector.inspectBuffer(Buffer.from('NOT-A-PDF'), 'application/pdf')

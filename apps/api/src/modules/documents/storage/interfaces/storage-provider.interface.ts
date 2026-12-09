@@ -2,6 +2,7 @@ import type {
   CopyObjectInput,
   GetObjectResult,
   HeadObjectResult,
+  ListedStorageObject,
   PutObjectInput,
   PutObjectResult,
   StorageHealthResult,
@@ -30,6 +31,8 @@ export interface IStorageProvider {
     key: string,
     expectedSha256?: string,
   ): Promise<VerifyChecksumResult>;
+
+  listObjects(prefix: string): Promise<ListedStorageObject[]>;
 
   healthCheck(): Promise<StorageHealthResult>;
 }

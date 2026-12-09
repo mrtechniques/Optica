@@ -7,6 +7,7 @@ import type {
   CopyObjectInput,
   GetObjectResult,
   HeadObjectResult,
+  ListedStorageObject,
   PutObjectInput,
   PutObjectResult,
   StorageHealthResult,
@@ -64,6 +65,10 @@ export class DocumentStorageService {
     expectedSha256?: string,
   ): Promise<VerifyChecksumResult> {
     return this.provider.verifyChecksum(key, expectedSha256);
+  }
+
+  listObjects(prefix: string): Promise<ListedStorageObject[]> {
+    return this.provider.listObjects(prefix);
   }
 
   checkHealth(): Promise<StorageHealthResult> {

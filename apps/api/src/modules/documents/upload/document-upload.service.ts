@@ -15,9 +15,17 @@ import { StorageConfigService } from '../storage/storage-config.service';
 import { StorageChecksumMismatchError } from '../storage/storage-errors';
 import { DocumentStorageService } from '../storage/storage.service';
 import { FileValidationService } from '../validation/file-validation.service';
+import { validateZipOoxmlStream } from '../validation/zip-ooxml.validator';
 import { StorageQuotaService } from './storage-quota.service';
 
 const INSPECTION_BUFFER_BYTES = 64 * 1024;
+const UPLOAD_LEASE_TTL_MS = 2 * 60 * 1000; // 2 minutes renewable lease
+const LEASE_RENEWAL_INTERVAL_MS = 30 * 1000;
+
+const OOXML_DOCX =
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+const OOXML_XLSX =
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
 @Injectable()
 export class DocumentUploadService {
@@ -29,6 +37,25 @@ export class DocumentUploadService {
     private readonly storageConfig: StorageConfigService,
     private readonly auditService: AuditService,
   ) {}
+
+  async renewUploadLease(
+    organizationId: string,
+    sessionId: string,
+    leaseOwnerToken: string,
+  ): Promise<boolean> {
+    const res = await this.prisma.documentUploadSession.updateMany({
+      where: {
+        id: sessionId,
+        organizationId,
+        status: 'UPLOADING',
+        leaseOwnerToken,
+      },
+      data: {
+        leaseExpiresAt: new Date(Date.now() + UPLOAD_LEASE_TTL_MS),
+      },
+    });
+    return res.count > 0;
+  }
 
   async uploadToSession(params: {
     organizationId: string;
@@ -63,7 +90,8 @@ export class DocumentUploadService {
       );
     }
 
-    if (session.expiresAt <= new Date()) {
+    const now = new Date();
+    if (session.status === 'RESERVED' && session.expiresAt <= now) {
       const expiredClaim = await this.prisma.documentUploadSession.updateMany({
         where: {
           id: session.id,
@@ -91,13 +119,24 @@ export class DocumentUploadService {
       throw new BadRequestException('Upload session has expired');
     }
 
+    const leaseOwnerToken = randomUUID();
+    const initialLeaseExpiry = new Date(Date.now() + UPLOAD_LEASE_TTL_MS);
+
+    // Atomic ownership claim: either RESERVED (unexpired) or stale UPLOADING (expired lease)
     const claim = await this.prisma.documentUploadSession.updateMany({
       where: {
         id: session.id,
         organizationId: params.organizationId,
-        status: 'RESERVED',
+        OR: [
+          { status: 'RESERVED', expiresAt: { gt: now } },
+          { status: 'UPLOADING', leaseExpiresAt: { lte: now } },
+        ],
       },
-      data: { status: 'UPLOADING' },
+      data: {
+        status: 'UPLOADING',
+        leaseOwnerToken,
+        leaseExpiresAt: initialLeaseExpiry,
+      },
     });
 
     if (claim.count === 0) {
@@ -130,6 +169,14 @@ export class DocumentUploadService {
     const inspectionChunks: Buffer[] = [];
     let inspectionCaptured = 0;
     let streamedBytes = 0;
+    let lastLeaseRenewalMs = Date.now();
+
+    const renewFn = () =>
+      this.renewUploadLease(
+        params.organizationId,
+        session.id,
+        leaseOwnerToken,
+      ).catch(() => false);
 
     const guardTransform = new Transform({
       transform(chunk: Buffer | string, _encoding, callback) {
@@ -148,6 +195,11 @@ export class DocumentUploadService {
           const slice = buf.subarray(0, remaining);
           inspectionChunks.push(slice);
           inspectionCaptured += slice.length;
+        }
+        const currentMs = Date.now();
+        if (currentMs - lastLeaseRenewalMs >= LEASE_RENEWAL_INTERVAL_MS) {
+          lastLeaseRenewalMs = currentMs;
+          void renewFn();
         }
         callback(null, buf);
       },
@@ -182,18 +234,56 @@ export class DocumentUploadService {
         expectedMimeType: session.expectedMimeType,
         policy,
       });
+
+      // Full ZIP EOCD & Central Directory validation for OOXML (DOCX / XLSX)
+      if (
+        session.expectedMimeType === OOXML_DOCX ||
+        session.expectedMimeType === OOXML_XLSX
+      ) {
+        const ooxmlKind =
+          session.expectedMimeType === OOXML_DOCX ? 'docx' : 'xlsx';
+        const stored = await this.storageService.getObject(session.storageKey);
+        const zipResult = await validateZipOoxmlStream(
+          stored.stream,
+          ooxmlKind,
+          maxAllowedBytes,
+        );
+        if (!zipResult.valid) {
+          throw new BadRequestException(
+            zipResult.reason ?? 'Invalid OOXML archive structure',
+          );
+        }
+      }
     } catch (err) {
-      await this.storageService
-        .deleteObject(session.storageKey)
-        .catch(() => undefined);
-      await this.prisma.documentUploadSession.update({
-        where: { id: session.id },
-        data: { status: 'FAILED' },
+      let deleteFailed = false;
+      try {
+        await this.storageService.deleteObject(session.storageKey);
+      } catch {
+        deleteFailed = true;
+      }
+
+      // Only release reservation if this worker still holds the lease
+      const failedClaim = await this.prisma.documentUploadSession.updateMany({
+        where: {
+          id: session.id,
+          organizationId: params.organizationId,
+          status: 'UPLOADING',
+          leaseOwnerToken,
+        },
+        data: {
+          status: 'FAILED',
+          leaseOwnerToken: null,
+          leaseExpiresAt: null,
+          cleanupPending: deleteFailed,
+        },
       });
-      await this.quotaService.releaseReservation(
-        params.organizationId,
-        session.reservedBytes,
-      );
+
+      if (failedClaim.count > 0) {
+        await this.quotaService.releaseReservation(
+          params.organizationId,
+          session.reservedBytes,
+        );
+      }
 
       if (err instanceof StorageChecksumMismatchError) {
         await this.auditService.log({
@@ -205,6 +295,22 @@ export class DocumentUploadService {
           entityId: session.id,
           requestId: params.requestId,
           ipAddress: params.ipAddress,
+        });
+        await this.auditService.log({
+          organizationId: params.organizationId,
+          branchId: session.branchId,
+          actorUserId: params.actorUserId,
+          action: 'DOCUMENT_UPLOAD_FAILED',
+          entityType: 'DocumentUploadSession',
+          entityId: session.id,
+          metadata: { reason: 'CHECKSUM_MISMATCH' },
+          requestId: params.requestId,
+          ipAddress: params.ipAddress,
+        });
+        throw new BadRequestException({
+          code: 'CHECKSUM_MISMATCH',
+          message:
+            'Uploaded file SHA-256 checksum does not match expectedSha256',
         });
       }
 
@@ -236,6 +342,21 @@ export class DocumentUploadService {
 
     try {
       const document = await this.prisma.$transaction(async (tx) => {
+        // Verify this worker still owns the lease before persisting document metadata
+        const ownedSession = await tx.documentUploadSession.findFirst({
+          where: {
+            id: session.id,
+            organizationId: params.organizationId,
+            status: 'UPLOADING',
+            leaseOwnerToken,
+          },
+        });
+        if (!ownedSession) {
+          throw new ConflictException(
+            'Upload lease expired or was reclaimed before finalization',
+          );
+        }
+
         const created = await tx.document.create({
           data: {
             organizationId: params.organizationId,
@@ -305,14 +426,28 @@ export class DocumentUploadService {
           },
         });
 
-        await tx.documentUploadSession.update({
-          where: { id: session.id },
+        const finalized = await tx.documentUploadSession.updateMany({
+          where: {
+            id: session.id,
+            organizationId: params.organizationId,
+            status: 'UPLOADING',
+            leaseOwnerToken,
+          },
           data: {
             status: 'COMPLETED',
             documentId: created.id,
             completedAt: new Date(),
+            leaseOwnerToken: null,
+            leaseExpiresAt: null,
+            cleanupPending: false,
           },
         });
+
+        if (finalized.count === 0) {
+          throw new ConflictException(
+            'Upload lease expired or session was modified concurrently',
+          );
+        }
 
         return created;
       });
@@ -364,18 +499,33 @@ export class DocumentUploadService {
         originalFileName: document.originalFileName,
       };
     } catch (err) {
-      await this.storageService
-        .deleteObject(session.storageKey)
-        .catch(() => undefined);
-      await this.prisma.documentUploadSession
-        .update({
-          where: { id: session.id },
-          data: { status: 'FAILED' },
-        })
-        .catch(() => undefined);
-      await this.quotaService
-        .releaseReservation(params.organizationId, session.reservedBytes)
-        .catch(() => undefined);
+      let deleteFailed = false;
+      try {
+        await this.storageService.deleteObject(session.storageKey);
+      } catch {
+        deleteFailed = true;
+      }
+
+      const failClaim = await this.prisma.documentUploadSession.updateMany({
+        where: {
+          id: session.id,
+          organizationId: params.organizationId,
+          status: 'UPLOADING',
+          leaseOwnerToken,
+        },
+        data: {
+          status: 'FAILED',
+          leaseOwnerToken: null,
+          leaseExpiresAt: null,
+          cleanupPending: deleteFailed,
+        },
+      });
+
+      if (failClaim.count > 0) {
+        await this.quotaService
+          .releaseReservation(params.organizationId, session.reservedBytes)
+          .catch(() => undefined);
+      }
       throw err;
     }
   }

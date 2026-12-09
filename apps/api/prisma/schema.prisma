@@ -6250,6 +6250,9 @@ model DocumentUploadSession {
   title            String?                     @db.VarChar(255)
   originalFileName String?                     @map("original_file_name") @db.VarChar(255)
   metadata         Json?
+  leaseOwnerToken  String?                     @map("lease_owner_token") @db.VarChar(80)
+  leaseExpiresAt   DateTime?                   @map("lease_expires_at") @db.Timestamptz(6)
+  cleanupPending   Boolean                     @default(false) @map("cleanup_pending")
   status           DocumentUploadSessionStatus @default(RESERVED)
   expiresAt        DateTime                    @map("expires_at") @db.Timestamptz(6)
   completedAt      DateTime?                   @map("completed_at") @db.Timestamptz(6)
@@ -6263,6 +6266,8 @@ model DocumentUploadSession {
 
   @@unique([organizationId, idempotencyKey])
   @@index([organizationId, status, expiresAt])
+  @@index([status, leaseExpiresAt])
+  @@index([organizationId, cleanupPending])
   @@map("document_upload_sessions")
 }
 

@@ -57,6 +57,12 @@ export interface StorageHealthResult {
   message: string;
 }
 
+export interface ListedStorageObject {
+  key: string;
+  sizeBytes?: number;
+  lastModified?: Date;
+}
+
 export interface MalwareScanOutcome {
   scanStatus:
     'PENDING' | 'CLEAN' | 'INFECTED' | 'FAILED' | 'SCAN_NOT_CONFIGURED';
