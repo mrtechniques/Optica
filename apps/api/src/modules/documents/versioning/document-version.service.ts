@@ -5,6 +5,7 @@ import {
   PayloadTooLargeException,
 } from '@nestjs/common';
 import * as path from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { Readable, Transform } from 'node:stream';
 import { PrismaService } from '../../../database/prisma.service';
 import {
@@ -99,15 +100,21 @@ export class DocumentVersionService {
       declaredSizeBytes: params.declaredSizeBytes,
     });
 
-    await this.quotaService.reserveStorage(
-      ctx.organizationId,
-      params.declaredSizeBytes,
-    );
-
     const newStorageKey = this.storageService.generateKey({
       organizationId: ctx.organizationId,
       versionNumber: doc.currentVersionNumber + 1,
       extension: precheck.extension,
+    });
+    const leaseOwnerToken = randomUUID();
+
+    const reservation = await this.quotaService.createVersionReservation({
+      organizationId: ctx.organizationId,
+      documentId: doc.id,
+      operationType: 'NEW_VERSION',
+      requestedBytesNum: params.declaredSizeBytes,
+      attemptStorageKey: newStorageKey,
+      storageProvider: this.storageService.getProviderName(),
+      leaseOwnerToken,
     });
 
     const maxAllowedBytes = Math.min(
@@ -198,15 +205,14 @@ export class DocumentVersionService {
         }
       }
     } catch (err) {
-      await this.storageService
-        .deleteObject(newStorageKey)
-        .catch(() => undefined);
-      await this.quotaService
-        .releaseReservation(
-          ctx.organizationId,
-          BigInt(params.declaredSizeBytes),
-        )
-        .catch(() => undefined);
+      await this.compensateFailedVersionReservation({
+        organizationId: ctx.organizationId,
+        reservationId: reservation.id,
+        leaseOwnerToken,
+        storageKey: newStorageKey,
+        failureReason:
+          err instanceof Error ? err.message : 'VERSION_STREAM_FAILED',
+      });
 
       if (err instanceof StorageChecksumMismatchError) {
         throw new BadRequestException({
@@ -239,7 +245,7 @@ export class DocumentVersionService {
           const nextVersion =
             Number(locked[0]?.current_version_number ?? 1) + 1;
 
-          await tx.documentVersion.create({
+          const createdVersion = await tx.documentVersion.create({
             data: {
               documentId: doc.id,
               versionNumber: nextVersion,
@@ -273,12 +279,13 @@ export class DocumentVersionService {
             },
           });
 
-          await this.quotaService.commitStorage(
-            ctx.organizationId,
+          await this.quotaService.commitVersionReservation(
             {
-              reservedBytes: BigInt(params.declaredSizeBytes),
+              organizationId: ctx.organizationId,
+              reservationId: reservation.id,
+              leaseOwnerToken,
               actualBytes: BigInt(putResult.sizeBytes),
-              incrementFileCount: false,
+              resultingVersionId: createdVersion.id,
             },
             tx,
           );
@@ -301,15 +308,14 @@ export class DocumentVersionService {
 
       return this.accessService.sanitizeDocumentMetadata(updated);
     } catch (err) {
-      await this.storageService
-        .deleteObject(newStorageKey)
-        .catch(() => undefined);
-      await this.quotaService
-        .releaseReservation(
-          ctx.organizationId,
-          BigInt(params.declaredSizeBytes),
-        )
-        .catch(() => undefined);
+      await this.compensateFailedVersionReservation({
+        organizationId: ctx.organizationId,
+        reservationId: reservation.id,
+        leaseOwnerToken,
+        storageKey: newStorageKey,
+        failureReason:
+          err instanceof Error ? err.message : 'VERSION_FINALIZATION_FAILED',
+      });
       throw err;
     }
   }
@@ -347,8 +353,6 @@ export class DocumentVersionService {
     }
 
     const sizeBytes = Number(targetVersion.fileSizeBytes);
-    await this.quotaService.reserveStorage(ctx.organizationId, sizeBytes);
-
     const extMatch = /\.([a-zA-Z0-9]{1,10})$/.exec(
       targetVersion.originalFileName,
     );
@@ -356,6 +360,17 @@ export class DocumentVersionService {
       organizationId: ctx.organizationId,
       versionNumber: doc.currentVersionNumber + 1,
       extension: extMatch ? extMatch[1] : undefined,
+    });
+    const leaseOwnerToken = randomUUID();
+
+    const reservation = await this.quotaService.createVersionReservation({
+      organizationId: ctx.organizationId,
+      documentId: doc.id,
+      operationType: 'RESTORE_VERSION',
+      requestedBytesNum: sizeBytes,
+      attemptStorageKey: copiedKey,
+      storageProvider: targetVersion.storageProvider,
+      leaseOwnerToken,
     });
 
     try {
@@ -379,7 +394,7 @@ export class DocumentVersionService {
           const nextVersion =
             Number(locked[0]?.current_version_number ?? 1) + 1;
 
-          await tx.documentVersion.create({
+          const createdVersion = await tx.documentVersion.create({
             data: {
               documentId: doc.id,
               versionNumber: nextVersion,
@@ -410,12 +425,13 @@ export class DocumentVersionService {
             },
           });
 
-          await this.quotaService.commitStorage(
-            ctx.organizationId,
+          await this.quotaService.commitVersionReservation(
             {
-              reservedBytes: BigInt(sizeBytes),
+              organizationId: ctx.organizationId,
+              reservationId: reservation.id,
+              leaseOwnerToken,
               actualBytes: targetVersion.fileSizeBytes,
-              incrementFileCount: false,
+              resultingVersionId: createdVersion.id,
             },
             tx,
           );
@@ -439,11 +455,138 @@ export class DocumentVersionService {
 
       return this.accessService.sanitizeDocumentMetadata(updated);
     } catch (err) {
-      await this.storageService.deleteObject(copiedKey).catch(() => undefined);
-      await this.quotaService
-        .releaseReservation(ctx.organizationId, BigInt(sizeBytes))
-        .catch(() => undefined);
+      await this.compensateFailedVersionReservation({
+        organizationId: ctx.organizationId,
+        reservationId: reservation.id,
+        leaseOwnerToken,
+        storageKey: copiedKey,
+        failureReason:
+          err instanceof Error ? err.message : 'VERSION_RESTORE_FAILED',
+      });
       throw err;
     }
+  }
+
+  private async compensateFailedVersionReservation(params: {
+    organizationId: string;
+    reservationId: string;
+    leaseOwnerToken: string;
+    storageKey: string;
+    failureReason: string;
+  }): Promise<void> {
+    let cleanupSucceeded = false;
+    try {
+      await this.storageService.deleteObject(params.storageKey);
+      const stillExists = await this.storageService.objectExists(
+        params.storageKey,
+      );
+      cleanupSucceeded = !stillExists;
+    } catch {
+      cleanupSucceeded = false;
+    }
+
+    if (cleanupSucceeded) {
+      await this.quotaService
+        .releaseVersionReservation({
+          organizationId: params.organizationId,
+          reservationId: params.reservationId,
+          leaseOwnerToken: params.leaseOwnerToken,
+          failureReason: params.failureReason,
+        })
+        .catch(() => undefined);
+    } else {
+      await this.quotaService
+        .markVersionReservationFailedCleanupPending({
+          organizationId: params.organizationId,
+          reservationId: params.reservationId,
+          leaseOwnerToken: params.leaseOwnerToken,
+          failureReason: params.failureReason,
+        })
+        .catch(() => undefined);
+    }
+  }
+
+  async recoverAbandonedVersionReservations(
+    organizationId?: string,
+    limit = 50,
+  ): Promise<{ scanned: number; released: number; failed: number }> {
+    const now = new Date();
+    const candidates = await this.prisma.documentStorageReservation.findMany({
+      where: {
+        ...(organizationId ? { organizationId } : {}),
+        quotaCommitted: false,
+        quotaReleased: false,
+        OR: [
+          { leaseExpiresAt: { lte: now } },
+          { cleanupPending: true },
+          { status: { in: ['FAILED', 'EXPIRED'] } },
+        ],
+      },
+      orderBy: { createdAt: 'asc' },
+      take: limit,
+    });
+
+    let released = 0;
+    let failed = 0;
+
+    for (const res of candidates) {
+      try {
+        if (res.attemptStorageKey) {
+          const versionRef = await this.prisma.documentVersion.findFirst({
+            where: {
+              storageKey: res.attemptStorageKey,
+              document: { organizationId: res.organizationId },
+            },
+            select: { id: true },
+          });
+          if (versionRef) {
+            continue;
+          }
+
+          const exists = await this.storageService.objectExists(
+            res.attemptStorageKey,
+          );
+          if (exists) {
+            await this.storageService.deleteObject(res.attemptStorageKey);
+            const stillExists = await this.storageService.objectExists(
+              res.attemptStorageKey,
+            );
+            if (stillExists) {
+              throw new Error('OBJECT_STILL_EXISTS_AFTER_DELETE');
+            }
+          }
+        }
+
+        const wasReleased = await this.quotaService.releaseVersionReservation({
+          organizationId: res.organizationId,
+          reservationId: res.id,
+          markExpired: true,
+        });
+        if (wasReleased) {
+          released += 1;
+          await this.documentAudit
+            .recordAccess({
+              organizationId: res.organizationId,
+              documentId: res.documentId,
+              actorType: 'SYSTEM',
+              action: 'VERSION_RESERVATION_RECOVERED',
+              reason: `Released abandoned ${res.operationType} reservation ${res.id}`,
+            })
+            .catch(() => undefined);
+        }
+      } catch (err) {
+        failed += 1;
+        await this.quotaService
+          .markVersionReservationFailedCleanupPending({
+            organizationId: res.organizationId,
+            reservationId: res.id,
+            failureReason:
+              err instanceof Error ? err.message : 'RECOVERY_CLEANUP_FAILED',
+          })
+          .catch(() => undefined);
+      }
+    }
+
+    return { scanned: candidates.length, released, failed };
   }
 }

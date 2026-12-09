@@ -31,37 +31,54 @@ export class StorageReconciliationService {
   ): Promise<Set<string>> {
     return this.prisma.$transaction(
       async (tx) => {
-        const [docs, versions, activeSessions, activeAttempts] =
-          await Promise.all([
-            tx.document.findMany({
-              where: { organizationId },
-              select: { storageKey: true },
-            }),
-            tx.documentVersion.findMany({
-              where: { document: { organizationId } },
-              select: { storageKey: true },
-            }),
-            tx.documentUploadSession.findMany({
-              where: {
-                organizationId,
-                status: { in: ['RESERVED', 'UPLOADING'] },
-              },
-              select: { storageKey: true },
-            }),
-            tx.documentUploadAttempt.findMany({
-              where: {
-                organizationId,
-                status: 'ACTIVE',
-              },
-              select: { storageKey: true },
-            }),
-          ]);
+        const [
+          docs,
+          versions,
+          activeSessions,
+          activeAttempts,
+          activeVersionReservations,
+        ] = await Promise.all([
+          tx.document.findMany({
+            where: { organizationId },
+            select: { storageKey: true },
+          }),
+          tx.documentVersion.findMany({
+            where: { document: { organizationId } },
+            select: { storageKey: true },
+          }),
+          tx.documentUploadSession.findMany({
+            where: {
+              organizationId,
+              status: { in: ['RESERVED', 'UPLOADING'] },
+            },
+            select: { storageKey: true },
+          }),
+          tx.documentUploadAttempt.findMany({
+            where: {
+              organizationId,
+              status: 'ACTIVE',
+            },
+            select: { storageKey: true },
+          }),
+          tx.documentStorageReservation.findMany({
+            where: {
+              organizationId,
+              quotaCommitted: false,
+              quotaReleased: false,
+              attemptStorageKey: { not: null },
+            },
+            select: { attemptStorageKey: true },
+          }),
+        ]);
 
         return new Set<string>([
           ...docs.map((d) => d.storageKey),
           ...versions.map((v) => v.storageKey),
           ...activeSessions.map((s) => s.storageKey),
           ...activeAttempts.map((a) => a.storageKey),
+          ...activeVersionReservations
+            .map((r) => r.attemptStorageKey)
+            .filter((k): k is string => Boolean(k)),
         ]);
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
@@ -72,7 +89,7 @@ export class StorageReconciliationService {
     organizationId: string,
     storageKey: string,
   ): Promise<boolean> {
-    const [docCount, versionCount, sessionCount, attemptCount] =
+    const [docCount, versionCount, sessionCount, attemptCount, resCount] =
       await Promise.all([
         this.prisma.document.count({ where: { organizationId, storageKey } }),
         this.prisma.documentVersion.count({
@@ -92,8 +109,15 @@ export class StorageReconciliationService {
             status: { in: ['ACTIVE', 'SUCCEEDED'] },
           },
         }),
+        this.prisma.documentStorageReservation.count({
+          where: {
+            organizationId,
+            attemptStorageKey: storageKey,
+            quotaReleased: false,
+          },
+        }),
       ]);
-    return docCount + versionCount + sessionCount + attemptCount > 0;
+    return docCount + versionCount + sessionCount + attemptCount + resCount > 0;
   }
 
   async reconcileOrganizationStorage(params: {

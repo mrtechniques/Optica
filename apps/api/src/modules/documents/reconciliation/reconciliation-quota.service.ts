@@ -52,6 +52,7 @@ export class ReconciliationQuotaService {
       versionAgg,
       archivedVersionAgg,
       outstandingSessions,
+      outstandingVersionReservations,
     ] = await Promise.all([
       client.documentStorageUsage.findUnique({
         where: { organizationId },
@@ -93,6 +94,15 @@ export class ReconciliationQuotaService {
         },
         _sum: { reservedBytes: true },
       }),
+      client.documentStorageReservation.aggregate({
+        where: {
+          organizationId,
+          quotaCommitted: false,
+          quotaReleased: false,
+          reservedBytes: { gt: BigInt(0) },
+        },
+        _sum: { reservedBytes: true },
+      }),
     ]);
 
     const recorded: QuotaCountersBigInt = {
@@ -104,7 +114,9 @@ export class ReconciliationQuotaService {
 
     const expected: QuotaCountersBigInt = {
       usedBytes: BigInt(versionAgg._sum.fileSizeBytes ?? 0),
-      reservedBytes: BigInt(outstandingSessions._sum.reservedBytes ?? 0),
+      reservedBytes:
+        BigInt(outstandingSessions._sum.reservedBytes ?? 0) +
+        BigInt(outstandingVersionReservations._sum.reservedBytes ?? 0),
       archivedBytes: BigInt(archivedVersionAgg._sum.fileSizeBytes ?? 0),
       fileCount: logicalDocsCount,
     };
