@@ -1,0 +1,38 @@
+import {
+  OPTICA_MODULE_KEYS,
+  OPTICA_PERMISSIONS,
+  PERMISSION_MODULE_MAP,
+  VALID_PERMISSION_KEYS,
+} from '@optica/shared';
+
+describe('Document & File Management Domain Foundation (Module 19)', () => {
+  it('registers DOCUMENTS platform module key', () => {
+    expect(OPTICA_MODULE_KEYS.DOCUMENTS).toBe('documents');
+  });
+
+  it('registers all 15 granular documents.* permissions mapped to documents module', () => {
+    const docPermissions = [
+      OPTICA_PERMISSIONS.DOCUMENTS_DASHBOARD_VIEW,
+      OPTICA_PERMISSIONS.DOCUMENTS_VIEW,
+      OPTICA_PERMISSIONS.DOCUMENTS_UPLOAD,
+      OPTICA_PERMISSIONS.DOCUMENTS_DOWNLOAD,
+      OPTICA_PERMISSIONS.DOCUMENTS_PREVIEW,
+      OPTICA_PERMISSIONS.DOCUMENTS_UPDATE_METADATA,
+      OPTICA_PERMISSIONS.DOCUMENTS_REPLACE,
+      OPTICA_PERMISSIONS.DOCUMENTS_VERSION_HISTORY_VIEW,
+      OPTICA_PERMISSIONS.DOCUMENTS_VERSION_RESTORE,
+      OPTICA_PERMISSIONS.DOCUMENTS_ARCHIVE,
+      OPTICA_PERMISSIONS.DOCUMENTS_DELETE,
+      OPTICA_PERMISSIONS.DOCUMENTS_SHARE,
+      OPTICA_PERMISSIONS.DOCUMENTS_RETENTION_MANAGE,
+      OPTICA_PERMISSIONS.DOCUMENTS_AUDIT_VIEW,
+      OPTICA_PERMISSIONS.DOCUMENTS_STORAGE_USAGE_VIEW,
+    ];
+
+    expect(docPermissions).toHaveLength(15);
+    for (const perm of docPermissions) {
+      expect(VALID_PERMISSION_KEYS.has(perm)).toBe(true);
+      expect(PERMISSION_MODULE_MAP[perm]).toBe(OPTICA_MODULE_KEYS.DOCUMENTS);
+    }
+  });
+});

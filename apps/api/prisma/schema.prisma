@@ -783,6 +783,13 @@ model User {
   savedReports                  SavedReport[]                  @relation("SavedReportCreatedBy")
   reportExportJobs              ReportExportJob[]              @relation("ReportExportCreatedBy")
   scheduledReports              ScheduledReport[]              @relation("ScheduledReportCreatedBy")
+  uploadedDocuments             Document[]                     @relation("DocumentUploadedBy")
+  legalHoldDocuments            Document[]                     @relation("DocumentLegalHoldBy")
+  deletionAuthorizedDocuments   Document[]                     @relation("DocumentDeletionAuthorizedBy")
+  deletedDocuments              Document[]                     @relation("DocumentDeletedBy")
+  uploadedDocumentVersions      DocumentVersion[]              @relation("DocumentVersionUploadedBy")
+  createdDocumentShares         DocumentShare[]                @relation("DocumentShareCreatedBy")
+  documentUploadSessions        DocumentUploadSession[]        @relation("DocumentUploadSessionCreatedBy")
 
   @@index([status])
   @@map("users")
@@ -964,6 +971,13 @@ model Organization {
   customerSegments        CustomerSegment[]
   marketingCampaigns      MarketingCampaign[]
   opticalCalculationRecords OpticalCalculationRecord[]
+  documentCategoryConfigs   DocumentCategoryConfig[]
+  documentRetentionPolicies DocumentRetentionPolicy[]
+  documents                 Document[]
+  documentShares            DocumentShare[]
+  documentAccessLogs        DocumentAccessLog[]
+  documentUploadSessions    DocumentUploadSession[]
+  documentStorageUsage      DocumentStorageUsage?
 
   @@index([status])
   @@map("organizations")
@@ -1084,6 +1098,8 @@ model Branch {
   notificationSchedules   NotificationSchedule[]
   savedReports            SavedReport[]
   scheduledReports        ScheduledReport[]
+  documents               Document[]
+  documentUploadSessions  DocumentUploadSession[]
 
   @@unique([organizationId, code])
   @@index([organizationId, isActive])
@@ -1465,6 +1481,8 @@ model Customer {
   referralsMade        CustomerReferral[]          @relation("ReferralReferrer")
   referralsReceived    CustomerReferral[]          @relation("ReferralReferred")
   campaignRecipients   MarketingCampaignRecipient[]
+  documents            Document[]
+  documentShares       DocumentShare[] @relation("DocumentShareCustomer")
 
   @@unique([organizationId, customerNumber])
   @@index([organizationId, status, createdAt])
@@ -2182,6 +2200,7 @@ model Supplier {
   purchaseReturns    PurchaseReturn[]
   supplierInvoices   SupplierInvoice[]
   opticalLaboratories OpticalLaboratory[]
+  centralDocuments   Document[]
 
   @@unique([organizationId, supplierCode])
   @@index([organizationId, status])
@@ -2279,11 +2298,13 @@ model SupplierDocument {
   externalUrl       String?  @map("external_url") @db.VarChar(500)
   notes             String?  @db.VarChar(500)
   uploadedById      String?  @map("uploaded_by_id") @db.Uuid
+  documentId        String?  @unique @map("document_id") @db.Uuid
   createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt         DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   supplier     Supplier     @relation(fields: [supplierId], references: [id], onDelete: Cascade)
+  document     Document?    @relation(fields: [documentId], references: [id], onDelete: SetNull)
 
   @@index([organizationId, supplierId])
   @@map("supplier_documents")
@@ -2337,6 +2358,7 @@ model PurchaseOrder {
   goodsReceivedNotes GoodsReceivedNote[]
   purchaseReturns    PurchaseReturn[]
   supplierInvoices   SupplierInvoice[]
+  documents          Document[]
 
   @@unique([organizationId, purchaseOrderNumber])
   @@index([organizationId, branchId, status])
@@ -2435,6 +2457,7 @@ model GoodsReceivedNote {
   items            GoodsReceivedNoteItem[]
   purchaseReturns  PurchaseReturn[]
   supplierInvoices SupplierInvoice[]
+  documents        Document[]
 
   @@unique([organizationId, grnNumber])
   @@unique([organizationId, idempotencyKey])
@@ -2881,6 +2904,7 @@ model SalesInvoice {
   sale         Sale?        @relation(fields: [saleId], references: [id], onDelete: SetNull)
   salesReturn  SalesReturn? @relation(fields: [salesReturnId], references: [id], onDelete: SetNull)
   createdBy    User?        @relation("SalesInvoiceCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  documents    Document[]
 
   @@unique([organizationId, financialYear, invoiceNumber])
   @@index([organizationId, branchId, issuedAt])
@@ -3103,6 +3127,8 @@ model Patient {
   externalPrescriptions ExternalPrescription[]
   clinicalDocuments     ClinicalDocument[]
   spectacleOrders       SpectacleOrder[]
+  documents             Document[]
+  documentShares        DocumentShare[] @relation("DocumentSharePatient")
 
   @@unique([organizationId, patientNumber])
   @@index([organizationId, status, createdAt])
@@ -3191,6 +3217,7 @@ model Appointment {
   guardianCustomer    Customer?          @relation("AppointmentGuardianCustomer", fields: [guardianCustomerId], references: [id], onDelete: SetNull)
   queueEntry          ClinicQueueEntry?
   encounter           ClinicalEncounter?
+  documents           Document[]
 
   @@unique([organizationId, appointmentNumber])
   @@index([organizationId, branchId, appointmentDate, status])
@@ -3260,6 +3287,7 @@ model ClinicalEncounter {
   measurements  ExaminationMeasurement[]
   prescriptions Prescription[]
   documents     ClinicalDocument[]
+  centralDocuments Document[]
 
   @@unique([organizationId, encounterNumber])
   @@index([organizationId, branchId, encounterDate, status])
@@ -3368,6 +3396,7 @@ model Prescription {
   items                PrescriptionItem[]
   sales                Sale[]
   spectacleOrders      SpectacleOrder[]
+  documents            Document[]
 
   @@unique([organizationId, prescriptionNumber])
   @@index([organizationId, patientId, status])
@@ -3439,6 +3468,7 @@ model ClinicalDocument {
   fileName         String               @map("file_name") @db.VarChar(255)
   storageReference String               @map("storage_reference") @db.VarChar(500)
   uploadedById     String?              @map("uploaded_by_id") @db.Uuid
+  documentId       String?              @unique @map("document_id") @db.Uuid
   uploadedAt       DateTime             @default(now()) @map("uploaded_at") @db.Timestamptz(6)
   notes            String?              @db.VarChar(500)
 
@@ -3446,6 +3476,7 @@ model ClinicalDocument {
   patient      Patient            @relation(fields: [patientId], references: [id], onDelete: Cascade)
   encounter    ClinicalEncounter? @relation(fields: [encounterId], references: [id], onDelete: SetNull)
   uploadedBy   User?              @relation("ClinicalDocUploadedBy", fields: [uploadedById], references: [id], onDelete: SetNull)
+  document     Document?          @relation(fields: [documentId], references: [id], onDelete: SetNull)
 
   @@index([organizationId, patientId])
   @@map("clinical_documents")
@@ -3556,6 +3587,7 @@ model SpectacleOrder {
   deliveries           SpectacleDelivery[]
   remakes              SpectacleRemake[]
   warranties           SpectacleWarranty[]
+  documents            Document[]
 
   @@unique([organizationId, orderNumber])
   @@index([organizationId, branchId, status, orderDate])
@@ -5430,6 +5462,7 @@ model CustomerPortalSupportTicket {
   customer      Customer                      @relation(fields: [customerId], references: [id], onDelete: Cascade)
   portalAccount CustomerPortalAccount         @relation(fields: [portalAccountId], references: [id], onDelete: Cascade)
   messages      CustomerPortalSupportMessage[]
+  documents     Document[]
 
   @@unique([organizationId, ticketNumber])
   @@index([organizationId, customerId, status])
@@ -5915,6 +5948,7 @@ model OpticalCalculationRecord {
 
   organization   Organization           @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   formulaVersion OpticalFormulaVersion? @relation(fields: [formulaVersionId], references: [id], onDelete: SetNull)
+  documents      Document[]
 
   @@index([organizationId, createdAt])
   @@index([organizationId, patientId])
@@ -5937,4 +5971,306 @@ model OpticalReferenceEntry {
   updatedAt        DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   @@map("optical_reference_entries")
+}
+
+// =============================================================================
+// MODULE 19: DOCUMENT & FILE MANAGEMENT
+// =============================================================================
+
+enum DocumentStatus {
+  UPLOADING
+  PENDING_SCAN
+  SCAN_NOT_CONFIGURED
+  AVAILABLE
+  QUARANTINED
+  FAILED
+  ARCHIVED
+  DELETION_PENDING
+  DELETED
+}
+
+enum DocumentScanStatus {
+  PENDING
+  CLEAN
+  INFECTED
+  FAILED
+  SCAN_NOT_CONFIGURED
+}
+
+enum DocumentIntegrityStatus {
+  PENDING
+  VERIFIED
+  MISMATCH
+  UNVERIFIED
+}
+
+enum DocumentVisibility {
+  PRIVATE
+  BRANCH
+  ORGANIZATION
+  CLINICAL_RESTRICTED
+  PORTAL_SHARED
+}
+
+enum DocumentUploadSessionStatus {
+  RESERVED
+  UPLOADING
+  COMPLETED
+  FAILED
+  EXPIRED
+  CANCELLED
+}
+
+model DocumentCategoryConfig {
+  id                   String   @id @default(uuid()) @db.Uuid
+  organizationId       String?  @map("organization_id") @db.Uuid
+  code                 String   @db.VarChar(80)
+  name                 String   @db.VarChar(120)
+  scope                String   @db.VarChar(60)
+  description          String?  @db.VarChar(300)
+  defaultRetentionDays Int?     @map("default_retention_days")
+  isClinicalProtected  Boolean  @default(false) @map("is_clinical_protected")
+  isSystem             Boolean  @default(false) @map("is_system")
+  isActive             Boolean  @default(true) @map("is_active")
+  createdAt            DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization? @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  documents    Document[]
+
+  @@unique([organizationId, code])
+  @@index([isActive, scope])
+  @@map("document_category_configs")
+}
+
+model DocumentRetentionPolicy {
+  id                   String   @id @default(uuid()) @db.Uuid
+  organizationId       String?  @map("organization_id") @db.Uuid
+  policyCode           String   @map("policy_code") @db.VarChar(80)
+  name                 String   @db.VarChar(120)
+  categoryCode         String?  @map("category_code") @db.VarChar(80)
+  retentionDays        Int      @map("retention_days")
+  minimumRetentionDays Int?     @map("minimum_retention_days")
+  autoArchiveAfterDays Int?     @map("auto_archive_after_days")
+  allowAutoDelete      Boolean  @default(false) @map("allow_auto_delete")
+  requiresLegalReview  Boolean  @default(false) @map("requires_legal_review")
+  isActive             Boolean  @default(true) @map("is_active")
+  createdAt            DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization? @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  documents    Document[]
+
+  @@unique([organizationId, policyCode])
+  @@index([isActive, categoryCode])
+  @@map("document_retention_policies")
+}
+
+model Document {
+  id                     String                  @id @default(uuid()) @db.Uuid
+  organizationId         String                  @map("organization_id") @db.Uuid
+  branchId               String?                 @map("branch_id") @db.Uuid
+  documentNumber         String                  @map("document_number") @db.VarChar(80)
+  title                  String                  @db.VarChar(255)
+  description            String?                 @db.VarChar(1000)
+  categoryConfigId       String?                 @map("category_config_id") @db.Uuid
+  categoryCode           String                  @map("category_code") @db.VarChar(80)
+  documentType           String                  @map("document_type") @db.VarChar(80)
+  mimeType               String                  @map("mime_type") @db.VarChar(160)
+  originalFileName       String                  @map("original_file_name") @db.VarChar(255)
+  storedFileName         String                  @map("stored_file_name") @db.VarChar(255)
+  storageProvider        String                  @map("storage_provider") @db.VarChar(40)
+  storageKey             String                  @map("storage_key") @db.VarChar(500)
+  fileSizeBytes          BigInt                  @map("file_size_bytes")
+  checksumSha256         String                  @map("checksum_sha256") @db.VarChar(64)
+  encryptionStatus       String                  @default("SERVER_SIDE") @map("encryption_status") @db.VarChar(40)
+  scanStatus             DocumentScanStatus      @default(PENDING) @map("scan_status")
+  scanResultMessage      String?                 @map("scan_result_message") @db.VarChar(500)
+  scannedAt              DateTime?               @map("scanned_at") @db.Timestamptz(6)
+  integrityStatus        DocumentIntegrityStatus @default(PENDING) @map("integrity_status")
+  integrityVerifiedAt    DateTime?               @map("integrity_verified_at") @db.Timestamptz(6)
+  uploadCompletedAt      DateTime?               @map("upload_completed_at") @db.Timestamptz(6)
+  status                 DocumentStatus          @default(UPLOADING)
+  visibility             DocumentVisibility      @default(ORGANIZATION)
+  currentVersionNumber   Int                     @default(1) @map("current_version_number")
+  uploadedById           String?                 @map("uploaded_by_id") @db.Uuid
+
+  retentionPolicyId      String?                 @map("retention_policy_id") @db.Uuid
+  retentionUntil         DateTime?               @map("retention_until") @db.Timestamptz(6)
+  legalHold              Boolean                 @default(false) @map("legal_hold")
+  legalHoldReason        String?                 @map("legal_hold_reason") @db.VarChar(500)
+  legalHoldSetById       String?                 @map("legal_hold_set_by_id") @db.Uuid
+  legalHoldSetAt         DateTime?               @map("legal_hold_set_at") @db.Timestamptz(6)
+  archivedAt             DateTime?               @map("archived_at") @db.Timestamptz(6)
+  deletionAuthorizedById String?                 @map("deletion_authorized_by_id") @db.Uuid
+  deletionAuthorizedAt   DateTime?               @map("deletion_authorized_at") @db.Timestamptz(6)
+  deletionReason         String?                 @map("deletion_reason") @db.VarChar(500)
+  deletedById            String?                 @map("deleted_by_id") @db.Uuid
+  deletedAt              DateTime?               @map("deleted_at") @db.Timestamptz(6)
+
+  customerId             String?                 @map("customer_id") @db.Uuid
+  patientId              String?                 @map("patient_id") @db.Uuid
+  prescriptionId         String?                 @map("prescription_id") @db.Uuid
+  encounterId            String?                 @map("encounter_id") @db.Uuid
+  appointmentId          String?                 @map("appointment_id") @db.Uuid
+  spectacleOrderId       String?                 @map("spectacle_order_id") @db.Uuid
+  salesInvoiceId         String?                 @map("sales_invoice_id") @db.Uuid
+  supplierId             String?                 @map("supplier_id") @db.Uuid
+  purchaseOrderId        String?                 @map("purchase_order_id") @db.Uuid
+  grnId                  String?                 @map("grn_id") @db.Uuid
+  opticalCalculationId   String?                 @map("optical_calculation_id") @db.Uuid
+  supportTicketId        String?                 @map("support_ticket_id") @db.Uuid
+
+  createdAt              DateTime                @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt              DateTime                @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization         Organization                 @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  branch               Branch?                      @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  categoryConfig       DocumentCategoryConfig?      @relation(fields: [categoryConfigId], references: [id], onDelete: SetNull)
+  retentionPolicy      DocumentRetentionPolicy?     @relation(fields: [retentionPolicyId], references: [id], onDelete: SetNull)
+  uploadedBy           User?                        @relation("DocumentUploadedBy", fields: [uploadedById], references: [id], onDelete: SetNull)
+  legalHoldSetBy       User?                        @relation("DocumentLegalHoldBy", fields: [legalHoldSetById], references: [id], onDelete: SetNull)
+  deletionAuthorizedBy User?                        @relation("DocumentDeletionAuthorizedBy", fields: [deletionAuthorizedById], references: [id], onDelete: SetNull)
+  deletedBy            User?                        @relation("DocumentDeletedBy", fields: [deletedById], references: [id], onDelete: SetNull)
+  customer             Customer?                    @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  patient              Patient?                     @relation(fields: [patientId], references: [id], onDelete: SetNull)
+  prescription         Prescription?                @relation(fields: [prescriptionId], references: [id], onDelete: SetNull)
+  encounter            ClinicalEncounter?           @relation(fields: [encounterId], references: [id], onDelete: SetNull)
+  appointment          Appointment?                 @relation(fields: [appointmentId], references: [id], onDelete: SetNull)
+  spectacleOrder       SpectacleOrder?              @relation(fields: [spectacleOrderId], references: [id], onDelete: SetNull)
+  salesInvoice         SalesInvoice?                @relation(fields: [salesInvoiceId], references: [id], onDelete: SetNull)
+  supplier             Supplier?                    @relation(fields: [supplierId], references: [id], onDelete: SetNull)
+  purchaseOrder        PurchaseOrder?               @relation(fields: [purchaseOrderId], references: [id], onDelete: SetNull)
+  grn                  GoodsReceivedNote?           @relation(fields: [grnId], references: [id], onDelete: SetNull)
+  opticalCalculation   OpticalCalculationRecord?    @relation(fields: [opticalCalculationId], references: [id], onDelete: SetNull)
+  supportTicket        CustomerPortalSupportTicket? @relation(fields: [supportTicketId], references: [id], onDelete: SetNull)
+
+  clinicalDocument     ClinicalDocument?
+  supplierDocument     SupplierDocument?
+
+  versions             DocumentVersion[]
+  shares               DocumentShare[]
+  accessLogs           DocumentAccessLog[]
+  uploadSessions       DocumentUploadSession[]
+
+  @@unique([organizationId, documentNumber])
+  @@index([organizationId, status, createdAt])
+  @@index([organizationId, branchId, status])
+  @@index([organizationId, categoryCode, status])
+  @@index([organizationId, patientId])
+  @@index([organizationId, customerId])
+  @@index([organizationId, spectacleOrderId])
+  @@index([organizationId, supplierId])
+  @@index([organizationId, salesInvoiceId])
+  @@index([organizationId, legalHold, retentionUntil])
+  @@map("documents")
+}
+
+model DocumentVersion {
+  id               String   @id @default(uuid()) @db.Uuid
+  documentId       String   @map("document_id") @db.Uuid
+  versionNumber    Int      @map("version_number")
+  storageProvider  String   @map("storage_provider") @db.VarChar(40)
+  storageKey       String   @map("storage_key") @db.VarChar(500)
+  originalFileName String   @map("original_file_name") @db.VarChar(255)
+  mimeType         String   @map("mime_type") @db.VarChar(160)
+  fileSizeBytes    BigInt   @map("file_size_bytes")
+  checksumSha256   String   @map("checksum_sha256") @db.VarChar(64)
+  uploadedById     String?  @map("uploaded_by_id") @db.Uuid
+  changeReason     String?  @map("change_reason") @db.VarChar(500)
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  document   Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  uploadedBy User?    @relation("DocumentVersionUploadedBy", fields: [uploadedById], references: [id], onDelete: SetNull)
+
+  @@unique([documentId, versionNumber])
+  @@index([documentId, createdAt])
+  @@map("document_versions")
+}
+
+model DocumentShare {
+  id                   String    @id @default(uuid()) @db.Uuid
+  organizationId       String    @map("organization_id") @db.Uuid
+  documentId           String    @map("document_id") @db.Uuid
+  sharedWithCustomerId String?   @map("shared_with_customer_id") @db.Uuid
+  sharedWithPatientId  String?   @map("shared_with_patient_id") @db.Uuid
+  allowPortalDownload  Boolean   @default(true) @map("allow_portal_download")
+  expiresAt            DateTime? @map("expires_at") @db.Timestamptz(6)
+  revokedAt            DateTime? @map("revoked_at") @db.Timestamptz(6)
+  createdById          String?   @map("created_by_id") @db.Uuid
+  createdAt            DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  organization       Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  document           Document     @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  sharedWithCustomer Customer?    @relation("DocumentShareCustomer", fields: [sharedWithCustomerId], references: [id], onDelete: Cascade)
+  sharedWithPatient  Patient?     @relation("DocumentSharePatient", fields: [sharedWithPatientId], references: [id], onDelete: Cascade)
+  createdBy          User?        @relation("DocumentShareCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, documentId])
+  @@index([organizationId, sharedWithCustomerId])
+  @@index([organizationId, sharedWithPatientId])
+  @@map("document_shares")
+}
+
+model DocumentAccessLog {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  documentId     String   @map("document_id") @db.Uuid
+  versionNumber  Int?     @map("version_number")
+  actorType      String   @map("actor_type") @db.VarChar(40)
+  actorId        String?  @map("actor_id") @db.Uuid
+  action         String   @db.VarChar(60)
+  reason         String?  @db.VarChar(500)
+  ipAddress      String?  @map("ip_address") @db.VarChar(64)
+  userAgent      String?  @map("user_agent") @db.VarChar(300)
+  metadata       Json?
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  document     Document     @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, documentId, createdAt])
+  @@index([organizationId, actorId, createdAt])
+  @@map("document_access_logs")
+}
+
+model DocumentUploadSession {
+  id               String                      @id @default(uuid()) @db.Uuid
+  organizationId   String                      @map("organization_id") @db.Uuid
+  branchId         String?                     @map("branch_id") @db.Uuid
+  documentId       String?                     @map("document_id") @db.Uuid
+  storageProvider  String                      @map("storage_provider") @db.VarChar(40)
+  storageKey       String                      @map("storage_key") @db.VarChar(500)
+  expectedMimeType String                      @map("expected_mime_type") @db.VarChar(160)
+  reservedBytes    BigInt                      @map("reserved_bytes")
+  expectedSha256   String?                     @map("expected_sha256") @db.VarChar(64)
+  status           DocumentUploadSessionStatus @default(RESERVED)
+  expiresAt        DateTime                    @map("expires_at") @db.Timestamptz(6)
+  completedAt      DateTime?                   @map("completed_at") @db.Timestamptz(6)
+  createdById      String?                     @map("created_by_id") @db.Uuid
+  createdAt        DateTime                    @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  branch       Branch?      @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  document     Document?    @relation(fields: [documentId], references: [id], onDelete: SetNull)
+  createdBy    User?        @relation("DocumentUploadSessionCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, status, expiresAt])
+  @@map("document_upload_sessions")
+}
+
+model DocumentStorageUsage {
+  id               String    @id @default(uuid()) @db.Uuid
+  organizationId   String    @unique @map("organization_id") @db.Uuid
+  usedBytes        BigInt    @default(0) @map("used_bytes")
+  reservedBytes    BigInt    @default(0) @map("reserved_bytes")
+  archivedBytes    BigInt    @default(0) @map("archived_bytes")
+  fileCount        Int       @default(0) @map("file_count")
+  lastReconciledAt DateTime? @map("last_reconciled_at") @db.Timestamptz(6)
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@map("document_storage_usages")
 }
