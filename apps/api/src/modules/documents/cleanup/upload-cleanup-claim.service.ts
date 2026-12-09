@@ -221,6 +221,84 @@ export class UploadCleanupClaimService {
     return count > 0;
   }
 
+  async renewAttemptClaim(
+    attemptId: string,
+    claimToken: string,
+    ttlMs = DEFAULT_CLEANUP_CLAIM_TTL_MS,
+  ): Promise<boolean> {
+    const now = new Date();
+    const res = await this.prisma.documentUploadAttempt.updateMany({
+      where: {
+        id: attemptId,
+        cleanupClaimToken: claimToken,
+        cleanupClaimExpiresAt: { gt: now },
+      },
+      data: {
+        cleanupClaimExpiresAt: new Date(now.getTime() + ttlMs),
+      },
+    });
+    return res.count > 0;
+  }
+
+  async renewSessionClaim(
+    sessionId: string,
+    claimToken: string,
+    ttlMs = DEFAULT_CLEANUP_CLAIM_TTL_MS,
+  ): Promise<boolean> {
+    const now = new Date();
+    const res = await this.prisma.documentUploadSession.updateMany({
+      where: {
+        id: sessionId,
+        cleanupClaimToken: claimToken,
+        cleanupClaimExpiresAt: { gt: now },
+      },
+      data: {
+        cleanupClaimExpiresAt: new Date(now.getTime() + ttlMs),
+      },
+    });
+    return res.count > 0;
+  }
+
+  async renewBatchClaims(params: {
+    sessionIds: string[];
+    sessionClaimToken?: string;
+    attemptIds: string[];
+    attemptClaimToken?: string;
+    ttlMs?: number;
+  }): Promise<{ sessionsRenewed: number; attemptsRenewed: number }> {
+    const now = new Date();
+    const newExpiry = new Date(
+      now.getTime() + (params.ttlMs ?? DEFAULT_CLEANUP_CLAIM_TTL_MS),
+    );
+    const [sessRes, attRes] = await Promise.all([
+      params.sessionIds.length > 0 && params.sessionClaimToken
+        ? this.prisma.documentUploadSession.updateMany({
+            where: {
+              id: { in: params.sessionIds },
+              cleanupClaimToken: params.sessionClaimToken,
+              cleanupClaimExpiresAt: { gt: now },
+            },
+            data: { cleanupClaimExpiresAt: newExpiry },
+          })
+        : Promise.resolve({ count: 0 }),
+      params.attemptIds.length > 0 && params.attemptClaimToken
+        ? this.prisma.documentUploadAttempt.updateMany({
+            where: {
+              id: { in: params.attemptIds },
+              cleanupClaimToken: params.attemptClaimToken,
+              cleanupClaimExpiresAt: { gt: now },
+            },
+            data: { cleanupClaimExpiresAt: newExpiry },
+          })
+        : Promise.resolve({ count: 0 }),
+    ]);
+
+    return {
+      sessionsRenewed: sessRes.count,
+      attemptsRenewed: attRes.count,
+    };
+  }
+
   async finalizeAttemptSuccess(params: {
     attemptId: string;
     claimToken: string;

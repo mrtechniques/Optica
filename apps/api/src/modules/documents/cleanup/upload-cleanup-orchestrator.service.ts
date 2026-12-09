@@ -12,6 +12,7 @@ import { UploadCleanupClaimService } from './upload-cleanup-claim.service';
 import { UploadCleanupRecoveryService } from './upload-cleanup-recovery.service';
 import {
   CleanupEligibilitySnapshot,
+  DEFAULT_CLEANUP_CLAIM_TTL_MS,
   DOCUMENT_UPLOAD_CLEANUP_JOB,
   MAX_CLEANUP_ATTEMPTS,
   UploadCleanupBatchSummary,
@@ -240,7 +241,7 @@ export class UploadCleanupOrchestratorService {
   }
 
   async executeCleanupBatch(
-    payload?: UploadCleanupJobPayload & { jobId?: string },
+    payload?: UploadCleanupJobPayload & { jobId?: string; claimTtlMs?: number },
   ): Promise<UploadCleanupBatchSummary> {
     if (payload?.dryRun) {
       return this.runDryRun({
@@ -256,6 +257,7 @@ export class UploadCleanupOrchestratorService {
       Math.max(1, payload?.batchSize ?? this.getDefaultBatchSize()),
     );
     const cutoff = this.getCutoff(payload?.gracePeriodMinutes);
+    const claimTtlMs = payload?.claimTtlMs ?? DEFAULT_CLEANUP_CLAIM_TTL_MS;
 
     await this.cleanupAudit.record({
       action: 'CLEANUP_BATCH_STARTED',
@@ -271,13 +273,45 @@ export class UploadCleanupOrchestratorService {
         organizationId: payload?.organizationId,
         batchSize,
         cutoff,
+        claimTtlMs,
       }),
       this.claimService.claimEligibleSessions({
         organizationId: payload?.organizationId,
         batchSize,
         cutoff,
+        claimTtlMs,
       }),
     ]);
+
+    const remainingAttemptIds = new Set(claimedAttempts.map((a) => a.id));
+    const remainingSessionIds = new Set(claimedSessions.map((s) => s.id));
+    let claimOwnershipLost = false;
+    const renewIntervalMs = Math.max(25, Math.floor(claimTtlMs / 3));
+
+    const renewalTimer =
+      claimedAttempts.length > 0 || claimedSessions.length > 0
+        ? setInterval(() => {
+            void this.claimService
+              .renewBatchClaims({
+                attemptIds: Array.from(remainingAttemptIds),
+                attemptClaimToken: claimedAttempts[0]?.cleanupClaimToken,
+                sessionIds: Array.from(remainingSessionIds),
+                sessionClaimToken: claimedSessions[0]?.cleanupClaimToken,
+                ttlMs: claimTtlMs,
+              })
+              .then((res) => {
+                if (
+                  (remainingAttemptIds.size > 0 && res.attemptsRenewed === 0) ||
+                  (remainingSessionIds.size > 0 && res.sessionsRenewed === 0)
+                ) {
+                  claimOwnershipLost = true;
+                }
+              })
+              .catch(() => {
+                claimOwnershipLost = true;
+              });
+          }, renewIntervalMs)
+        : null;
 
     let cleanedAttempts = 0;
     let cleanedSessions = 0;
@@ -288,25 +322,43 @@ export class UploadCleanupOrchestratorService {
       claimedAttempts.filter((a) => a.recoveredStaleClaim).length +
       claimedSessions.filter((s) => s.recoveredStaleClaim).length;
 
-    for (const attempt of claimedAttempts) {
-      const outcome = await this.recoveryService.recoverClaimedAttempt(
-        attempt,
-        payload?.jobId,
-      );
-      if (outcome === 'CLEANED') cleanedAttempts += 1;
-      else if (outcome === 'SKIPPED') skippedProtectedCount += 1;
-      else failedCount += 1;
-    }
+    try {
+      for (const attempt of claimedAttempts) {
+        if (claimOwnershipLost) {
+          skippedProtectedCount += 1;
+          remainingAttemptIds.delete(attempt.id);
+          continue;
+        }
+        const outcome = await this.recoveryService.recoverClaimedAttempt(
+          attempt,
+          payload?.jobId,
+        );
+        remainingAttemptIds.delete(attempt.id);
+        if (outcome === 'CLEANED') cleanedAttempts += 1;
+        else if (outcome === 'SKIPPED') skippedProtectedCount += 1;
+        else failedCount += 1;
+      }
 
-    for (const session of claimedSessions) {
-      const res = await this.recoveryService.recoverClaimedSession(
-        session,
-        payload?.jobId,
-      );
-      releasedQuotaBytes += res.releasedBytes;
-      if (res.outcome === 'CLEANED') cleanedSessions += 1;
-      else if (res.outcome === 'SKIPPED') skippedProtectedCount += 1;
-      else failedCount += 1;
+      for (const session of claimedSessions) {
+        if (claimOwnershipLost) {
+          skippedProtectedCount += 1;
+          remainingSessionIds.delete(session.id);
+          continue;
+        }
+        const res = await this.recoveryService.recoverClaimedSession(
+          session,
+          payload?.jobId,
+        );
+        remainingSessionIds.delete(session.id);
+        releasedQuotaBytes += res.releasedBytes;
+        if (res.outcome === 'CLEANED') cleanedSessions += 1;
+        else if (res.outcome === 'SKIPPED') skippedProtectedCount += 1;
+        else failedCount += 1;
+      }
+    } finally {
+      if (renewalTimer) {
+        clearInterval(renewalTimer);
+      }
     }
 
     const summary: UploadCleanupBatchSummary = {
