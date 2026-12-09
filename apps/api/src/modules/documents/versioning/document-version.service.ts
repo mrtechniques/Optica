@@ -225,56 +225,67 @@ export class DocumentVersionService {
       scannerProvider === 'clamav' ? 'PENDING_SCAN' : 'SCAN_NOT_CONFIGURED';
 
     try {
-      const updated = await this.prisma.$transaction(async (tx) => {
-        const locked = await tx.$queryRaw<
-          Array<{ current_version_number: number }>
-        >`
-          SELECT "current_version_number"
-          FROM "documents"
-          WHERE "id" = ${doc.id}::uuid AND "organization_id" = ${ctx.organizationId}::uuid
-          FOR UPDATE
-        `;
-        const nextVersion = Number(locked[0]?.current_version_number ?? 1) + 1;
+      const updated = await this.quotaService.withOrganizationQuotaLock(
+        ctx.organizationId,
+        async (tx) => {
+          const locked = await tx.$queryRaw<
+            Array<{ current_version_number: number }>
+          >`
+            SELECT "current_version_number"
+            FROM "documents"
+            WHERE "id" = ${doc.id}::uuid AND "organization_id" = ${ctx.organizationId}::uuid
+            FOR UPDATE
+          `;
+          const nextVersion =
+            Number(locked[0]?.current_version_number ?? 1) + 1;
 
-        await tx.documentVersion.create({
-          data: {
-            documentId: doc.id,
-            versionNumber: nextVersion,
-            storageProvider: putResult.provider,
-            storageKey: newStorageKey,
-            originalFileName: precheck.safeFileName,
-            mimeType: precheck.normalizedMimeType,
-            fileSizeBytes: BigInt(putResult.sizeBytes),
-            checksumSha256: putResult.checksumSha256,
-            uploadedById: ctx.userId,
-            changeReason: params.changeReason?.trim() || 'Version replacement',
-          },
-        });
+          await tx.documentVersion.create({
+            data: {
+              documentId: doc.id,
+              versionNumber: nextVersion,
+              storageProvider: putResult.provider,
+              storageKey: newStorageKey,
+              originalFileName: precheck.safeFileName,
+              mimeType: precheck.normalizedMimeType,
+              fileSizeBytes: BigInt(putResult.sizeBytes),
+              checksumSha256: putResult.checksumSha256,
+              uploadedById: ctx.userId,
+              changeReason:
+                params.changeReason?.trim() || 'Version replacement',
+            },
+          });
 
-        return tx.document.update({
-          where: { id: doc.id },
-          data: {
-            currentVersionNumber: nextVersion,
-            storageProvider: putResult.provider,
-            storageKey: newStorageKey,
-            storedFileName: path.basename(newStorageKey),
-            originalFileName: precheck.safeFileName,
-            mimeType: precheck.normalizedMimeType,
-            fileSizeBytes: BigInt(putResult.sizeBytes),
-            checksumSha256: putResult.checksumSha256,
-            scanStatus,
-            status: docStatus,
-            integrityStatus: 'VERIFIED',
-            integrityVerifiedAt: new Date(),
-          },
-        });
-      });
+          const nextDoc = await tx.document.update({
+            where: { id: doc.id },
+            data: {
+              currentVersionNumber: nextVersion,
+              storageProvider: putResult.provider,
+              storageKey: newStorageKey,
+              storedFileName: path.basename(newStorageKey),
+              originalFileName: precheck.safeFileName,
+              mimeType: precheck.normalizedMimeType,
+              fileSizeBytes: BigInt(putResult.sizeBytes),
+              checksumSha256: putResult.checksumSha256,
+              scanStatus,
+              status: docStatus,
+              integrityStatus: 'VERIFIED',
+              integrityVerifiedAt: new Date(),
+            },
+          });
 
-      await this.quotaService.commitStorage(ctx.organizationId, {
-        reservedBytes: BigInt(params.declaredSizeBytes),
-        actualBytes: BigInt(putResult.sizeBytes),
-        incrementFileCount: false,
-      });
+          await this.quotaService.commitStorage(
+            ctx.organizationId,
+            {
+              reservedBytes: BigInt(params.declaredSizeBytes),
+              actualBytes: BigInt(putResult.sizeBytes),
+              incrementFileCount: false,
+            },
+            tx,
+          );
+
+          return nextDoc;
+        },
+      );
 
       await this.documentAudit.recordAccess({
         organizationId: ctx.organizationId,
@@ -350,53 +361,64 @@ export class DocumentVersionService {
         destinationKey: copiedKey,
       });
 
-      const updated = await this.prisma.$transaction(async (tx) => {
-        const locked = await tx.$queryRaw<
-          Array<{ current_version_number: number }>
-        >`
-          SELECT "current_version_number"
-          FROM "documents"
-          WHERE "id" = ${doc.id}::uuid AND "organization_id" = ${ctx.organizationId}::uuid
-          FOR UPDATE
-        `;
-        const nextVersion = Number(locked[0]?.current_version_number ?? 1) + 1;
+      const updated = await this.quotaService.withOrganizationQuotaLock(
+        ctx.organizationId,
+        async (tx) => {
+          const locked = await tx.$queryRaw<
+            Array<{ current_version_number: number }>
+          >`
+            SELECT "current_version_number"
+            FROM "documents"
+            WHERE "id" = ${doc.id}::uuid AND "organization_id" = ${ctx.organizationId}::uuid
+            FOR UPDATE
+          `;
+          const nextVersion =
+            Number(locked[0]?.current_version_number ?? 1) + 1;
 
-        await tx.documentVersion.create({
-          data: {
-            documentId: doc.id,
-            versionNumber: nextVersion,
-            storageProvider: targetVersion.storageProvider,
-            storageKey: copiedKey,
-            originalFileName: targetVersion.originalFileName,
-            mimeType: targetVersion.mimeType,
-            fileSizeBytes: targetVersion.fileSizeBytes,
-            checksumSha256: targetVersion.checksumSha256,
-            uploadedById: ctx.userId,
-            changeReason:
-              reason?.trim() || `Restored from version ${targetVersionNumber}`,
-          },
-        });
+          await tx.documentVersion.create({
+            data: {
+              documentId: doc.id,
+              versionNumber: nextVersion,
+              storageProvider: targetVersion.storageProvider,
+              storageKey: copiedKey,
+              originalFileName: targetVersion.originalFileName,
+              mimeType: targetVersion.mimeType,
+              fileSizeBytes: targetVersion.fileSizeBytes,
+              checksumSha256: targetVersion.checksumSha256,
+              uploadedById: ctx.userId,
+              changeReason:
+                reason?.trim() ||
+                `Restored from version ${targetVersionNumber}`,
+            },
+          });
 
-        return tx.document.update({
-          where: { id: doc.id },
-          data: {
-            currentVersionNumber: nextVersion,
-            storageProvider: targetVersion.storageProvider,
-            storageKey: copiedKey,
-            storedFileName: path.basename(copiedKey),
-            originalFileName: targetVersion.originalFileName,
-            mimeType: targetVersion.mimeType,
-            fileSizeBytes: targetVersion.fileSizeBytes,
-            checksumSha256: targetVersion.checksumSha256,
-          },
-        });
-      });
+          const nextDoc = await tx.document.update({
+            where: { id: doc.id },
+            data: {
+              currentVersionNumber: nextVersion,
+              storageProvider: targetVersion.storageProvider,
+              storageKey: copiedKey,
+              storedFileName: path.basename(copiedKey),
+              originalFileName: targetVersion.originalFileName,
+              mimeType: targetVersion.mimeType,
+              fileSizeBytes: targetVersion.fileSizeBytes,
+              checksumSha256: targetVersion.checksumSha256,
+            },
+          });
 
-      await this.quotaService.commitStorage(ctx.organizationId, {
-        reservedBytes: BigInt(sizeBytes),
-        actualBytes: targetVersion.fileSizeBytes,
-        incrementFileCount: false,
-      });
+          await this.quotaService.commitStorage(
+            ctx.organizationId,
+            {
+              reservedBytes: BigInt(sizeBytes),
+              actualBytes: targetVersion.fileSizeBytes,
+              incrementFileCount: false,
+            },
+            tx,
+          );
+
+          return nextDoc;
+        },
+      );
 
       await this.documentAudit.recordAccess({
         organizationId: ctx.organizationId,

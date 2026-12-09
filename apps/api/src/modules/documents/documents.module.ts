@@ -14,7 +14,9 @@ import { UploadCleanupOrchestratorService } from './cleanup/upload-cleanup-orche
 import { UploadCleanupProcessor } from './cleanup/upload-cleanup.processor';
 import { UploadCleanupRecoveryService } from './cleanup/upload-cleanup-recovery.service';
 import { UploadCleanupScheduler } from './cleanup/upload-cleanup.scheduler';
+import { PlatformQuotaCorrectionController } from './reconciliation/platform-quota-correction.controller';
 import { PlatformReconciliationController } from './reconciliation/platform-reconciliation.controller';
+import { QuotaCorrectionService } from './reconciliation/quota-correction.service';
 import { ReconciliationController } from './reconciliation/reconciliation.controller';
 import { ReconciliationEngineService } from './reconciliation/reconciliation-engine.service';
 import { ReconciliationProcessor } from './reconciliation/reconciliation.processor';
@@ -40,6 +42,7 @@ import { OoxmlValidationSemaphore } from './validation/ooxml-validation-semaphor
     DocumentsController,
     UploadCleanupController,
     PlatformReconciliationController,
+    PlatformQuotaCorrectionController,
   ],
   providers: [
     DocumentAuditService,
@@ -64,6 +67,7 @@ import { OoxmlValidationSemaphore } from './validation/ooxml-validation-semaphor
     ReconciliationQuotaService,
     ReconciliationReportService,
     ReconciliationEngineService,
+    QuotaCorrectionService,
     ReconciliationProcessor,
     ReconciliationScheduler,
   ],
@@ -87,6 +91,7 @@ import { OoxmlValidationSemaphore } from './validation/ooxml-validation-semaphor
     ReconciliationQuotaService,
     ReconciliationReportService,
     ReconciliationEngineService,
+    QuotaCorrectionService,
   ],
 })
 export class DocumentsModule {}

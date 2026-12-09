@@ -981,6 +981,7 @@ model Organization {
   documentStorageUsage      DocumentStorageUsage?
   reconciliationReports     StorageReconciliationReport[]
   reconciliationIssues      StorageReconciliationIssue[]
+  quotaCorrections          StorageQuotaCorrection[]
 
   @@index([status])
   @@map("organizations")
@@ -6376,6 +6377,7 @@ model StorageReconciliationReport {
 
   organization Organization?               @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   issues       StorageReconciliationIssue[]
+  corrections  StorageQuotaCorrection[]
 
   @@index([organizationId, createdAt])
   @@index([status, createdAt])
@@ -6405,4 +6407,28 @@ model StorageReconciliationIssue {
   @@index([reportId, category, severity])
   @@index([organizationId, createdAt])
   @@map("storage_reconciliation_issues")
+}
+
+model StorageQuotaCorrection {
+  id                         String    @id @default(uuid()) @db.Uuid
+  organizationId             String    @map("organization_id") @db.Uuid
+  previewReportId            String    @map("preview_report_id") @db.Uuid
+  idempotencyKey             String    @map("idempotency_key") @db.VarChar(120)
+  status                     String    @db.VarChar(30)
+  reason                     String    @db.VarChar(500)
+  initiatedByPlatformAdminId String?   @map("initiated_by_platform_admin_id") @db.Uuid
+  beforeValues               Json      @map("before_values")
+  expectedValues             Json      @map("expected_values")
+  afterValues                Json      @map("after_values")
+  deltas                     Json
+  createdAt                  DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  completedAt                DateTime? @map("completed_at") @db.Timestamptz(6)
+
+  organization Organization                @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  report       StorageReconciliationReport @relation(fields: [previewReportId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, idempotencyKey])
+  @@index([organizationId, createdAt])
+  @@index([previewReportId])
+  @@map("storage_quota_corrections")
 }

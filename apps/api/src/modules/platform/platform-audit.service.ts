@@ -21,7 +21,14 @@ export class PlatformAuditService {
   constructor(private readonly prisma: PrismaService) {}
 
   async record(input: PlatformAuditRecordInput): Promise<void> {
-    await this.prisma.platformAuditLog.create({
+    await this.recordWithTransaction(this.prisma, input);
+  }
+
+  async recordWithTransaction(
+    tx: Prisma.TransactionClient | PrismaService,
+    input: PlatformAuditRecordInput,
+  ): Promise<void> {
+    await tx.platformAuditLog.create({
       data: {
         actorAdminId: input.actorAdminId ?? null,
         actorEmail: input.actorEmail ?? null,

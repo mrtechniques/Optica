@@ -1,12 +1,28 @@
 import { Injectable } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../database/prisma.service';
 import type {
   QuotaCountersSnapshot,
   QuotaDriftSummary,
 } from './reconciliation.types';
 
+export interface QuotaCountersBigInt {
+  usedBytes: bigint;
+  reservedBytes: bigint;
+  archivedBytes: bigint;
+  fileCount: number;
+}
+
+export interface QuotaDriftBigIntResult {
+  recorded: QuotaCountersBigInt;
+  expected: QuotaCountersBigInt;
+  drift: QuotaCountersBigInt;
+  hasDrift: boolean;
+  calculatedAt: string;
+}
+
 /**
- * Quota Reconciliation Invariants (Phase 6.3.1):
+ * Quota Reconciliation Invariants (Phase 6.3.1 / 6.4.1):
  * 1. `usedBytes` represents committed, retained physical document/version storage
  *    (includes AVAILABLE, SCAN_NOT_CONFIGURED, PENDING_SCAN, QUARANTINED, ARCHIVED,
  *    DELETION_PENDING, and soft-DELETED/FAILED docs that still retain DocumentVersion rows).
@@ -19,15 +35,17 @@ import type {
  * 6. Released reservations (`quotaReleased=true`) are excluded from `reservedBytes`.
  * 7. Historical retained versions remain included in `usedBytes` without double-counting Document rows.
  * 8. `fileCount` counts logical documents (not physical versions).
- * 9. Reconciliation detects drift only and never mutates quota counters in Phase 6.3.1.
+ * 9. Calculation uses BigInt precision and never mutates quota counters.
  */
 @Injectable()
 export class ReconciliationQuotaService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async compareOrganizationQuota(
+  async compareOrganizationQuotaBigInt(
     organizationId: string,
-  ): Promise<QuotaDriftSummary> {
+    externalTx?: Prisma.TransactionClient,
+  ): Promise<QuotaDriftBigIntResult> {
+    const client = externalTx ?? this.prisma;
     const [
       usage,
       logicalDocsCount,
@@ -35,10 +53,10 @@ export class ReconciliationQuotaService {
       archivedVersionAgg,
       outstandingSessions,
     ] = await Promise.all([
-      this.prisma.documentStorageUsage.findUnique({
+      client.documentStorageUsage.findUnique({
         where: { organizationId },
       }),
-      this.prisma.document.count({
+      client.document.count({
         where: {
           organizationId,
           OR: [
@@ -48,7 +66,7 @@ export class ReconciliationQuotaService {
           ],
         },
       }),
-      this.prisma.documentVersion.aggregate({
+      client.documentVersion.aggregate({
         where: {
           document: {
             organizationId,
@@ -57,7 +75,7 @@ export class ReconciliationQuotaService {
         },
         _sum: { fileSizeBytes: true },
       }),
-      this.prisma.documentVersion.aggregate({
+      client.documentVersion.aggregate({
         where: {
           document: {
             organizationId,
@@ -66,7 +84,7 @@ export class ReconciliationQuotaService {
         },
         _sum: { fileSizeBytes: true },
       }),
-      this.prisma.documentUploadSession.aggregate({
+      client.documentUploadSession.aggregate({
         where: {
           organizationId,
           quotaCommitted: false,
@@ -77,23 +95,21 @@ export class ReconciliationQuotaService {
       }),
     ]);
 
-    const recorded: QuotaCountersSnapshot = {
-      usedBytes: Number(usage?.usedBytes ?? BigInt(0)),
-      reservedBytes: Number(usage?.reservedBytes ?? BigInt(0)),
-      archivedBytes: Number(usage?.archivedBytes ?? BigInt(0)),
+    const recorded: QuotaCountersBigInt = {
+      usedBytes: BigInt(usage?.usedBytes ?? 0),
+      reservedBytes: BigInt(usage?.reservedBytes ?? 0),
+      archivedBytes: BigInt(usage?.archivedBytes ?? 0),
       fileCount: usage?.fileCount ?? 0,
     };
 
-    const expected: QuotaCountersSnapshot = {
-      usedBytes: Number(versionAgg._sum.fileSizeBytes ?? BigInt(0)),
-      reservedBytes: Number(
-        outstandingSessions._sum.reservedBytes ?? BigInt(0),
-      ),
-      archivedBytes: Number(archivedVersionAgg._sum.fileSizeBytes ?? BigInt(0)),
+    const expected: QuotaCountersBigInt = {
+      usedBytes: BigInt(versionAgg._sum.fileSizeBytes ?? 0),
+      reservedBytes: BigInt(outstandingSessions._sum.reservedBytes ?? 0),
+      archivedBytes: BigInt(archivedVersionAgg._sum.fileSizeBytes ?? 0),
       fileCount: logicalDocsCount,
     };
 
-    const drift: QuotaCountersSnapshot = {
+    const drift: QuotaCountersBigInt = {
       usedBytes: expected.usedBytes - recorded.usedBytes,
       reservedBytes: expected.reservedBytes - recorded.reservedBytes,
       archivedBytes: expected.archivedBytes - recorded.archivedBytes,
@@ -105,10 +121,35 @@ export class ReconciliationQuotaService {
       expected,
       drift,
       hasDrift:
-        drift.usedBytes !== 0 ||
-        drift.reservedBytes !== 0 ||
-        drift.archivedBytes !== 0 ||
+        drift.usedBytes !== BigInt(0) ||
+        drift.reservedBytes !== BigInt(0) ||
+        drift.archivedBytes !== BigInt(0) ||
         drift.fileCount !== 0,
+      calculatedAt: new Date().toISOString(),
+    };
+  }
+
+  async compareOrganizationQuota(
+    organizationId: string,
+    externalTx?: Prisma.TransactionClient,
+  ): Promise<QuotaDriftSummary> {
+    const res = await this.compareOrganizationQuotaBigInt(
+      organizationId,
+      externalTx,
+    );
+
+    const toSnapshot = (b: QuotaCountersBigInt): QuotaCountersSnapshot => ({
+      usedBytes: Number(b.usedBytes),
+      reservedBytes: Number(b.reservedBytes),
+      archivedBytes: Number(b.archivedBytes),
+      fileCount: b.fileCount,
+    });
+
+    return {
+      recorded: toSnapshot(res.recorded),
+      expected: toSnapshot(res.expected),
+      drift: toSnapshot(res.drift),
+      hasDrift: res.hasDrift,
     };
   }
 }

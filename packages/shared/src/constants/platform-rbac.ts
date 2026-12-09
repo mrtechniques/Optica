@@ -36,6 +36,7 @@ export const PLATFORM_PERMISSIONS = {
   BILLING_SETTINGS_MANAGE: 'platform.billing.settings.manage',
   REFUNDS_APPROVE: 'platform.refunds.approve',
   RECONCILIATION_VIEW: 'platform.documents.reconciliation.view',
+  QUOTA_RECONCILE: 'platform.documents.quota_reconcile',
 } as const;
 
 export type PlatformPermission =
@@ -73,6 +74,7 @@ export const PLATFORM_ROLE_PERMISSIONS: Record<
     PLATFORM_PERMISSIONS.PLANS_MANAGE,
     PLATFORM_PERMISSIONS.BILLING_INVOICES_VIEW,
     PLATFORM_PERMISSIONS.RECONCILIATION_VIEW,
+    PLATFORM_PERMISSIONS.QUOTA_RECONCILE,
   ],
   PLATFORM_SUPPORT: [
     PLATFORM_PERMISSIONS.DASHBOARD_VIEW,

@@ -86,10 +86,15 @@ export class StorageQuotaService {
     };
   }
 
-  private async ensureAndLockUsageRow(
+  async ensureAndLockUsageRow(
     tx: Prisma.TransactionClient,
     organizationId: string,
-  ): Promise<{ usedBytes: bigint; reservedBytes: bigint; fileCount: number }> {
+  ): Promise<{
+    usedBytes: bigint;
+    reservedBytes: bigint;
+    archivedBytes: bigint;
+    fileCount: number;
+  }> {
     await tx.$executeRaw`
       INSERT INTO "document_storage_usages" (
         "id", "organization_id", "used_bytes", "reserved_bytes", "archived_bytes", "file_count", "created_at", "updated_at"
@@ -99,9 +104,14 @@ export class StorageQuotaService {
     `;
 
     const rows = await tx.$queryRaw<
-      Array<{ used_bytes: bigint; reserved_bytes: bigint; file_count: number }>
+      Array<{
+        used_bytes: bigint;
+        reserved_bytes: bigint;
+        archived_bytes: bigint;
+        file_count: number;
+      }>
     >`
-      SELECT "used_bytes", "reserved_bytes", "file_count"
+      SELECT "used_bytes", "reserved_bytes", "archived_bytes", "file_count"
       FROM "document_storage_usages"
       WHERE "organization_id" = ${organizationId}::uuid
       FOR UPDATE
@@ -111,8 +121,35 @@ export class StorageQuotaService {
     return {
       usedBytes: BigInt(row?.used_bytes ?? 0),
       reservedBytes: BigInt(row?.reserved_bytes ?? 0),
+      archivedBytes: BigInt(row?.archived_bytes ?? 0),
       fileCount: Number(row?.file_count ?? 0),
     };
+  }
+
+  async withOrganizationQuotaLock<T>(
+    organizationId: string,
+    fn: (
+      tx: Prisma.TransactionClient,
+      usage: {
+        usedBytes: bigint;
+        reservedBytes: bigint;
+        archivedBytes: bigint;
+        fileCount: number;
+      },
+    ) => Promise<T>,
+    externalTx?: Prisma.TransactionClient,
+  ): Promise<T> {
+    if (externalTx) {
+      const usage = await this.ensureAndLockUsageRow(
+        externalTx,
+        organizationId,
+      );
+      return fn(externalTx, usage);
+    }
+    return this.prisma.$transaction(async (tx) => {
+      const usage = await this.ensureAndLockUsageRow(tx, organizationId);
+      return fn(tx, usage);
+    });
   }
 
   async reserveStorage(
@@ -269,32 +306,63 @@ export class StorageQuotaService {
       actualBytes: bigint;
       incrementFileCount?: boolean;
     },
+    externalTx?: Prisma.TransactionClient,
   ): Promise<void> {
-    const updatedUsedBytes = await this.prisma.$transaction(async (tx) => {
-      const usage = await this.ensureAndLockUsageRow(tx, organizationId);
-      const releaseAmt =
-        usage.reservedBytes >= params.reservedBytes
-          ? params.reservedBytes
-          : usage.reservedBytes;
+    const updatedUsedBytes = await this.withOrganizationQuotaLock(
+      organizationId,
+      async (tx, usage) => {
+        const releaseAmt =
+          usage.reservedBytes >= params.reservedBytes
+            ? params.reservedBytes
+            : usage.reservedBytes;
 
-      const newReserved = usage.reservedBytes - releaseAmt;
-      const newUsed = usage.usedBytes + params.actualBytes;
-      const newCount =
-        usage.fileCount + (params.incrementFileCount === false ? 0 : 1);
+        const newReserved = usage.reservedBytes - releaseAmt;
+        const newUsed = usage.usedBytes + params.actualBytes;
+        const newCount =
+          usage.fileCount + (params.incrementFileCount === false ? 0 : 1);
 
-      await tx.documentStorageUsage.update({
-        where: { organizationId },
-        data: {
-          reservedBytes: newReserved,
-          usedBytes: newUsed,
-          fileCount: newCount,
-        },
-      });
+        await tx.documentStorageUsage.update({
+          where: { organizationId },
+          data: {
+            reservedBytes: newReserved,
+            usedBytes: newUsed,
+            fileCount: newCount,
+          },
+        });
 
-      return newUsed;
-    });
+        return newUsed;
+      },
+      externalTx,
+    );
 
-    await this.syncSubscriptionSnapshot(organizationId, updatedUsedBytes);
+    if (!externalTx) {
+      await this.syncSubscriptionSnapshot(organizationId, updatedUsedBytes);
+    }
+  }
+
+  async adjustArchivedBytes(
+    organizationId: string,
+    deltaBytes: bigint,
+    externalTx?: Prisma.TransactionClient,
+  ): Promise<void> {
+    if (deltaBytes === BigInt(0)) return;
+    await this.withOrganizationQuotaLock(
+      organizationId,
+      async (tx, usage) => {
+        const nextArchived = usage.archivedBytes + deltaBytes;
+        const clampedArchived =
+          nextArchived < BigInt(0)
+            ? BigInt(0)
+            : nextArchived > usage.usedBytes
+              ? usage.usedBytes
+              : nextArchived;
+        await tx.documentStorageUsage.update({
+          where: { organizationId },
+          data: { archivedBytes: clampedArchived },
+        });
+      },
+      externalTx,
+    );
   }
 
   async releaseReservation(
@@ -364,32 +432,40 @@ export class StorageQuotaService {
     return updated;
   }
 
-  private async syncSubscriptionSnapshot(
+  async syncSubscriptionSnapshot(
     organizationId: string,
     usedBytes: bigint,
+    externalTx?: Prisma.TransactionClient,
   ): Promise<void> {
-    const subscription = await this.prisma.subscription.findUnique({
+    const client = externalTx ?? this.prisma;
+    const subscription = await client.subscription.findUnique({
       where: { organizationId },
       select: { id: true },
     });
     if (!subscription) return;
 
+    const oneMb = BigInt(1024 * 1024);
     const storageUsedMb =
-      usedBytes === BigInt(0)
+      usedBytes <= BigInt(0)
         ? 0
-        : Math.max(1, Math.ceil(Number(usedBytes) / (1024 * 1024)));
+        : Math.max(1, Number((usedBytes + oneMb - BigInt(1)) / oneMb));
 
-    const latestSnapshot =
-      await this.prisma.subscriptionUsageSnapshot.findFirst({
-        where: { subscriptionId: subscription.id },
-        orderBy: { capturedAt: 'desc' },
-      });
+    const latestSnapshot = await client.subscriptionUsageSnapshot.findFirst({
+      where: { subscriptionId: subscription.id },
+      orderBy: { capturedAt: 'desc' },
+    });
 
-    if (latestSnapshot) {
-      await this.prisma.subscriptionUsageSnapshot.update({
-        where: { id: latestSnapshot.id },
-        data: { storageUsedMb },
-      });
-    }
+    // Never overwrite historical snapshots; append a new current-state observation
+    await client.subscriptionUsageSnapshot.create({
+      data: {
+        subscriptionId: subscription.id,
+        organizationId,
+        activeBranchesCount: latestSnapshot?.activeBranchesCount ?? 0,
+        activeUsersCount: latestSnapshot?.activeUsersCount ?? 0,
+        monthlyInvoicesCount: latestSnapshot?.monthlyInvoicesCount ?? 0,
+        storageUsedMb,
+        capturedAt: new Date(),
+      },
+    });
   }
 }
