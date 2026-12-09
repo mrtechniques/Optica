@@ -615,6 +615,8 @@ export class StorageQuotaService {
             leaseExpiresAt,
             storageProvider: params.storageProvider,
             attemptStorageKey: params.attemptStorageKey,
+            ioStartedAt: now,
+            ioOutcome: 'IN_FLIGHT',
             expiresAt,
           },
         });
@@ -681,15 +683,87 @@ export class StorageQuotaService {
     }
   }
 
+  async markVersionIoCompleted(params: {
+    organizationId: string;
+    reservationId: string;
+    outcome: 'SUCCEEDED' | 'FAILED';
+  }): Promise<void> {
+    await this.prisma.documentStorageReservation.updateMany({
+      where: {
+        id: params.reservationId,
+        organizationId: params.organizationId,
+      },
+      data: {
+        ioCompletedAt: new Date(),
+        ioOutcome: params.outcome,
+      },
+    });
+  }
+
+  async markVersionLateWriteCleanupPending(params: {
+    organizationId: string;
+    reservationId: string;
+    failureReason: string;
+  }): Promise<void> {
+    await this.withOrganizationQuotaLock(params.organizationId, async (tx) => {
+      await tx.documentStorageReservation.updateMany({
+        where: {
+          id: params.reservationId,
+          organizationId: params.organizationId,
+          quotaCommitted: false,
+        },
+        data: {
+          cleanupPending: true,
+          ioOutcome: 'LATE_WRITE_PENDING_CLEANUP',
+          failureReason: params.failureReason.slice(0, 500),
+          leaseOwnerToken: null,
+          leaseExpiresAt: null,
+        },
+      });
+    });
+  }
+
+  async clearVersionLateWriteCleanupPending(params: {
+    organizationId: string;
+    reservationId: string;
+    recoveryClaimToken: string;
+  }): Promise<boolean> {
+    const now = new Date();
+    return this.withOrganizationQuotaLock(params.organizationId, async (tx) => {
+      const updated = await tx.documentStorageReservation.updateMany({
+        where: {
+          id: params.reservationId,
+          organizationId: params.organizationId,
+          quotaCommitted: false,
+          quotaReleased: true,
+          cleanupPending: true,
+          recoveryClaimToken: params.recoveryClaimToken,
+          recoveryClaimExpiresAt: { gt: now },
+        },
+        data: {
+          cleanupPending: false,
+          ioOutcome: 'LATE_WRITE_CLEANED',
+          recoveryClaimToken: null,
+          recoveryClaimExpiresAt: null,
+        },
+      });
+      return updated.count === 1;
+    });
+  }
+
   async claimVersionReservationForRecovery(params: {
     organizationId: string;
     reservationId: string;
     claimToken: string;
     claimTtlMs?: number;
+    ioGracePeriodMs?: number;
   }): Promise<boolean> {
     const now = new Date();
     const claimExpiresAt = new Date(
       now.getTime() + (params.claimTtlMs ?? 120_000),
+    );
+    const ioGraceCutoff = new Date(
+      now.getTime() - (params.ioGracePeriodMs ?? 60_000),
     );
 
     return this.withOrganizationQuotaLock(params.organizationId, async (tx) => {
@@ -698,13 +772,21 @@ export class StorageQuotaService {
           id: params.reservationId,
           organizationId: params.organizationId,
           quotaCommitted: false,
-          quotaReleased: false,
+          OR: [{ quotaReleased: false }, { cleanupPending: true }],
           AND: [
             {
               OR: [
                 { leaseOwnerToken: null },
                 { leaseExpiresAt: null },
                 { leaseExpiresAt: { lte: now } },
+              ],
+            },
+            {
+              OR: [
+                { ioCompletedAt: { not: null } },
+                { ioOutcome: { not: 'IN_FLIGHT' } },
+                { leaseExpiresAt: null },
+                { leaseExpiresAt: { lte: ioGraceCutoff } },
               ],
             },
             {
@@ -747,7 +829,7 @@ export class StorageQuotaService {
         recoveryClaimToken: claimToken,
         recoveryClaimExpiresAt: { gt: new Date() },
         quotaCommitted: false,
-        quotaReleased: false,
+        OR: [{ quotaReleased: false }, { cleanupPending: true }],
       },
     });
     return count > 0;

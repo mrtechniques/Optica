@@ -204,7 +204,20 @@ export class DocumentVersionService {
           releasePermit();
         }
       }
+
+      await this.quotaService.markVersionIoCompleted({
+        organizationId: ctx.organizationId,
+        reservationId: reservation.id,
+        outcome: 'SUCCEEDED',
+      });
     } catch (err) {
+      await this.quotaService
+        .markVersionIoCompleted({
+          organizationId: ctx.organizationId,
+          reservationId: reservation.id,
+          outcome: 'FAILED',
+        })
+        .catch(() => undefined);
       await this.compensateFailedVersionReservation({
         organizationId: ctx.organizationId,
         reservationId: reservation.id,
@@ -389,6 +402,12 @@ export class DocumentVersionService {
         destinationKey: copiedKey,
       });
 
+      await this.quotaService.markVersionIoCompleted({
+        organizationId: ctx.organizationId,
+        reservationId: reservation.id,
+        outcome: 'SUCCEEDED',
+      });
+
       const updated = await this.quotaService.withOrganizationQuotaLock(
         ctx.organizationId,
         async (tx) => {
@@ -473,6 +492,13 @@ export class DocumentVersionService {
 
       return this.accessService.sanitizeDocumentMetadata(updated);
     } catch (err) {
+      await this.quotaService
+        .markVersionIoCompleted({
+          organizationId: ctx.organizationId,
+          reservationId: reservation.id,
+          outcome: 'FAILED',
+        })
+        .catch(() => undefined);
       await this.compensateFailedVersionReservation({
         organizationId: ctx.organizationId,
         reservationId: reservation.id,
@@ -504,20 +530,40 @@ export class DocumentVersionService {
     }
 
     if (cleanupSucceeded) {
-      await this.quotaService
+      const released = await this.quotaService
         .releaseVersionReservation({
           organizationId: params.organizationId,
           reservationId: params.reservationId,
           leaseOwnerToken: params.leaseOwnerToken,
           failureReason: params.failureReason,
         })
-        .catch(() => undefined);
+        .catch(() => false);
+      if (!released) {
+        await this.prisma.documentStorageReservation
+          .updateMany({
+            where: {
+              id: params.reservationId,
+              organizationId: params.organizationId,
+              quotaReleased: true,
+              cleanupPending: true,
+            },
+            data: { cleanupPending: false, ioOutcome: 'LATE_WRITE_CLEANED' },
+          })
+          .catch(() => undefined);
+      }
     } else {
       await this.quotaService
         .markVersionReservationFailedCleanupPending({
           organizationId: params.organizationId,
           reservationId: params.reservationId,
           leaseOwnerToken: params.leaseOwnerToken,
+          failureReason: params.failureReason,
+        })
+        .catch(() => undefined);
+      await this.quotaService
+        .markVersionLateWriteCleanupPending({
+          organizationId: params.organizationId,
+          reservationId: params.reservationId,
           failureReason: params.failureReason,
         })
         .catch(() => undefined);
@@ -528,9 +574,11 @@ export class DocumentVersionService {
     organizationId?: string,
     limit = 50,
     claimTtlMs = 120_000,
+    ioGracePeriodMs = 60_000,
   ): Promise<{
     scanned: number;
     released: number;
+    deferredInFlight: number;
     skipped: number;
     failed: number;
   }> {
@@ -539,7 +587,7 @@ export class DocumentVersionService {
       where: {
         ...(organizationId ? { organizationId } : {}),
         quotaCommitted: false,
-        quotaReleased: false,
+        OR: [{ quotaReleased: false }, { cleanupPending: true }],
         AND: [
           {
             OR: [
@@ -570,10 +618,21 @@ export class DocumentVersionService {
     });
 
     let released = 0;
+    let deferredInFlight = 0;
     let skipped = 0;
     let failed = 0;
 
     for (const res of candidates) {
+      if (
+        res.ioOutcome === 'IN_FLIGHT' &&
+        !res.ioCompletedAt &&
+        res.leaseExpiresAt &&
+        res.leaseExpiresAt.getTime() + ioGracePeriodMs > now.getTime()
+      ) {
+        deferredInFlight += 1;
+        continue;
+      }
+
       const claimToken = randomUUID();
       const claimed =
         await this.quotaService.claimVersionReservationForRecovery({
@@ -581,6 +640,7 @@ export class DocumentVersionService {
           reservationId: res.id,
           claimToken,
           claimTtlMs,
+          ioGracePeriodMs,
         });
       if (!claimed) {
         skipped += 1;
@@ -639,25 +699,41 @@ export class DocumentVersionService {
           }
         }
 
-        const wasReleased = await this.quotaService.releaseVersionReservation({
-          organizationId: res.organizationId,
-          reservationId: res.id,
-          recoveryClaimToken: claimToken,
-          markExpired: true,
-        });
-        if (wasReleased) {
-          released += 1;
-          await this.documentAudit
-            .recordAccess({
+        if (res.quotaReleased) {
+          const cleared =
+            await this.quotaService.clearVersionLateWriteCleanupPending({
               organizationId: res.organizationId,
-              documentId: res.documentId,
-              actorType: 'SYSTEM',
-              action: 'VERSION_RESERVATION_RECOVERED',
-              reason: `Released abandoned ${res.operationType} reservation ${res.id}`,
-            })
-            .catch(() => undefined);
+              reservationId: res.id,
+              recoveryClaimToken: claimToken,
+            });
+          if (cleared) {
+            released += 1;
+          } else {
+            skipped += 1;
+          }
         } else {
-          skipped += 1;
+          const wasReleased = await this.quotaService.releaseVersionReservation(
+            {
+              organizationId: res.organizationId,
+              reservationId: res.id,
+              recoveryClaimToken: claimToken,
+              markExpired: true,
+            },
+          );
+          if (wasReleased) {
+            released += 1;
+            await this.documentAudit
+              .recordAccess({
+                organizationId: res.organizationId,
+                documentId: res.documentId,
+                actorType: 'SYSTEM',
+                action: 'VERSION_RESERVATION_RECOVERED',
+                reason: `Released abandoned ${res.operationType} reservation ${res.id}`,
+              })
+              .catch(() => undefined);
+          } else {
+            skipped += 1;
+          }
         }
       } catch (err) {
         failed += 1;
@@ -673,6 +749,12 @@ export class DocumentVersionService {
       }
     }
 
-    return { scanned: candidates.length, released, skipped, failed };
+    return {
+      scanned: candidates.length,
+      released,
+      deferredInFlight,
+      skipped,
+      failed,
+    };
   }
 }

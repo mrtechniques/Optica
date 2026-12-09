@@ -242,7 +242,7 @@ describe('Recovery Fencing & Stale Worker Concurrency (Module 19 Phase 6.4.2.2 E
       attemptStorageKey: raceKey,
       storageProvider: storageService.getProviderName(),
       leaseOwnerToken: raceLease,
-      ttlMs: -5_000, // expired upload lease
+      ttlMs: -70_000, // expired upload lease past I/O grace window
     });
     await storageService.putObject({
       key: raceKey,
@@ -327,7 +327,7 @@ describe('Recovery Fencing & Stale Worker Concurrency (Module 19 Phase 6.4.2.2 E
       attemptStorageKey: concKey,
       storageProvider: storageService.getProviderName(),
       leaseOwnerToken: randomUUID(),
-      ttlMs: -5_000,
+      ttlMs: -70_000,
     });
     await storageService.putObject({
       key: concKey,
@@ -354,7 +354,7 @@ describe('Recovery Fencing & Stale Worker Concurrency (Module 19 Phase 6.4.2.2 E
       attemptStorageKey: failKey,
       storageProvider: storageService.getProviderName(),
       leaseOwnerToken: randomUUID(),
-      ttlMs: -5_000,
+      ttlMs: -70_000,
     });
     await storageService.putObject({
       key: failKey,
@@ -397,7 +397,7 @@ describe('Recovery Fencing & Stale Worker Concurrency (Module 19 Phase 6.4.2.2 E
       attemptStorageKey: v1Key, // references committed v1!
       storageProvider: storageService.getProviderName(),
       leaseOwnerToken: randomUUID(),
-      ttlMs: -5_000,
+      ttlMs: -70_000,
     });
     const refRun =
       await versionService.recoverAbandonedVersionReservations(orgId);

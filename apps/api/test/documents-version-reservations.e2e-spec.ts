@@ -291,7 +291,7 @@ describe('Durable Version Upload Reservations & Concurrency (Module 19 Phase 6.4
       attemptStorageKey: expKey,
       storageProvider: storageService.getProviderName(),
       leaseOwnerToken: expLease,
-      ttlMs: -5_000, // already expired lease
+      ttlMs: -70_000, // already expired lease past I/O grace window
     });
     await expect(
       quotaService.withOrganizationQuotaLock(orgId, (tx) =>
