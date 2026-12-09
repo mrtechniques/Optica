@@ -5,6 +5,7 @@ import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { PrismaService } from '../src/database/prisma.service';
 import { UploadCleanupService } from '../src/modules/documents/upload/upload-cleanup.service';
+import { StorageQuotaService } from '../src/modules/documents/upload/storage-quota.service';
 
 type HttpServer = Parameters<typeof request>[0];
 
@@ -13,6 +14,7 @@ describe('Document Upload Pipeline, Validation & Quota (Module 19 Phase 4 E2E)',
   let httpServer: HttpServer;
   let prisma: PrismaService;
   let cleanupService: UploadCleanupService;
+  let quotaService: StorageQuotaService;
 
   let orgAId = '';
   let orgBId = '';
@@ -43,6 +45,7 @@ describe('Document Upload Pipeline, Validation & Quota (Module 19 Phase 4 E2E)',
     httpServer = app.getHttpServer() as HttpServer;
     prisma = app.get(PrismaService);
     cleanupService = app.get(UploadCleanupService);
+    quotaService = app.get(StorageQuotaService);
 
     const suffix = Date.now().toString(36);
 
@@ -306,5 +309,76 @@ describe('Document Upload Pipeline, Validation & Quota (Module 19 Phase 4 E2E)',
       where: { organizationId: orgBId },
     });
     expect(usageB?.reservedBytes).toBe(BigInt(0));
+  });
+
+  it('enforces atomic concurrent quota reservations, plan-version limits, null safety cap, and idempotent release', async () => {
+    const nullQuota = await quotaService.resolveEffectiveQuota(orgBId);
+    expect(nullQuota.isUnlimited).toBe(false);
+    expect(nullQuota.source).toBe('PLATFORM_SAFETY_CAP');
+
+    const planCode = `QUOTA_1MB_${Date.now().toString(36)}`;
+    const plan = await prisma.subscriptionPlan.create({
+      data: {
+        code: planCode,
+        name: '1 MB Quota Plan',
+        maxStorageMb: 1,
+        monthlyPrice: 100,
+        annualPrice: 1000,
+      },
+    });
+    const planVersion = await prisma.subscriptionPlanVersion.create({
+      data: {
+        planId: plan.id,
+        versionNumber: 1,
+        name: '1 MB Quota Plan v1',
+        monthlyPrice: 100,
+        annualPrice: 1000,
+        maxStorageMb: 1,
+      },
+    });
+    await prisma.subscription.upsert({
+      where: { organizationId: orgBId },
+      create: {
+        organizationId: orgBId,
+        planId: plan.id,
+        planVersionId: planVersion.id,
+        status: 'ACTIVE',
+      },
+      update: {
+        planId: plan.id,
+        planVersionId: planVersion.id,
+        status: 'ACTIVE',
+      },
+    });
+
+    const resolved = await quotaService.resolveEffectiveQuota(orgBId);
+    expect(resolved.source).toBe('PLAN_VERSION');
+    expect(resolved.maxBytes).toBe(BigInt(1024 * 1024));
+
+    const chunkBytes = 400 * 1024; // 400 KiB -> max 2 fit in 1 MiB (800 KiB <= 1024 KiB)
+    const results = await Promise.allSettled(
+      Array.from({ length: 5 }, () =>
+        quotaService.reserveStorage(orgBId, chunkBytes),
+      ),
+    );
+
+    const fulfilled = results.filter((r) => r.status === 'fulfilled');
+    const rejected = results.filter((r) => r.status === 'rejected');
+    expect(fulfilled).toHaveLength(2);
+    expect(rejected).toHaveLength(3);
+
+    const usageAfter = await prisma.documentStorageUsage.findUnique({
+      where: { organizationId: orgBId },
+    });
+    expect(usageAfter?.reservedBytes).toBe(BigInt(2 * chunkBytes));
+
+    // Double release must remain idempotent and never go negative
+    await quotaService.releaseReservation(orgBId, BigInt(2 * chunkBytes));
+    await quotaService.releaseReservation(orgBId, BigInt(2 * chunkBytes));
+
+    const usageReleased = await prisma.documentStorageUsage.findUnique({
+      where: { organizationId: orgBId },
+    });
+    expect(usageReleased?.reservedBytes).toBe(BigInt(0));
   });
 });
