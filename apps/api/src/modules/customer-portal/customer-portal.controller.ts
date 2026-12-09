@@ -7,11 +7,13 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Query,
   Req,
+  Res,
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import type { Request } from 'express';
+import type { Request, Response } from 'express';
 import { PORTAL_PERMISSIONS } from '@optica/shared';
 import { Public } from '../../common/decorators/security.decorators';
 import {
@@ -283,6 +285,33 @@ export class CustomerPortalController {
       customerId,
       id,
     );
+  }
+
+  @Get('documents/:id/stream')
+  @RequirePortalPermissions(PORTAL_PERMISSIONS.DOCUMENTS_VIEW)
+  async streamDocument(
+    @Req() req: PortalHttpRequest,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query('token') token: string,
+    @Res() res: Response,
+  ) {
+    const { organizationId, customerId } = this.ctx(req);
+    const prepared = await this.documentsService.streamDocument({
+      organizationId,
+      customerId,
+      documentId: id,
+      token,
+      ipAddress: (req as unknown as { ip?: string }).ip,
+    });
+    res.setHeader('Content-Type', prepared.mimeType);
+    res.setHeader('Content-Disposition', prepared.contentDisposition);
+    res.setHeader('Content-Length', String(prepared.sizeBytes));
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'private, no-store, max-age=0');
+    res.on('close', () => {
+      if (!res.writableEnded) prepared.stream.destroy();
+    });
+    prepared.stream.pipe(res);
   }
 
   @Get('notifications')

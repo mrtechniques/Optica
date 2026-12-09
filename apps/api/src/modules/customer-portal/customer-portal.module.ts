@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { JwtModule } from '@nestjs/jwt';
+import { DocumentsModule } from '../documents/documents.module';
 import { CustomerPortalAccessService } from './customer-portal-access.service';
 import { CustomerPortalAppointmentsService } from './customer-portal-appointments.service';
 import { CustomerPortalAuthController } from './customer-portal-auth.controller';
@@ -19,7 +20,7 @@ import { CustomerPortalAuthGuard } from './guards/customer-portal-auth.guard';
 import { CustomerPortalPermissionsGuard } from './guards/customer-portal-permissions.guard';
 
 @Module({
-  imports: [JwtModule.register({})],
+  imports: [JwtModule.register({}), DocumentsModule],
   controllers: [CustomerPortalAuthController, CustomerPortalController],
   providers: [
     CustomerPortalAuthGuard,

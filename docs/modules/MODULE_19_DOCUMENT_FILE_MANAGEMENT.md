@@ -89,3 +89,22 @@
 ### Bounded OOXML Validation Concurrency & Memory Analysis
 - `OoxmlValidationSemaphore` limits concurrent 25 MiB OOXML validations per process (`maxConcurrent: 4`, `maxQueueSize: 16`, `queueTimeoutMs: 10,000 ms`, `AbortSignal` support).
 - **Per-Process Peak Memory**: `4` concurrent × `25 MiB` = `100 MiB` raw buffers (~`120–130 MiB` with V8/stream overhead); across `N` API replicas, total peak memory is `N × ~125 MiB`. (This semaphore is per-process, not globally distributed.)
+
+## Phase 5 — Secure Document Retrieval, Access Control, Versioning & Lifecycle
+
+### Retrieval, Download & Preview (`DocumentRetrievalService`, `DocumentAccessService`, `DocumentsController`)
+- Staff endpoints under `/api/v1/documents`:
+  - `GET /api/v1/documents` (`documents.view`)
+  - `GET /api/v1/documents/audit` (`documents.audit.view`)
+  - `GET /api/v1/documents/:id` (`documents.view`)
+  - `GET /api/v1/documents/:id/download` (`documents.download`)
+  - `GET /api/v1/documents/:id/preview` (`documents.preview` — allowlists PDF, JPEG, PNG, WebP, TXT only; blocks HTML/SVG/DOCX/XLSX with `415 Unsupported Media Type` and sets `Content-Security-Policy: sandbox; default-src 'none'`, `X-Content-Type-Options: nosniff`, `Cache-Control: private, no-store`)
+- Enforces org isolation, branch restrictions (`BRANCH`), `PRIVATE` owner checks, clinical privacy (`CLINICAL_RESTRICTED` / `patientId` requires `clinic.*` view permissions), and blocks `DELETED`, `DELETION_PENDING`, `QUARANTINED`, `INFECTED`, `FAILED`, `UPLOADING`, `PENDING_SCAN`.
+
+### Version Management & Lifecycle (`DocumentVersionService`, `DocumentLifecycleService`)
+- `GET /api/v1/documents/:id/versions`, `POST /api/v1/documents/:id/versions`, `POST /api/v1/documents/:id/versions/:versionNumber/restore`, `GET /api/v1/documents/:id/versions/:versionNumber/download`.
+- Historical versions remain immutable; restoring creates a new version via `storageService.copyObject` inside a row-locked (`FOR UPDATE`) transaction.
+- `POST /api/v1/documents/:id/archive`, `POST /api/v1/documents/:id/restore`, `DELETE /api/v1/documents/:id` (enforces `legalHold` and `retentionUntil`).
+
+### Module 16 Customer Portal Streaming (`CustomerPortalDocumentsService`, `CustomerPortalController`)
+- Preserves `GET /api/v1/portal/documents/:id/access` JSON contract while adding `GET /api/v1/portal/documents/:id/stream?token=...` with `timingSafeEqual` HMAC-SHA256 verification bound to `(organizationId, customerId, documentId, versionNumber, 'STREAM', expiresAt)` and retrieval-time re-authorization (`assertPatientAccess` / `DocumentShare`).
