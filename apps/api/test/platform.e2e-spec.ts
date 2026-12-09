@@ -262,8 +262,69 @@ describe('Platform Administration (Module 14) E2E', () => {
     const healthBody = healthRes.body as {
       database: { status: string };
       api: { status: string };
+      queuesAndPipelines?: {
+        bullmq?: { status: string; workerMode: string };
+      };
     };
     expect(healthBody.database.status).toBe('UP');
     expect(healthBody.api.status).toBe('UP');
+    expect(healthBody.queuesAndPipelines?.bullmq).toBeDefined();
+  });
+
+  it('enforces platform RBAC, queue allowlisting, and credential redaction on queue health endpoints', async () => {
+    // Unauthenticated rejected (401)
+    await request(httpServer).get('/api/v1/platform/queues/health').expect(401);
+
+    // Tenant owner token cannot access platform queue endpoints
+    const regTenant = await request(httpServer)
+      .post('/api/v1/auth/register')
+      .send({
+        email: `p6-tenant-${Date.now().toString(36)}@optica.in`,
+        password: 'TenantPass#2026Secure',
+        firstName: 'Tenant',
+        lastName: 'User',
+        organizationName: `Tenant Queue Test ${Date.now().toString(36)}`,
+        branchName: 'HQ',
+      })
+      .expect(201);
+    const tenantBody = regTenant.body as {
+      data?: { accessToken: string };
+      accessToken?: string;
+    };
+    const tenantToken =
+      tenantBody.data?.accessToken ?? tenantBody.accessToken ?? '';
+
+    await request(httpServer)
+      .get('/api/v1/platform/queues/health')
+      .set('Authorization', `Bearer ${tenantToken}`)
+      .expect(401);
+
+    // Super admin can read queue health without leaking Redis credentials
+    const qHealth = await request(httpServer)
+      .get('/api/v1/platform/queues/health')
+      .set('Authorization', `Bearer ${superAdminToken}`)
+      .expect(200);
+    const qBody = qHealth.body as {
+      status: string;
+      workerMode: string;
+      workersActive: boolean;
+      redis: { status: string };
+    };
+    expect(['UP', 'DOWN', 'DISABLED']).toContain(qBody.status);
+    expect(JSON.stringify(qBody)).not.toContain('password');
+
+    // Arbitrary queue name rejected (400)
+    await request(httpServer)
+      .get('/api/v1/platform/queues/arbitrary-evil-queue/failed')
+      .set('Authorization', `Bearer ${superAdminToken}`)
+      .expect(400);
+
+    // When Redis is unavailable/disabled, failed-job inspection returns explicit 503
+    if (qBody.status !== 'UP') {
+      await request(httpServer)
+        .get('/api/v1/platform/queues/optica-document-operations/failed')
+        .set('Authorization', `Bearer ${superAdminToken}`)
+        .expect(503);
+    }
   });
 });

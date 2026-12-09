@@ -14,6 +14,7 @@ export const ALLOWED_QUEUE_NAMES: ReadonlySet<string> = new Set<string>(
 export const QUEUE_WORKER_MODES = {
   INTEGRATED: 'integrated',
   WORKER: 'worker',
+  API_ONLY: 'api_only',
   DISABLED: 'disabled',
 } as const;
 

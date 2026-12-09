@@ -5,7 +5,7 @@
 | Variable | Default | Description |
 |---|---|---|
 | `REDIS_URL` | Optional in dev/test; required in production if queues enabled | Redis connection URI (`redis://` or `rediss://`). Never logged with credentials. |
-| `QUEUE_WORKER_MODE` | `integrated` (if `REDIS_URL` set) / `disabled` (otherwise in non-prod) | `integrated`, `worker`, or `disabled`. |
+| `QUEUE_WORKER_MODE` | `integrated` (if `REDIS_URL` set) / `disabled` (otherwise in non-prod) | `integrated`, `worker`, `api_only`, or `disabled`. |
 | `QUEUE_CONCURRENCY` | `5` | Concurrent jobs per worker instance (1–100). |
 | `QUEUE_JOB_TIMEOUT_MS` | `120000` | Per-job execution timeout in milliseconds. |
 | `QUEUE_SHUTDOWN_GRACE_MS` | `30000` | Graceful worker close timeout on `SIGINT`/`SIGTERM`. |

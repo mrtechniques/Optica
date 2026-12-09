@@ -148,9 +148,16 @@ export class QueueConnectionService implements OnModuleDestroy {
 
   async onModuleDestroy(): Promise<void> {
     if (this.client) {
-      try {
-        await this.client.quit();
-      } catch {
+      if (this.ready && this.client.status === 'ready') {
+        try {
+          await Promise.race([
+            this.client.quit(),
+            new Promise<void>((resolve) => setTimeout(resolve, 1_000)),
+          ]);
+        } catch {
+          this.client.disconnect();
+        }
+      } else {
         this.client.disconnect();
       }
       this.ready = false;

@@ -47,6 +47,54 @@ describe('Queue Infrastructure (Module 19 Phase 6.1)', () => {
       QUEUE_WORKER_MODE: 'disabled',
     });
     expect(validDisabled.QUEUE_WORKER_MODE).toBe('disabled');
+
+    expect(() =>
+      validateEnv({
+        NODE_ENV: 'production',
+        DATABASE_URL: 'postgresql://u:p@localhost:5432/optica',
+        JWT_ACCESS_SECRET: 'a-very-long-access-secret-12345',
+        JWT_REFRESH_SECRET: 'a-very-long-refresh-secret-12345',
+        QUEUE_WORKER_MODE: 'api_only',
+      }),
+    ).toThrow(/REDIS_URL is required in production/);
+  });
+
+  it('distinguishes integrated, worker, api_only, and disabled execution modes', () => {
+    const integrated = new QueueConfigService(
+      new ConfigService({
+        REDIS_URL: 'redis://127.0.0.1:6379',
+        QUEUE_WORKER_MODE: 'integrated',
+      }),
+    );
+    expect(integrated.isQueueEnabled()).toBe(true);
+    expect(integrated.shouldRunWorkers()).toBe(true);
+
+    const worker = new QueueConfigService(
+      new ConfigService({
+        REDIS_URL: 'redis://127.0.0.1:6379',
+        QUEUE_WORKER_MODE: 'worker',
+      }),
+    );
+    expect(worker.isQueueEnabled()).toBe(true);
+    expect(worker.shouldRunWorkers()).toBe(true);
+
+    const apiOnly = new QueueConfigService(
+      new ConfigService({
+        REDIS_URL: 'redis://127.0.0.1:6379',
+        QUEUE_WORKER_MODE: 'api_only',
+      }),
+    );
+    expect(apiOnly.isQueueEnabled()).toBe(true);
+    expect(apiOnly.shouldRunWorkers()).toBe(false);
+
+    const disabled = new QueueConfigService(
+      new ConfigService({
+        REDIS_URL: 'redis://127.0.0.1:6379',
+        QUEUE_WORKER_MODE: 'disabled',
+      }),
+    );
+    expect(disabled.isQueueEnabled()).toBe(false);
+    expect(disabled.shouldRunWorkers()).toBe(false);
   });
 
   it('builds retry profile job options and detects permanent errors', () => {
@@ -171,5 +219,35 @@ describe('Queue Infrastructure (Module 19 Phase 6.1)', () => {
     expect(summary.status).toBe('DISABLED');
     expect(summary.workersActive).toBe(false);
     expect(summary.redis.status).toBe('DISABLED');
+
+    // API-only mode with Redis DOWN reports DOWN and workersActive=false
+    const apiOnlyConfig = new QueueConfigService(
+      new ConfigService({
+        QUEUE_WORKER_MODE: 'api_only',
+        REDIS_URL: 'redis://127.0.0.1:6399',
+      }),
+    );
+    const apiOnlyConn = {
+      ping: jest.fn(() =>
+        Promise.resolve({
+          status: 'DOWN' as const,
+          latencyMs: null,
+          lastConnectedAt: null,
+          lastErrorAt: new Date().toISOString(),
+        }),
+      ),
+    } as unknown as QueueConnectionService;
+    const apiOnlyRegistry = {
+      getRegisteredQueueNames: () => [QUEUE_NAMES.DOCUMENT_OPERATIONS],
+    } as unknown as QueueRegistryService;
+    const apiOnlyHealth = new QueueHealthService(
+      apiOnlyConfig,
+      apiOnlyConn,
+      apiOnlyRegistry,
+    );
+    const downSummary = await apiOnlyHealth.getHealthSummary();
+    expect(downSummary.status).toBe('DOWN');
+    expect(downSummary.workerMode).toBe('api_only');
+    expect(downSummary.workersActive).toBe(false);
   });
 });

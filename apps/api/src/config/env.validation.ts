@@ -35,7 +35,9 @@ const envSchema = z.object({
   DOCUMENT_S3_FORCE_PATH_STYLE: z.enum(['true', 'false']).default('false'),
   DOCUMENT_S3_SERVER_SIDE_ENCRYPTION: z.string().trim().optional(),
   DOCUMENT_SCANNER_PROVIDER: z.enum(['disabled', 'clamav']).default('disabled'),
-  QUEUE_WORKER_MODE: z.enum(['integrated', 'worker', 'disabled']).optional(),
+  QUEUE_WORKER_MODE: z
+    .enum(['integrated', 'worker', 'api_only', 'disabled'])
+    .optional(),
   QUEUE_CONCURRENCY: z.coerce.number().int().min(1).max(100).default(5),
   QUEUE_JOB_TIMEOUT_MS: z.coerce
     .number()
@@ -83,7 +85,7 @@ export interface ValidatedEnv {
   DOCUMENT_S3_FORCE_PATH_STYLE: boolean;
   DOCUMENT_S3_SERVER_SIDE_ENCRYPTION?: string;
   DOCUMENT_SCANNER_PROVIDER: 'disabled' | 'clamav';
-  QUEUE_WORKER_MODE: 'integrated' | 'worker' | 'disabled';
+  QUEUE_WORKER_MODE: 'integrated' | 'worker' | 'api_only' | 'disabled';
   QUEUE_CONCURRENCY: number;
   QUEUE_JOB_TIMEOUT_MS: number;
   QUEUE_SHUTDOWN_GRACE_MS: number;
@@ -113,7 +115,7 @@ export function validateEnv(config: Record<string, unknown>): ValidatedEnv {
     }
   }
 
-  const resolvedQueueMode: 'integrated' | 'worker' | 'disabled' =
+  const resolvedQueueMode: 'integrated' | 'worker' | 'api_only' | 'disabled' =
     data.QUEUE_WORKER_MODE ?? (data.REDIS_URL ? 'integrated' : 'disabled');
 
   if (

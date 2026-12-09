@@ -4,7 +4,7 @@ import { QueueConfigService } from './infrastructure/queue/queue.config';
 import { WorkerAppModule } from './worker-app.module';
 
 async function bootstrapWorker(): Promise<void> {
-  process.env.QUEUE_WORKER_MODE = process.env.QUEUE_WORKER_MODE || 'worker';
+  process.env.QUEUE_WORKER_MODE = 'worker';
 
   const logger = new StructuredLoggerService();
   const app = await NestFactory.createApplicationContext(WorkerAppModule, {

@@ -188,9 +188,12 @@ export class QueueRegistryService implements OnModuleDestroy {
   }
 
   async onModuleDestroy(): Promise<void> {
-    await Promise.allSettled(
-      Array.from(this.queues.values()).map((q) => q.close()),
-    );
+    await Promise.race([
+      Promise.allSettled(
+        Array.from(this.queues.values()).map((q) => q.close()),
+      ),
+      new Promise<void>((resolve) => setTimeout(resolve, 1_000)),
+    ]);
     this.queues.clear();
   }
 }
