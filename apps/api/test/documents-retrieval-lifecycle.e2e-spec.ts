@@ -443,7 +443,7 @@ describe('Document Retrieval, Access Control, Versioning & Lifecycle (Module 19 
       .set('x-organization-id', orgAId)
       .expect(403);
 
-    // Wearer requests access -> receives JSON contract with accessUrl & streamUrl
+    // Wearer requests access -> receives JSON contract with accessUrl & streamUrl (no token in URLs)
     const accessRes = await request(httpServer)
       .get(`/api/v1/portal/documents/${docId}/access`)
       .set('Authorization', `Bearer ${portalAccountAToken}`)
@@ -453,27 +453,75 @@ describe('Document Retrieval, Access Control, Versioning & Lifecycle (Module 19 
       documentId: string;
       accessUrl: string;
       streamUrl: string;
+      accessToken: string;
+      tokenHeader: string;
     };
     expect(accessBody.documentId).toBe(docId);
-    expect(accessBody.accessUrl).toContain('/access?token=');
-    expect(accessBody.streamUrl).toContain('/stream?token=');
+    expect(accessBody.accessUrl).toBe(
+      `/api/v1/portal/documents/${docId}/access`,
+    );
+    expect(accessBody.streamUrl).toBe(
+      `/api/v1/portal/documents/${docId}/stream`,
+    );
+    expect(accessBody.accessUrl).not.toContain('token=');
+    expect(accessBody.streamUrl).not.toContain('token=');
+    expect(accessBody.tokenHeader).toBe('X-Document-Access-Token');
+    expect(typeof accessBody.accessToken).toBe('string');
 
-    const token = accessBody.streamUrl.split('token=')[1];
+    const token = accessBody.accessToken;
 
-    // Tampered token rejected (403)
+    // Missing header rejected (403), even if query-string token is supplied
     await request(httpServer)
-      .get(`/api/v1/portal/documents/${docId}/stream?token=${token}tamper`)
+      .get(`/api/v1/portal/documents/${docId}/stream`)
+      .set('Authorization', `Bearer ${portalAccountAToken}`)
+      .set('x-organization-id', orgAId)
+      .expect(403);
+    await request(httpServer)
+      .get(`/api/v1/portal/documents/${docId}/stream?token=${token}`)
       .set('Authorization', `Bearer ${portalAccountAToken}`)
       .set('x-organization-id', orgAId)
       .expect(403);
 
-    // Valid token streams actual PDF bytes
-    const streamRes = await request(httpServer)
-      .get(`/api/v1/portal/documents/${docId}/stream?token=${token}`)
+    // Tampered header token rejected (403)
+    await request(httpServer)
+      .get(`/api/v1/portal/documents/${docId}/stream`)
       .set('Authorization', `Bearer ${portalAccountAToken}`)
       .set('x-organization-id', orgAId)
+      .set('X-Document-Access-Token', `${token}tamper`)
+      .expect(403);
+
+    // Token for another document rejected (403)
+    await request(httpServer)
+      .get(
+        `/api/v1/portal/documents/00000000-0000-4000-8000-000000000001/stream`,
+      )
+      .set('Authorization', `Bearer ${portalAccountAToken}`)
+      .set('x-organization-id', orgAId)
+      .set('X-Document-Access-Token', token)
+      .expect(403);
+
+    // Valid header token streams actual PDF bytes with security headers
+    const streamRes = await request(httpServer)
+      .get(`/api/v1/portal/documents/${docId}/stream`)
+      .set('Authorization', `Bearer ${portalAccountAToken}`)
+      .set('x-organization-id', orgAId)
+      .set('X-Document-Access-Token', token)
       .expect(200);
+    expect(streamRes.headers['referrer-policy']).toBe('no-referrer');
+    expect(streamRes.headers['cache-control']).toBe(
+      'private, no-store, max-age=0',
+    );
+    expect(streamRes.headers['x-content-type-options']).toBe('nosniff');
     expect(Buffer.compare(streamRes.body as Buffer, pdfV1)).toBe(0);
+
+    // Audit records never contain the signed token
+    const auditLogs = await prisma.documentAccessLog.findMany({
+      where: { organizationId: orgAId, documentId: docId },
+    });
+    expect(auditLogs.length).toBeGreaterThan(0);
+    for (const log of auditLogs) {
+      expect(JSON.stringify(log)).not.toContain(token);
+    }
 
     // Quarantined document blocked even with previously issued token
     await prisma.document.update({
@@ -493,5 +541,318 @@ describe('Document Retrieval, Access Control, Versioning & Lifecycle (Module 19 
     expect(
       createHash('sha256').update(randomBytes(4)).digest('hex'),
     ).toHaveLength(64);
+  });
+
+  it('enforces strict clinical permission isolation and clinical association integrity across all retrieval endpoints', async () => {
+    const suffix = `${Date.now().toString(36)}-iso`;
+    const createIsolatedStaff = async (
+      code: string,
+      extraPerms: string[],
+    ): Promise<string> => {
+      const role = await prisma.role.create({
+        data: {
+          organizationId: orgAId,
+          code: `${code}_${suffix}`,
+          name: code,
+          scope: 'ORGANIZATION',
+        },
+      });
+      await prisma.rolePermission.createMany({
+        data: [
+          OPTICA_PERMISSIONS.DOCUMENTS_VIEW,
+          OPTICA_PERMISSIONS.DOCUMENTS_DOWNLOAD,
+          OPTICA_PERMISSIONS.DOCUMENTS_PREVIEW,
+          OPTICA_PERMISSIONS.DOCUMENTS_VERSION_HISTORY_VIEW,
+          ...extraPerms,
+        ].map((permissionKey) => ({
+          roleId: role.id,
+          permissionKey,
+        })),
+      });
+      const email = `${code.toLowerCase()}-${suffix}@optica.in`;
+      const inviteRes = await request(httpServer)
+        .post('/api/v1/auth/invitations')
+        .set('Authorization', `Bearer ${tokenA}`)
+        .set('x-organization-id', orgAId)
+        .send({
+          email,
+          roleId: role.id,
+          branchIds: [branchAId],
+        })
+        .expect(201);
+      const inviteBody = inviteRes.body as {
+        data?: { token: string };
+        token?: string;
+      };
+      const inviteToken = inviteBody.data?.token ?? inviteBody.token ?? '';
+      const acceptRes = await request(httpServer)
+        .post('/api/v1/auth/invitations/accept')
+        .send({
+          token: inviteToken,
+          firstName: code,
+          lastName: 'Tester',
+          password: 'StaffPass#2026Secure',
+        })
+        .expect(200);
+      const acceptBody = acceptRes.body as {
+        data?: { accessToken: string };
+        accessToken?: string;
+      };
+      return acceptBody.data?.accessToken ?? acceptBody.accessToken ?? '';
+    };
+
+    const clinicalViewerToken = await createIsolatedStaff('CLINICAL_VIEW', [
+      OPTICA_PERMISSIONS.CLINIC_VIEW_PATIENT_CLINICAL,
+    ]);
+    const basicViewerToken = await createIsolatedStaff('BASIC_VIEW', [
+      OPTICA_PERMISSIONS.CLINIC_VIEW_PATIENT_BASIC,
+    ]);
+    const rxCreatorToken = await createIsolatedStaff('RX_CREATE', [
+      OPTICA_PERMISSIONS.CLINIC_CREATE_PRESCRIPTION,
+    ]);
+
+    // Upload clinical document with v1 and v2
+    const sRes = await request(httpServer)
+      .post('/api/v1/documents/upload-sessions')
+      .set('Authorization', `Bearer ${tokenA}`)
+      .send({
+        title: 'Isolated Clinical Doc',
+        categoryCode: 'CLINICAL_REPORT',
+        documentType: 'OCT_SCAN',
+        originalFileName: 'iso-clinical.pdf',
+        declaredMimeType: 'application/pdf',
+        declaredSizeBytes: pdfV1.length,
+        visibility: 'CLINICAL_RESTRICTED',
+        patientId: patientAId,
+      })
+      .expect(201);
+    const upRes = await request(httpServer)
+      .post(
+        `/api/v1/documents/upload-sessions/${(sRes.body as { id: string }).id}/upload`,
+      )
+      .set('Authorization', `Bearer ${tokenA}`)
+      .set('Content-Type', 'application/pdf')
+      .send(pdfV1)
+      .expect(201);
+    const clinicalDocId = (upRes.body as { documentId: string }).documentId;
+
+    await request(httpServer)
+      .post(
+        `/api/v1/documents/${clinicalDocId}/versions?fileName=iso-v2.pdf&mimeType=application/pdf&sizeBytes=${pdfV2.length}`,
+      )
+      .set('Authorization', `Bearer ${tokenA}`)
+      .set('Content-Type', 'application/pdf')
+      .send(pdfV2)
+      .expect(201);
+
+    // Upload non-clinical document for baseline check
+    const genSession = await request(httpServer)
+      .post('/api/v1/documents/upload-sessions')
+      .set('Authorization', `Bearer ${tokenA}`)
+      .send({
+        title: 'General Invoice Doc',
+        categoryCode: 'PROCUREMENT_SUPPLIER',
+        documentType: 'INVOICE',
+        originalFileName: 'general.pdf',
+        declaredMimeType: 'application/pdf',
+        declaredSizeBytes: pdfV1.length,
+      })
+      .expect(201);
+    const genUp = await request(httpServer)
+      .post(
+        `/api/v1/documents/upload-sessions/${(genSession.body as { id: string }).id}/upload`,
+      )
+      .set('Authorization', `Bearer ${tokenA}`)
+      .set('Content-Type', 'application/pdf')
+      .send(pdfV1)
+      .expect(201);
+    const generalDocId = (genUp.body as { documentId: string }).documentId;
+
+    // clinic.view_patient_clinical ONLY -> 200 across all retrieval endpoints
+    await request(httpServer)
+      .get(`/api/v1/documents/${clinicalDocId}`)
+      .set('Authorization', `Bearer ${clinicalViewerToken}`)
+      .expect(200);
+    await request(httpServer)
+      .get(`/api/v1/documents/${clinicalDocId}/preview`)
+      .set('Authorization', `Bearer ${clinicalViewerToken}`)
+      .expect(200);
+    await request(httpServer)
+      .get(`/api/v1/documents/${clinicalDocId}/download`)
+      .set('Authorization', `Bearer ${clinicalViewerToken}`)
+      .expect(200);
+    await request(httpServer)
+      .get(`/api/v1/documents/${clinicalDocId}/versions`)
+      .set('Authorization', `Bearer ${clinicalViewerToken}`)
+      .expect(200);
+    await request(httpServer)
+      .get(`/api/v1/documents/${clinicalDocId}/versions/1/download`)
+      .set('Authorization', `Bearer ${clinicalViewerToken}`)
+      .expect(200);
+
+    // clinic.view_patient_basic ONLY, clinic.create_prescription ONLY, and no clinical perm -> 403 on all endpoints
+    const deniedTokens = [
+      basicViewerToken,
+      rxCreatorToken,
+      ...(nonClinicStaffToken ? [nonClinicStaffToken] : []),
+    ];
+    for (const deniedToken of deniedTokens) {
+      await request(httpServer)
+        .get(`/api/v1/documents/${clinicalDocId}`)
+        .set('Authorization', `Bearer ${deniedToken}`)
+        .expect(403);
+      await request(httpServer)
+        .get(`/api/v1/documents/${clinicalDocId}/preview`)
+        .set('Authorization', `Bearer ${deniedToken}`)
+        .expect(403);
+      await request(httpServer)
+        .get(`/api/v1/documents/${clinicalDocId}/download`)
+        .set('Authorization', `Bearer ${deniedToken}`)
+        .expect(403);
+      await request(httpServer)
+        .get(`/api/v1/documents/${clinicalDocId}/versions`)
+        .set('Authorization', `Bearer ${deniedToken}`)
+        .expect(403);
+      await request(httpServer)
+        .get(`/api/v1/documents/${clinicalDocId}/versions/1/download`)
+        .set('Authorization', `Bearer ${deniedToken}`)
+        .expect(403);
+
+      // Non-clinical document remains accessible
+      await request(httpServer)
+        .get(`/api/v1/documents/${generalDocId}`)
+        .set('Authorization', `Bearer ${deniedToken}`)
+        .expect(200);
+    }
+
+    // Clinical association integrity: prescription belonging to a different patient rejected at upload & retrieval
+    const otherCust = await prisma.customer.create({
+      data: {
+        organizationId: orgAId,
+        createdBranchId: branchAId,
+        customerNumber: `P5-OTH-${suffix}`,
+        firstName: 'Other',
+        lastName: 'Patient',
+        displayName: 'Other Patient',
+      },
+    });
+    const otherPatient = await prisma.patient.create({
+      data: {
+        organizationId: orgAId,
+        customerId: otherCust.id,
+        patientNumber: `P5-OPAT-${suffix}`,
+        firstName: 'Other',
+        lastName: 'Patient',
+      },
+    });
+    const otherRx = await prisma.prescription.create({
+      data: {
+        organizationId: orgAId,
+        branchId: branchAId,
+        patientId: otherPatient.id,
+        prescriptionNumber: `RX-${suffix}`,
+      },
+    });
+
+    await request(httpServer)
+      .post('/api/v1/documents/upload-sessions')
+      .set('Authorization', `Bearer ${tokenA}`)
+      .send({
+        title: 'Mismatched Rx Doc',
+        categoryCode: 'CLINICAL_PRESCRIPTION',
+        documentType: 'PRESCRIPTION',
+        originalFileName: 'mismatch.pdf',
+        declaredMimeType: 'application/pdf',
+        declaredSizeBytes: pdfV1.length,
+        visibility: 'CLINICAL_RESTRICTED',
+        patientId: patientAId,
+        prescriptionId: otherRx.id,
+      })
+      .expect(400);
+
+    // Even if a mismatched prescriptionId exists in DB, retrieval rejects with 403
+    await prisma.document.update({
+      where: { id: clinicalDocId },
+      data: { prescriptionId: otherRx.id },
+    });
+    await request(httpServer)
+      .get(`/api/v1/documents/${clinicalDocId}/download`)
+      .set('Authorization', `Bearer ${clinicalViewerToken}`)
+      .expect(403);
+  });
+
+  it('rejects expired, cross-org, cross-customer, and revoked-access portal stream tokens', async () => {
+    const sRes = await request(httpServer)
+      .post('/api/v1/documents/upload-sessions')
+      .set('Authorization', `Bearer ${tokenA}`)
+      .send({
+        title: 'Portal Token Edge Doc',
+        categoryCode: 'CLINICAL_REPORT',
+        documentType: 'OCT_SCAN',
+        originalFileName: 'edge.pdf',
+        declaredMimeType: 'application/pdf',
+        declaredSizeBytes: pdfV1.length,
+        visibility: 'CLINICAL_RESTRICTED',
+        patientId: patientAId,
+      })
+      .expect(201);
+    const upRes = await request(httpServer)
+      .post(
+        `/api/v1/documents/upload-sessions/${(sRes.body as { id: string }).id}/upload`,
+      )
+      .set('Authorization', `Bearer ${tokenA}`)
+      .set('Content-Type', 'application/pdf')
+      .send(pdfV1)
+      .expect(201);
+    const docId = (upRes.body as { documentId: string }).documentId;
+
+    const accessRes = await request(httpServer)
+      .get(`/api/v1/portal/documents/${docId}/access`)
+      .set('Authorization', `Bearer ${portalAccountAToken}`)
+      .set('x-organization-id', orgAId)
+      .expect(200);
+    const token = (accessRes.body as { accessToken: string }).accessToken;
+
+    // Cross-customer (payer) using wearer's token rejected (403)
+    await request(httpServer)
+      .get(`/api/v1/portal/documents/${docId}/stream`)
+      .set('Authorization', `Bearer ${portalPayerToken}`)
+      .set('x-organization-id', orgAId)
+      .set('X-Document-Access-Token', token)
+      .expect(403);
+
+    // Expired token rejected
+    const expiredRaw = `${orgAId}:${customerAId}:${docId}:1:STREAM:CLINICAL_REPORT:${new Date(Date.now() - 60_000).toISOString()}`;
+    const expiredToken = `${Buffer.from(expiredRaw).toString('base64url')}.${'a'.repeat(64)}`;
+    await expect(
+      portalDocsService.streamDocument({
+        organizationId: orgAId,
+        customerId: customerAId,
+        documentId: docId,
+        token: expiredToken,
+      }),
+    ).rejects.toThrow();
+
+    // Cross-org token rejected
+    await expect(
+      portalDocsService.streamDocument({
+        organizationId: '00000000-0000-4000-8000-000000000099',
+        customerId: customerAId,
+        documentId: docId,
+        token,
+      }),
+    ).rejects.toThrow();
+
+    // Revoked customer link rejected at retrieval time
+    await prisma.customerPortalLink.updateMany({
+      where: { organizationId: orgAId, customerId: customerAId },
+      data: { isVerified: false },
+    });
+    await request(httpServer)
+      .get(`/api/v1/portal/documents/${docId}/stream`)
+      .set('Authorization', `Bearer ${portalAccountAToken}`)
+      .set('x-organization-id', orgAId)
+      .set('X-Document-Access-Token', token)
+      .expect(403);
   });
 });

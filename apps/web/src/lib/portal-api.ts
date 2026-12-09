@@ -110,3 +110,68 @@ export async function portalApiRequest<T>(
 
   return (payload?.data ?? payload) as T;
 }
+
+export interface PortalDocumentAccessResponse {
+  documentId: string;
+  fileName: string;
+  category: string;
+  accessUrl: string;
+  streamUrl?: string;
+  accessToken?: string;
+  tokenHeader?: string;
+  expiresAt: string;
+}
+
+export async function fetchPortalDocumentStream(
+  documentId: string,
+): Promise<{ blob: Blob; fileName: string; contentType: string }> {
+  const access = await portalApiRequest<PortalDocumentAccessResponse>(
+    `/portal/documents/${documentId}/access`,
+  );
+  if (!access.streamUrl || !access.accessToken) {
+    throw new ApiClientError(
+      400,
+      'PORTAL_DOCUMENT_STREAM_UNAVAILABLE',
+      'Document stream credentials were not provided',
+    );
+  }
+
+  if (!inMemoryPortalAccessToken) {
+    await tryRefreshPortalToken();
+  }
+
+  const headers: Record<string, string> = {
+    [access.tokenHeader ?? 'X-Document-Access-Token']: access.accessToken,
+  };
+  if (inMemoryPortalAccessToken) {
+    headers.Authorization = `Bearer ${inMemoryPortalAccessToken}`;
+  }
+  if (inMemoryPortalOrgId) {
+    headers['x-organization-id'] = inMemoryPortalOrgId;
+  }
+
+  const streamPath = access.streamUrl.startsWith('/api/v1')
+    ? access.streamUrl
+    : `/api/v1${access.streamUrl.startsWith('/') ? access.streamUrl : `/${access.streamUrl}`}`;
+  const response = await fetch(`${webEnv.apiUrl}${streamPath}`, {
+    method: 'GET',
+    credentials: 'include',
+    headers,
+  });
+
+  if (!response.ok) {
+    throw new ApiClientError(
+      response.status,
+      'PORTAL_DOCUMENT_STREAM_ERROR',
+      `Failed to stream portal document (${response.status})`,
+    );
+  }
+
+  const blob = await response.blob();
+  return {
+    blob,
+    fileName: access.fileName,
+    contentType:
+      response.headers.get('content-type') ?? 'application/octet-stream',
+  };
+}

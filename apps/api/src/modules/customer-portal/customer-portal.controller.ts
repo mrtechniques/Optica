@@ -3,11 +3,11 @@ import {
   Controller,
   Delete,
   Get,
+  Headers,
   Param,
   ParseUUIDPipe,
   Patch,
   Post,
-  Query,
   Req,
   Res,
   UseGuards,
@@ -292,7 +292,7 @@ export class CustomerPortalController {
   async streamDocument(
     @Req() req: PortalHttpRequest,
     @Param('id', ParseUUIDPipe) id: string,
-    @Query('token') token: string,
+    @Headers('x-document-access-token') tokenHeader: string | undefined,
     @Res() res: Response,
   ) {
     const { organizationId, customerId } = this.ctx(req);
@@ -300,7 +300,7 @@ export class CustomerPortalController {
       organizationId,
       customerId,
       documentId: id,
-      token,
+      token: tokenHeader ?? '',
       ipAddress: (req as unknown as { ip?: string }).ip,
     });
     res.setHeader('Content-Type', prepared.mimeType);
@@ -308,6 +308,7 @@ export class CustomerPortalController {
     res.setHeader('Content-Length', String(prepared.sizeBytes));
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cache-Control', 'private, no-store, max-age=0');
+    res.setHeader('Referrer-Policy', 'no-referrer');
     res.on('close', () => {
       if (!res.writableEnded) prepared.stream.destroy();
     });

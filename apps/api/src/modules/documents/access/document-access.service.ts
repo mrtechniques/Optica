@@ -122,14 +122,9 @@ export class DocumentAccessService {
       doc.categoryCode.startsWith('CLINICAL');
 
     if (isClinical) {
-      const hasClinicalPerm =
-        ctx.permissions.includes(
-          OPTICA_PERMISSIONS.CLINIC_VIEW_PATIENT_CLINICAL,
-        ) ||
-        ctx.permissions.includes(
-          OPTICA_PERMISSIONS.CLINIC_VIEW_PATIENT_BASIC,
-        ) ||
-        ctx.permissions.includes(OPTICA_PERMISSIONS.CLINIC_CREATE_PRESCRIPTION);
+      const hasClinicalPerm = ctx.permissions.includes(
+        OPTICA_PERMISSIONS.CLINIC_VIEW_PATIENT_CLINICAL,
+      );
       if (!hasClinicalPerm) {
         await this.documentAudit.recordAccess({
           organizationId: ctx.organizationId,
@@ -143,6 +138,78 @@ export class DocumentAccessService {
         throw new ForbiddenException(
           'Clinical permissions are required to access clinical documents',
         );
+      }
+
+      if (doc.patientId) {
+        const patient = await this.prisma.patient.findFirst({
+          where: { id: doc.patientId, organizationId: ctx.organizationId },
+          select: { id: true },
+        });
+        if (!patient) {
+          await this.documentAudit.recordAccess({
+            organizationId: ctx.organizationId,
+            documentId: doc.id,
+            actorType: 'STAFF',
+            actorId: ctx.userId,
+            action: 'ACCESS_DENIED_CLINICAL_ASSOCIATION',
+            ipAddress: ctx.ipAddress,
+            userAgent: ctx.userAgent,
+          });
+          throw new ForbiddenException(
+            'Clinical document patient association is invalid',
+          );
+        }
+      }
+
+      if (doc.prescriptionId) {
+        const rx = await this.prisma.prescription.findFirst({
+          where: {
+            id: doc.prescriptionId,
+            organizationId: ctx.organizationId,
+          },
+          select: { id: true, patientId: true, encounterId: true },
+        });
+        if (
+          !rx ||
+          (doc.patientId && rx.patientId !== doc.patientId) ||
+          (doc.encounterId &&
+            rx.encounterId &&
+            rx.encounterId !== doc.encounterId)
+        ) {
+          await this.documentAudit.recordAccess({
+            organizationId: ctx.organizationId,
+            documentId: doc.id,
+            actorType: 'STAFF',
+            actorId: ctx.userId,
+            action: 'ACCESS_DENIED_CLINICAL_ASSOCIATION',
+            ipAddress: ctx.ipAddress,
+            userAgent: ctx.userAgent,
+          });
+          throw new ForbiddenException(
+            'Clinical document prescription association is invalid',
+          );
+        }
+      }
+
+      if (doc.encounterId) {
+        const enc = await this.prisma.clinicalEncounter.findFirst({
+          where: { id: doc.encounterId, organizationId: ctx.organizationId },
+          select: { id: true, patientId: true },
+        });
+        if (!enc || (doc.patientId && enc.patientId !== doc.patientId)) {
+          await this.documentAudit.recordAccess({
+            organizationId: ctx.organizationId,
+            documentId: doc.id,
+            actorType: 'STAFF',
+            actorId: ctx.userId,
+            action: 'ACCESS_DENIED_CLINICAL_ASSOCIATION',
+            ipAddress: ctx.ipAddress,
+            userAgent: ctx.userAgent,
+          });
+          throw new ForbiddenException(
+            'Clinical document encounter association is invalid',
+          );
+        }
       }
     }
 

@@ -87,22 +87,41 @@ export class UploadSessionService {
     if (dto.prescriptionId) {
       const rx = await this.prisma.prescription.findFirst({
         where: { id: dto.prescriptionId, organizationId },
-        select: { id: true },
+        select: { id: true, patientId: true, encounterId: true },
       });
       if (!rx)
         throw new NotFoundException(
           'Target prescription not found in organization',
         );
+      if (dto.patientId && rx.patientId !== dto.patientId) {
+        throw new BadRequestException(
+          'Prescription does not belong to the specified patient',
+        );
+      }
+      if (
+        dto.encounterId &&
+        rx.encounterId &&
+        rx.encounterId !== dto.encounterId
+      ) {
+        throw new BadRequestException(
+          'Prescription does not belong to the specified clinical encounter',
+        );
+      }
     }
     if (dto.encounterId) {
       const enc = await this.prisma.clinicalEncounter.findFirst({
         where: { id: dto.encounterId, organizationId },
-        select: { id: true },
+        select: { id: true, patientId: true },
       });
       if (!enc)
         throw new NotFoundException(
           'Target clinical encounter not found in organization',
         );
+      if (dto.patientId && enc.patientId !== dto.patientId) {
+        throw new BadRequestException(
+          'Clinical encounter does not belong to the specified patient',
+        );
+      }
     }
     if (dto.appointmentId) {
       const apt = await this.prisma.appointment.findFirst({

@@ -142,8 +142,10 @@ export class CustomerPortalDocumentsService {
         documentId: clinicalDoc.id,
         fileName: clinicalDoc.fileName,
         category: 'CLINICAL_DOCUMENT',
-        accessUrl: `/api/v1/portal/documents/${clinicalDoc.id}/access?token=${token.signedToken}`,
-        streamUrl: `/api/v1/portal/documents/${clinicalDoc.id}/stream?token=${token.signedToken}`,
+        accessUrl: `/api/v1/portal/documents/${clinicalDoc.id}/access`,
+        streamUrl: `/api/v1/portal/documents/${clinicalDoc.id}/stream`,
+        accessToken: token.signedToken,
+        tokenHeader: 'X-Document-Access-Token',
         expiresAt: token.expiresAt,
       };
     }
@@ -169,8 +171,10 @@ export class CustomerPortalDocumentsService {
         documentId: centralDoc.id,
         fileName: centralDoc.originalFileName,
         category: centralDoc.categoryCode,
-        accessUrl: `/api/v1/portal/documents/${centralDoc.id}/access?token=${token.signedToken}`,
-        streamUrl: `/api/v1/portal/documents/${centralDoc.id}/stream?token=${token.signedToken}`,
+        accessUrl: `/api/v1/portal/documents/${centralDoc.id}/access`,
+        streamUrl: `/api/v1/portal/documents/${centralDoc.id}/stream`,
+        accessToken: token.signedToken,
+        tokenHeader: 'X-Document-Access-Token',
         expiresAt: token.expiresAt,
       };
     }
