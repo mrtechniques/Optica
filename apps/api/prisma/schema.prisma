@@ -6244,6 +6244,12 @@ model DocumentUploadSession {
   expectedMimeType String                      @map("expected_mime_type") @db.VarChar(160)
   reservedBytes    BigInt                      @map("reserved_bytes")
   expectedSha256   String?                     @map("expected_sha256") @db.VarChar(64)
+  idempotencyKey   String?                     @map("idempotency_key") @db.VarChar(120)
+  requestHash      String?                     @map("request_hash") @db.VarChar(64)
+  categoryCode     String?                     @map("category_code") @db.VarChar(80)
+  title            String?                     @db.VarChar(255)
+  originalFileName String?                     @map("original_file_name") @db.VarChar(255)
+  metadata         Json?
   status           DocumentUploadSessionStatus @default(RESERVED)
   expiresAt        DateTime                    @map("expires_at") @db.Timestamptz(6)
   completedAt      DateTime?                   @map("completed_at") @db.Timestamptz(6)
@@ -6255,6 +6261,7 @@ model DocumentUploadSession {
   document     Document?    @relation(fields: [documentId], references: [id], onDelete: SetNull)
   createdBy    User?        @relation("DocumentUploadSessionCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
 
+  @@unique([organizationId, idempotencyKey])
   @@index([organizationId, status, expiresAt])
   @@map("document_upload_sessions")
 }

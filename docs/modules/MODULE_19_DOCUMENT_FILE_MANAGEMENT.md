@@ -31,3 +31,26 @@
 - S3 provider tests use mocked `S3Client` (live AWS S3 / R2 / MinIO integration not yet exercised without live credentials).
 - Live ClamAV malware scanning is deferred to Phase 4/5.
 - Upload/download HTTP endpoints, quota enforcement, and frontend pages are intentionally deferred to Phases 4–9.
+
+## Phase 4 — Upload Pipeline, File Validation & Quota Reservation
+
+### Schema & Additive Migration (`0020_module19_upload_session_idempotency`)
+- Added `idempotencyKey`, `requestHash`, `categoryCode`, `title`, `originalFileName`, and `metadata` to `DocumentUploadSession` with `@@unique([organizationId, idempotencyKey])` so session creation is idempotent and bound to validated metadata.
+
+### File Validation Engine (`apps/api/src/modules/documents/validation/`)
+- Explicit allowlist: PDF, JPEG, PNG, WebP, DOCX, XLSX, CSV, TXT (`file-type-policy.ts`).
+- `FileSignatureInspector` checks actual magic bytes, OOXML ZIP internal entries (`[Content_Types].xml`, `word/`, `xl/`), and rejects executables (`MZ`, ELF, `#!`), HTML, SVG, PHP, and binary NUL bytes.
+- Streaming size enforcement (`64 KB` inspection buffer + `Transform` byte counter) prevents oversized uploads without buffering entire files in memory.
+
+### Quota Resolution & Atomic Reservation (`StorageQuotaService`)
+- `DocumentStorageUsage` is the single authoritative byte counter, updated via PostgreSQL `SELECT ... FOR UPDATE` transactions and synchronized to `SubscriptionUsageSnapshot.storageUsedMb`.
+- **`maxStorageMb = null` Policy**: Resolves to `PlatformSettings.featureFlags.defaultMaxStorageMb` (fallback `1024 MiB` safety cap) unless `features.unlimitedStorage === true` is explicitly set on the plan/plan version.
+
+### Upload Pipeline & Malware Boundary
+- Endpoints (`DocumentsUploadController`):
+  - `POST /api/v1/documents/upload-sessions`
+  - `GET /api/v1/documents/upload-sessions/:id`
+  - `POST /api/v1/documents/upload-sessions/:id/cancel`
+  - `POST /api/v1/documents/upload-sessions/:id/upload`
+- When `DOCUMENT_SCANNER_PROVIDER=disabled`, uploaded documents transition to `SCAN_NOT_CONFIGURED` (never `CLEAN` or `AVAILABLE`).
+- `UploadCleanupService.cleanupExpiredSessions` cleans expired uncommitted sessions and releases quota reservations idempotently without touching committed documents or legal-hold objects.

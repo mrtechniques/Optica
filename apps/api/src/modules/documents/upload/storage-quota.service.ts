@@ -1,0 +1,286 @@
+import {
+  BadRequestException,
+  Injectable,
+  PayloadTooLargeException,
+} from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+import { randomUUID } from 'node:crypto';
+import { PrismaService } from '../../../database/prisma.service';
+
+export const DEFAULT_PLATFORM_MAX_STORAGE_MB = 1024; // 1 GiB safety cap
+
+export interface EffectiveQuotaResult {
+  isUnlimited: boolean;
+  maxStorageMb: number | null;
+  maxBytes: bigint | null;
+  source:
+    'PLAN_VERSION' | 'PLAN' | 'PLAN_UNLIMITED_FEATURE' | 'PLATFORM_SAFETY_CAP';
+}
+
+@Injectable()
+export class StorageQuotaService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  async resolveEffectiveQuota(
+    organizationId: string,
+  ): Promise<EffectiveQuotaResult> {
+    const subscription = await this.prisma.subscription.findUnique({
+      where: { organizationId },
+      include: {
+        plan: true,
+        planVersion: true,
+      },
+    });
+
+    const features =
+      (subscription?.planVersion?.features as Record<string, unknown> | null) ??
+      (subscription?.plan?.features as Record<string, unknown> | null);
+
+    if (features?.unlimitedStorage === true) {
+      return {
+        isUnlimited: true,
+        maxStorageMb: null,
+        maxBytes: null,
+        source: 'PLAN_UNLIMITED_FEATURE',
+      };
+    }
+
+    if (subscription?.planVersion?.maxStorageMb != null) {
+      const mb = subscription.planVersion.maxStorageMb;
+      return {
+        isUnlimited: false,
+        maxStorageMb: mb,
+        maxBytes: BigInt(mb) * BigInt(1024 * 1024),
+        source: 'PLAN_VERSION',
+      };
+    }
+
+    if (subscription?.plan?.maxStorageMb != null) {
+      const mb = subscription.plan.maxStorageMb;
+      return {
+        isUnlimited: false,
+        maxStorageMb: mb,
+        maxBytes: BigInt(mb) * BigInt(1024 * 1024),
+        source: 'PLAN',
+      };
+    }
+
+    const platformSettings = await this.prisma.platformSettings.findFirst({
+      orderBy: { createdAt: 'asc' },
+    });
+    const flags = platformSettings?.featureFlags as Record<
+      string,
+      unknown
+    > | null;
+    const rawCap = flags?.defaultMaxStorageMb;
+    const capMb =
+      typeof rawCap === 'number' && Number.isFinite(rawCap) && rawCap > 0
+        ? Math.trunc(rawCap)
+        : DEFAULT_PLATFORM_MAX_STORAGE_MB;
+
+    return {
+      isUnlimited: false,
+      maxStorageMb: capMb,
+      maxBytes: BigInt(capMb) * BigInt(1024 * 1024),
+      source: 'PLATFORM_SAFETY_CAP',
+    };
+  }
+
+  private async ensureAndLockUsageRow(
+    tx: Prisma.TransactionClient,
+    organizationId: string,
+  ): Promise<{ usedBytes: bigint; reservedBytes: bigint; fileCount: number }> {
+    await tx.$executeRaw`
+      INSERT INTO "document_storage_usages" (
+        "id", "organization_id", "used_bytes", "reserved_bytes", "archived_bytes", "file_count", "created_at", "updated_at"
+      )
+      VALUES (${randomUUID()}::uuid, ${organizationId}::uuid, 0, 0, 0, 0, NOW(), NOW())
+      ON CONFLICT ("organization_id") DO NOTHING
+    `;
+
+    const rows = await tx.$queryRaw<
+      Array<{ used_bytes: bigint; reserved_bytes: bigint; file_count: number }>
+    >`
+      SELECT "used_bytes", "reserved_bytes", "file_count"
+      FROM "document_storage_usages"
+      WHERE "organization_id" = ${organizationId}::uuid
+      FOR UPDATE
+    `;
+
+    const row = rows[0];
+    return {
+      usedBytes: BigInt(row?.used_bytes ?? 0),
+      reservedBytes: BigInt(row?.reserved_bytes ?? 0),
+      fileCount: Number(row?.file_count ?? 0),
+    };
+  }
+
+  async reserveStorage(
+    organizationId: string,
+    requestedBytesNum: number,
+  ): Promise<{ quota: EffectiveQuotaResult; reservedBytes: bigint }> {
+    if (!Number.isFinite(requestedBytesNum) || requestedBytesNum <= 0) {
+      throw new BadRequestException(
+        'Requested reservation bytes must be positive',
+      );
+    }
+
+    const requestedBytes = BigInt(Math.trunc(requestedBytesNum));
+    const quota = await this.resolveEffectiveQuota(organizationId);
+
+    await this.prisma.$transaction(async (tx) => {
+      const usage = await this.ensureAndLockUsageRow(tx, organizationId);
+      const projected = usage.usedBytes + usage.reservedBytes + requestedBytes;
+
+      if (
+        !quota.isUnlimited &&
+        quota.maxBytes !== null &&
+        projected > quota.maxBytes
+      ) {
+        throw new PayloadTooLargeException(
+          `Organization storage quota exceeded (used=${usage.usedBytes}, reserved=${usage.reservedBytes}, requested=${requestedBytes}, limit=${quota.maxBytes} bytes)`,
+        );
+      }
+
+      await tx.documentStorageUsage.update({
+        where: { organizationId },
+        data: {
+          reservedBytes: usage.reservedBytes + requestedBytes,
+        },
+      });
+    });
+
+    return { quota, reservedBytes: requestedBytes };
+  }
+
+  async commitStorage(
+    organizationId: string,
+    params: {
+      reservedBytes: bigint;
+      actualBytes: bigint;
+      incrementFileCount?: boolean;
+    },
+  ): Promise<void> {
+    const updatedUsedBytes = await this.prisma.$transaction(async (tx) => {
+      const usage = await this.ensureAndLockUsageRow(tx, organizationId);
+      const releaseAmt =
+        usage.reservedBytes >= params.reservedBytes
+          ? params.reservedBytes
+          : usage.reservedBytes;
+
+      const newReserved = usage.reservedBytes - releaseAmt;
+      const newUsed = usage.usedBytes + params.actualBytes;
+      const newCount =
+        usage.fileCount + (params.incrementFileCount === false ? 0 : 1);
+
+      await tx.documentStorageUsage.update({
+        where: { organizationId },
+        data: {
+          reservedBytes: newReserved,
+          usedBytes: newUsed,
+          fileCount: newCount,
+        },
+      });
+
+      return newUsed;
+    });
+
+    await this.syncSubscriptionSnapshot(organizationId, updatedUsedBytes);
+  }
+
+  async releaseReservation(
+    organizationId: string,
+    reservedBytes: bigint,
+  ): Promise<void> {
+    if (reservedBytes <= BigInt(0)) return;
+
+    await this.prisma.$transaction(async (tx) => {
+      const usage = await this.ensureAndLockUsageRow(tx, organizationId);
+      const releaseAmt =
+        usage.reservedBytes >= reservedBytes
+          ? reservedBytes
+          : usage.reservedBytes;
+
+      await tx.documentStorageUsage.update({
+        where: { organizationId },
+        data: {
+          reservedBytes: usage.reservedBytes - releaseAmt,
+        },
+      });
+    });
+  }
+
+  async reconcileUsage(organizationId: string) {
+    const [docAgg, activeSessions] = await Promise.all([
+      this.prisma.document.aggregate({
+        where: {
+          organizationId,
+          status: { notIn: ['DELETED', 'FAILED'] },
+        },
+        _sum: { fileSizeBytes: true },
+        _count: { id: true },
+      }),
+      this.prisma.documentUploadSession.aggregate({
+        where: {
+          organizationId,
+          status: { in: ['RESERVED', 'UPLOADING'] },
+          expiresAt: { gt: new Date() },
+        },
+        _sum: { reservedBytes: true },
+      }),
+    ]);
+
+    const usedBytes = docAgg._sum.fileSizeBytes ?? BigInt(0);
+    const reservedBytes = activeSessions._sum.reservedBytes ?? BigInt(0);
+    const fileCount = docAgg._count.id;
+
+    const updated = await this.prisma.documentStorageUsage.upsert({
+      where: { organizationId },
+      create: {
+        organizationId,
+        usedBytes,
+        reservedBytes,
+        fileCount,
+        lastReconciledAt: new Date(),
+      },
+      update: {
+        usedBytes,
+        reservedBytes,
+        fileCount,
+        lastReconciledAt: new Date(),
+      },
+    });
+
+    await this.syncSubscriptionSnapshot(organizationId, usedBytes);
+    return updated;
+  }
+
+  private async syncSubscriptionSnapshot(
+    organizationId: string,
+    usedBytes: bigint,
+  ): Promise<void> {
+    const subscription = await this.prisma.subscription.findUnique({
+      where: { organizationId },
+      select: { id: true },
+    });
+    if (!subscription) return;
+
+    const storageUsedMb =
+      usedBytes === BigInt(0)
+        ? 0
+        : Math.max(1, Math.ceil(Number(usedBytes) / (1024 * 1024)));
+
+    const latestSnapshot =
+      await this.prisma.subscriptionUsageSnapshot.findFirst({
+        where: { subscriptionId: subscription.id },
+        orderBy: { capturedAt: 'desc' },
+      });
+
+    if (latestSnapshot) {
+      await this.prisma.subscriptionUsageSnapshot.update({
+        where: { id: latestSnapshot.id },
+        data: { storageUsedMb },
+      });
+    }
+  }
+}
