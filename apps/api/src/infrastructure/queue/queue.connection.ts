@@ -99,10 +99,18 @@ export class QueueConnectionService implements OnModuleDestroy {
 
     const start = Date.now();
     try {
-      if (this.client.status === 'wait') {
-        await this.client.connect();
-      }
-      const res = await this.client.ping();
+      const pingPromise = (async () => {
+        if (this.client!.status === 'wait') {
+          await this.client!.connect();
+        }
+        return this.client!.ping();
+      })();
+
+      const res = await Promise.race([
+        pingPromise,
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 1_500)),
+      ]);
+
       if (res === 'PONG') {
         this.ready = true;
         this.lastConnectedAt = new Date();
@@ -118,6 +126,8 @@ export class QueueConnectionService implements OnModuleDestroy {
       this.lastErrorAt = new Date();
     }
 
+    this.ready = false;
+    this.lastErrorAt = new Date();
     return {
       status: 'DOWN',
       latencyMs: null,
