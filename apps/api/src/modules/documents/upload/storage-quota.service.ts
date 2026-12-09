@@ -19,6 +19,22 @@ export interface EffectiveQuotaResult {
     'PLAN_VERSION' | 'PLAN' | 'PLAN_UNLIMITED_FEATURE' | 'PLATFORM_SAFETY_CAP';
 }
 
+export type VersionIoOutcome =
+  | 'IN_FLIGHT'
+  | 'PROVIDER_CONFIRMED_SUCCESS'
+  | 'PROVIDER_CONFIRMED_FAILURE'
+  | 'CLIENT_TIMEOUT'
+  | 'CLIENT_ABORT'
+  | 'CONNECTION_LOST'
+  | 'UNKNOWN_OUTCOME'
+  | 'LATE_WRITE_PENDING_CLEANUP'
+  | 'LATE_WRITE_CLEANED';
+
+export const DEFINITIVE_VERSION_IO_OUTCOMES: ReadonlySet<string> = new Set([
+  'PROVIDER_CONFIRMED_SUCCESS',
+  'PROVIDER_CONFIRMED_FAILURE',
+]);
+
 @Injectable()
 export class StorageQuotaService {
   constructor(private readonly prisma: PrismaService) {}
@@ -687,15 +703,16 @@ export class StorageQuotaService {
   async markVersionIoCompleted(params: {
     organizationId: string;
     reservationId: string;
-    outcome: 'SUCCEEDED' | 'FAILED';
+    outcome: VersionIoOutcome;
   }): Promise<void> {
+    const isDefinitive = DEFINITIVE_VERSION_IO_OUTCOMES.has(params.outcome);
     await this.prisma.documentStorageReservation.updateMany({
       where: {
         id: params.reservationId,
         organizationId: params.organizationId,
       },
       data: {
-        ioCompletedAt: new Date(),
+        ioCompletedAt: isDefinitive ? new Date() : null,
         ioOutcome: params.outcome,
       },
     });

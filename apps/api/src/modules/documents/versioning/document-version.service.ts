@@ -14,9 +14,18 @@ import {
 } from '../access/document-access.service';
 import { DocumentAuditService } from '../audit/document-audit.service';
 import { StorageConfigService } from '../storage/storage-config.service';
-import { StorageChecksumMismatchError } from '../storage/storage-errors';
+import {
+  StorageChecksumMismatchError,
+  StorageError,
+  StorageProviderUnavailableError,
+  StorageTimeoutError,
+} from '../storage/storage-errors';
 import { DocumentStorageService } from '../storage/storage.service';
-import { StorageQuotaService } from '../upload/storage-quota.service';
+import {
+  DEFINITIVE_VERSION_IO_OUTCOMES,
+  StorageQuotaService,
+  type VersionIoOutcome,
+} from '../upload/storage-quota.service';
 import { FileValidationService } from '../validation/file-validation.service';
 import { OoxmlValidationSemaphore } from '../validation/ooxml-validation-semaphore';
 import { validateZipOoxmlStream } from '../validation/zip-ooxml.validator';
@@ -208,14 +217,14 @@ export class DocumentVersionService {
       await this.quotaService.markVersionIoCompleted({
         organizationId: ctx.organizationId,
         reservationId: reservation.id,
-        outcome: 'SUCCEEDED',
+        outcome: 'PROVIDER_CONFIRMED_SUCCESS',
       });
     } catch (err) {
       await this.quotaService
         .markVersionIoCompleted({
           organizationId: ctx.organizationId,
           reservationId: reservation.id,
-          outcome: 'FAILED',
+          outcome: this.classifyStorageIoOutcome(err),
         })
         .catch(() => undefined);
       await this.compensateFailedVersionReservation({
@@ -405,7 +414,7 @@ export class DocumentVersionService {
       await this.quotaService.markVersionIoCompleted({
         organizationId: ctx.organizationId,
         reservationId: reservation.id,
-        outcome: 'SUCCEEDED',
+        outcome: 'PROVIDER_CONFIRMED_SUCCESS',
       });
 
       const updated = await this.quotaService.withOrganizationQuotaLock(
@@ -496,7 +505,7 @@ export class DocumentVersionService {
         .markVersionIoCompleted({
           organizationId: ctx.organizationId,
           reservationId: reservation.id,
-          outcome: 'FAILED',
+          outcome: this.classifyStorageIoOutcome(err),
         })
         .catch(() => undefined);
       await this.compensateFailedVersionReservation({
@@ -754,8 +763,11 @@ export class DocumentVersionService {
                 skipped += 1;
               }
             } else {
-              // Never transition UNCERTAIN_LATE_WRITE -> CLEANED on timeout; only confirmed I/O completion may finalize an absent tombstone
-              const finalize = Boolean(res.ioCompletedAt);
+              // Only definitive provider-confirmed completion/failure authorizes absence-based finalization
+              const finalize =
+                Boolean(res.ioCompletedAt) &&
+                Boolean(res.ioOutcome) &&
+                DEFINITIVE_VERSION_IO_OUTCOMES.has(res.ioOutcome as string);
               const updated =
                 await this.quotaService.recordUncertainTombstoneAbsentRecheck({
                   organizationId: res.organizationId,
@@ -770,7 +782,11 @@ export class DocumentVersionService {
               }
             }
           } else {
-            const uncertainIo = res.ioCompletedAt === null && !objectExisted;
+            const hasDefinitiveIo =
+              Boolean(res.ioCompletedAt) &&
+              Boolean(res.ioOutcome) &&
+              DEFINITIVE_VERSION_IO_OUTCOMES.has(res.ioOutcome as string);
+            const uncertainIo = !hasDefinitiveIo && !objectExisted;
             const wasReleased =
               await this.quotaService.releaseVersionReservation({
                 organizationId: res.organizationId,
@@ -852,5 +868,47 @@ export class DocumentVersionService {
       skipped,
       failed,
     };
+  }
+
+  private classifyStorageIoOutcome(err: unknown): VersionIoOutcome {
+    if (err instanceof StorageTimeoutError) {
+      return 'CLIENT_TIMEOUT';
+    }
+    if (err instanceof StorageProviderUnavailableError) {
+      return 'CONNECTION_LOST';
+    }
+    const errObj = err as { name?: string; code?: string } | null;
+    const errName = errObj?.name ?? '';
+    const errCode = errObj?.code ?? '';
+
+    if (
+      errName === 'TimeoutError' ||
+      errCode === 'ETIMEDOUT' ||
+      errCode === 'RequestTimeout'
+    ) {
+      return 'CLIENT_TIMEOUT';
+    }
+    if (errName === 'AbortError' || errCode === 'ABORT_ERR') {
+      return 'CLIENT_ABORT';
+    }
+    if (
+      errCode === 'ECONNRESET' ||
+      errCode === 'ECONNREFUSED' ||
+      errCode === 'EPIPE' ||
+      errCode === 'ENOTFOUND' ||
+      errCode === 'UND_ERR_SOCKET'
+    ) {
+      return 'CONNECTION_LOST';
+    }
+    if (err instanceof StorageError) {
+      return err.retryable ? 'UNKNOWN_OUTCOME' : 'PROVIDER_CONFIRMED_FAILURE';
+    }
+    if (
+      err instanceof BadRequestException ||
+      err instanceof PayloadTooLargeException
+    ) {
+      return 'PROVIDER_CONFIRMED_FAILURE';
+    }
+    return 'UNKNOWN_OUTCOME';
   }
 }

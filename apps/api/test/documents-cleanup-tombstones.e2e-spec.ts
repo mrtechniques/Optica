@@ -309,7 +309,7 @@ describe('Durable Late-Write Cleanup Tombstones & Post-Crash Discovery (Module 1
         cleanupPending: true,
         cleanupState: 'UNCERTAIN_LATE_WRITE',
         ioCompletedAt: new Date(),
-        ioOutcome: 'FAILED',
+        ioOutcome: 'PROVIDER_CONFIRMED_FAILURE',
       },
     });
     await quotaService.withOrganizationQuotaLock(orgId, async (tx, usage) => {

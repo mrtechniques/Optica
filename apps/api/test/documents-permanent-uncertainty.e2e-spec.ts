@@ -319,7 +319,7 @@ describe('Permanent Uncertainty Tracking & Late-Write Survival (Module 19 Phase 
     await quotaService.markVersionIoCompleted({
       organizationId: orgId,
       reservationId: confRes.id,
-      outcome: 'FAILED',
+      outcome: 'PROVIDER_CONFIRMED_FAILURE',
     });
 
     const confPass = await versionService.recoverAbandonedVersionReservations(
