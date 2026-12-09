@@ -172,6 +172,7 @@ export class DocumentVersionService {
       checksumSha256: string;
     };
 
+    let storageWriteCompleted = false;
     try {
       putResult = await this.storageService.putObject({
         key: newStorageKey,
@@ -180,6 +181,7 @@ export class DocumentVersionService {
         expectedSha256: params.expectedSha256?.trim().toLowerCase(),
         overwrite: false,
       });
+      storageWriteCompleted = true;
 
       this.fileValidation.validateSignatureAndSize({
         inspectionBuffer: Buffer.concat(inspectionChunks),
@@ -224,7 +226,9 @@ export class DocumentVersionService {
         .markVersionIoCompleted({
           organizationId: ctx.organizationId,
           reservationId: reservation.id,
-          outcome: this.classifyStorageIoOutcome(err),
+          outcome: storageWriteCompleted
+            ? 'PROVIDER_CONFIRMED_SUCCESS'
+            : this.classifyStorageIoOutcome(err),
         })
         .catch(() => undefined);
       await this.compensateFailedVersionReservation({
@@ -404,12 +408,14 @@ export class DocumentVersionService {
       leaseOwnerToken,
     });
 
+    let storageWriteCompleted = false;
     try {
       await this.storageService.copyObject({
         organizationId: ctx.organizationId,
         sourceKey: targetVersion.storageKey,
         destinationKey: copiedKey,
       });
+      storageWriteCompleted = true;
 
       await this.quotaService.markVersionIoCompleted({
         organizationId: ctx.organizationId,
@@ -505,7 +511,9 @@ export class DocumentVersionService {
         .markVersionIoCompleted({
           organizationId: ctx.organizationId,
           reservationId: reservation.id,
-          outcome: this.classifyStorageIoOutcome(err),
+          outcome: storageWriteCompleted
+            ? 'PROVIDER_CONFIRMED_SUCCESS'
+            : this.classifyStorageIoOutcome(err),
         })
         .catch(() => undefined);
       await this.compensateFailedVersionReservation({
@@ -871,44 +879,71 @@ export class DocumentVersionService {
   }
 
   private classifyStorageIoOutcome(err: unknown): VersionIoOutcome {
-    if (err instanceof StorageTimeoutError) {
-      return 'CLIENT_TIMEOUT';
+    // Walk the cause chain first so wrapped timeouts, aborts, or connection losses never become definitive failures
+    const chain: unknown[] = [];
+    const seen = new Set<unknown>();
+    let current: unknown = err;
+    while (current && !seen.has(current) && chain.length < 8) {
+      seen.add(current);
+      chain.push(current);
+      current =
+        typeof current === 'object' && current !== null && 'cause' in current
+          ? (current as { cause?: unknown }).cause
+          : undefined;
     }
-    if (err instanceof StorageProviderUnavailableError) {
-      return 'CONNECTION_LOST';
-    }
-    const errObj = err as { name?: string; code?: string } | null;
-    const errName = errObj?.name ?? '';
-    const errCode = errObj?.code ?? '';
 
-    if (
-      errName === 'TimeoutError' ||
-      errCode === 'ETIMEDOUT' ||
-      errCode === 'RequestTimeout'
-    ) {
-      return 'CLIENT_TIMEOUT';
+    for (const item of chain) {
+      if (item instanceof StorageTimeoutError) {
+        return 'CLIENT_TIMEOUT';
+      }
+      if (item instanceof StorageProviderUnavailableError) {
+        return 'CONNECTION_LOST';
+      }
+      const errObj = item as {
+        name?: string;
+        code?: string;
+        Code?: string;
+      } | null;
+      const errName = errObj?.name ?? '';
+      const errCode = errObj?.code ?? errObj?.Code ?? '';
+
+      if (
+        errName === 'TimeoutError' ||
+        errCode === 'TimeoutError' ||
+        errCode === 'ETIMEDOUT' ||
+        errCode === 'RequestTimeout'
+      ) {
+        return 'CLIENT_TIMEOUT';
+      }
+      if (errName === 'AbortError' || errCode === 'ABORT_ERR') {
+        return 'CLIENT_ABORT';
+      }
+      if (
+        errCode === 'ECONNRESET' ||
+        errCode === 'ECONNREFUSED' ||
+        errCode === 'EPIPE' ||
+        errCode === 'ENOTFOUND' ||
+        errCode === 'UND_ERR_SOCKET'
+      ) {
+        return 'CONNECTION_LOST';
+      }
     }
-    if (errName === 'AbortError' || errCode === 'ABORT_ERR') {
-      return 'CLIENT_ABORT';
+
+    for (const item of chain) {
+      if (item instanceof StorageError) {
+        return item.retryable
+          ? 'UNKNOWN_OUTCOME'
+          : 'PROVIDER_CONFIRMED_FAILURE';
+      }
     }
-    if (
-      errCode === 'ECONNRESET' ||
-      errCode === 'ECONNREFUSED' ||
-      errCode === 'EPIPE' ||
-      errCode === 'ENOTFOUND' ||
-      errCode === 'UND_ERR_SOCKET'
-    ) {
-      return 'CONNECTION_LOST';
-    }
-    if (err instanceof StorageError) {
-      return err.retryable ? 'UNKNOWN_OUTCOME' : 'PROVIDER_CONFIRMED_FAILURE';
-    }
+
     if (
       err instanceof BadRequestException ||
       err instanceof PayloadTooLargeException
     ) {
       return 'PROVIDER_CONFIRMED_FAILURE';
     }
+
     return 'UNKNOWN_OUTCOME';
   }
 }

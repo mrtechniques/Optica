@@ -8,6 +8,8 @@ import { PrismaService } from '../src/database/prisma.service';
 import { ReconciliationQuotaService } from '../src/modules/documents/reconciliation/reconciliation-quota.service';
 import {
   StorageAccessDeniedError,
+  StorageError,
+  StoragePathTraversalError,
   StorageProviderUnavailableError,
   StorageTimeoutError,
 } from '../src/modules/documents/storage/storage-errors';
@@ -327,6 +329,153 @@ describe('I/O Completion Evidence & Provider Outcome Classification (Module 19 P
       120_000,
       60_000,
     );
+    await expectZeroDrift(orgId);
+  });
+
+  it('Phase 6.4.2.7 — Keeps wrapped timeouts and wrapped connection failures uncertain, and handles pre-I/O and post-write validation stages accurately', async () => {
+    // 1. Timeout wrapped inside StorageError('STORAGE_IO_ERROR') -> remains CLIENT_TIMEOUT (ioCompletedAt = null)
+    const wrappedTimeoutSpy = jest
+      .spyOn(storageService, 'putObject')
+      .mockRejectedValueOnce(
+        new StorageError('STORAGE_IO_ERROR', 'Wrapped timeout', {
+          retryable: true,
+          cause: new StorageTimeoutError('Inner timeout'),
+        }),
+      );
+    await expect(
+      versionService.uploadNewVersion(
+        {
+          organizationId: orgId,
+          branchId: null,
+          userId,
+          permissions: ['documents.upload'],
+        },
+        docId,
+        {
+          originalFileName: 'wrapped-timeout.pdf',
+          declaredMimeType: 'application/pdf',
+          declaredSizeBytes: pdfBytes2.length,
+          expectedSha256: pdfSha2,
+          stream: Readable.from([pdfBytes2]),
+        },
+      ),
+    ).rejects.toThrow();
+    wrappedTimeoutSpy.mockRestore();
+
+    const wrappedTimeoutRow =
+      await prisma.documentStorageReservation.findFirstOrThrow({
+        where: { organizationId: orgId, ioOutcome: 'CLIENT_TIMEOUT' },
+        orderBy: { createdAt: 'desc' },
+      });
+    expect(wrappedTimeoutRow.ioCompletedAt).toBeNull();
+
+    // 2. Connection reset wrapped inside StorageError -> remains CONNECTION_LOST (ioCompletedAt = null)
+    const connErr = Object.assign(new Error('socket hangup'), {
+      code: 'ECONNRESET',
+    });
+    const wrappedConnSpy = jest
+      .spyOn(storageService, 'copyObject')
+      .mockRejectedValueOnce(
+        new StorageError('STORAGE_IO_ERROR', 'Wrapped conn reset', {
+          retryable: true,
+          cause: connErr,
+        }),
+      );
+    await expect(
+      versionService.restoreVersion(
+        {
+          organizationId: orgId,
+          branchId: null,
+          userId,
+          permissions: ['documents.upload'],
+        },
+        docId,
+        1,
+        'Wrapped conn reset test',
+      ),
+    ).rejects.toThrow();
+    wrappedConnSpy.mockRestore();
+
+    const wrappedConnRow =
+      await prisma.documentStorageReservation.findFirstOrThrow({
+        where: { organizationId: orgId, ioOutcome: 'CONNECTION_LOST' },
+        orderBy: { createdAt: 'desc' },
+      });
+    expect(wrappedConnRow.ioCompletedAt).toBeNull();
+
+    // 3. Pre-I/O path/validation rejection -> PROVIDER_CONFIRMED_FAILURE, cleaned up cleanly
+    const preIoSpy = jest
+      .spyOn(storageService, 'putObject')
+      .mockRejectedValueOnce(new StoragePathTraversalError('Unsafe key'));
+    await expect(
+      versionService.uploadNewVersion(
+        {
+          organizationId: orgId,
+          branchId: null,
+          userId,
+          permissions: ['documents.upload'],
+        },
+        docId,
+        {
+          originalFileName: 'unsafe.pdf',
+          declaredMimeType: 'application/pdf',
+          declaredSizeBytes: pdfBytes2.length,
+          stream: Readable.from([pdfBytes2]),
+        },
+      ),
+    ).rejects.toThrow(StoragePathTraversalError);
+    preIoSpy.mockRestore();
+
+    const preIoRow = await prisma.documentStorageReservation.findFirstOrThrow({
+      where: {
+        organizationId: orgId,
+        ioOutcome: 'PROVIDER_CONFIRMED_FAILURE',
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+    expect(preIoRow.ioCompletedAt).toBeTruthy();
+    expect(preIoRow.cleanupState).toBe('CLEANED');
+    expect(
+      await storageService.objectExists(preIoRow.attemptStorageKey as string),
+    ).toBe(false);
+
+    // 4. Post-write validation failure (invalid PDF signature written by putObject, rejected after putObject)
+    //    -> ioOutcome is PROVIDER_CONFIRMED_SUCCESS (object was written), compensation deletes object, zero drift
+    const badPdf = Buffer.from('NOT-A-VALID-PDF-PAYLOAD-123456');
+    await expect(
+      versionService.uploadNewVersion(
+        {
+          organizationId: orgId,
+          branchId: null,
+          userId,
+          permissions: ['documents.upload'],
+        },
+        docId,
+        {
+          originalFileName: 'bad-sig.pdf',
+          declaredMimeType: 'application/pdf',
+          declaredSizeBytes: badPdf.length,
+          stream: Readable.from([badPdf]),
+        },
+      ),
+    ).rejects.toThrow();
+
+    const postWriteRow =
+      await prisma.documentStorageReservation.findFirstOrThrow({
+        where: {
+          organizationId: orgId,
+          ioOutcome: 'PROVIDER_CONFIRMED_SUCCESS',
+          quotaCommitted: false,
+        },
+        orderBy: { createdAt: 'desc' },
+      });
+    expect(postWriteRow.ioCompletedAt).toBeTruthy();
+    expect(postWriteRow.cleanupState).toBe('CLEANED');
+    expect(
+      await storageService.objectExists(
+        postWriteRow.attemptStorageKey as string,
+      ),
+    ).toBe(false);
     await expectZeroDrift(orgId);
   });
 });
