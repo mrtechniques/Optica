@@ -617,6 +617,7 @@ export class StorageQuotaService {
             attemptStorageKey: params.attemptStorageKey,
             ioStartedAt: now,
             ioOutcome: 'IN_FLIGHT',
+            cleanupState: 'NONE',
             expiresAt,
           },
         });
@@ -705,6 +706,7 @@ export class StorageQuotaService {
     reservationId: string;
     failureReason: string;
   }): Promise<void> {
+    const now = new Date();
     await this.withOrganizationQuotaLock(params.organizationId, async (tx) => {
       await tx.documentStorageReservation.updateMany({
         where: {
@@ -714,6 +716,10 @@ export class StorageQuotaService {
         },
         data: {
           cleanupPending: true,
+          cleanupState: 'FAILED_RETRYABLE',
+          lastCleanupAttemptAt: now,
+          lastCleanupResult: params.failureReason.slice(0, 500),
+          cleanupRetryEligibleAt: now,
           ioOutcome: 'LATE_WRITE_PENDING_CLEANUP',
           failureReason: params.failureReason.slice(0, 500),
           leaseOwnerToken: null,
@@ -742,12 +748,83 @@ export class StorageQuotaService {
         },
         data: {
           cleanupPending: false,
+          cleanupState: 'CLEANED',
+          cleanupCompletedAt: now,
+          lastCleanupAttemptAt: now,
+          lastCleanupResult: 'LATE_OBJECT_DELETED',
           ioOutcome: 'LATE_WRITE_CLEANED',
           recoveryClaimToken: null,
           recoveryClaimExpiresAt: null,
         },
       });
       return updated.count === 1;
+    });
+  }
+
+  async recordUncertainTombstoneAbsentRecheck(params: {
+    organizationId: string;
+    reservationId: string;
+    recoveryClaimToken: string;
+    finalize?: boolean;
+  }): Promise<boolean> {
+    const now = new Date();
+    return this.withOrganizationQuotaLock(params.organizationId, async (tx) => {
+      const updated = await tx.documentStorageReservation.updateMany({
+        where: {
+          id: params.reservationId,
+          organizationId: params.organizationId,
+          quotaCommitted: false,
+          quotaReleased: true,
+          recoveryClaimToken: params.recoveryClaimToken,
+          recoveryClaimExpiresAt: { gt: now },
+        },
+        data: params.finalize
+          ? {
+              cleanupPending: false,
+              cleanupState: 'CLEANED',
+              cleanupCompletedAt: now,
+              lastCleanupAttemptAt: now,
+              lastCleanupResult: 'TOMBSTONE_FINALIZED_ABSENT',
+              recoveryClaimToken: null,
+              recoveryClaimExpiresAt: null,
+            }
+          : {
+              cleanupPending: true,
+              cleanupState: 'UNCERTAIN_LATE_WRITE',
+              lastCleanupAttemptAt: now,
+              lastCleanupResult: 'OBJECT_ABSENT_RECHECK_PENDING',
+              cleanupRetryEligibleAt: now,
+              recoveryClaimToken: null,
+              recoveryClaimExpiresAt: null,
+            },
+      });
+      return updated.count === 1;
+    });
+  }
+
+  async markVersionCleanupProtectedByVersion(params: {
+    organizationId: string;
+    reservationId: string;
+    recoveryClaimToken: string;
+  }): Promise<void> {
+    const now = new Date();
+    await this.withOrganizationQuotaLock(params.organizationId, async (tx) => {
+      await tx.documentStorageReservation.updateMany({
+        where: {
+          id: params.reservationId,
+          organizationId: params.organizationId,
+          recoveryClaimToken: params.recoveryClaimToken,
+        },
+        data: {
+          cleanupPending: false,
+          cleanupState: 'CLEANED',
+          cleanupCompletedAt: now,
+          lastCleanupAttemptAt: now,
+          lastCleanupResult: 'COMMITTED_VERSION_PROTECTED',
+          recoveryClaimToken: null,
+          recoveryClaimExpiresAt: null,
+        },
+      });
     });
   }
 
@@ -772,8 +849,26 @@ export class StorageQuotaService {
           id: params.reservationId,
           organizationId: params.organizationId,
           quotaCommitted: false,
-          OR: [{ quotaReleased: false }, { cleanupPending: true }],
+          OR: [
+            { quotaReleased: false },
+            { cleanupPending: true },
+            {
+              cleanupState: {
+                in: [
+                  'PENDING_CLEANUP',
+                  'UNCERTAIN_LATE_WRITE',
+                  'FAILED_RETRYABLE',
+                ],
+              },
+            },
+          ],
           AND: [
+            {
+              OR: [
+                { cleanupRetryEligibleAt: null },
+                { cleanupRetryEligibleAt: { lte: now } },
+              ],
+            },
             {
               OR: [
                 { leaseOwnerToken: null },
@@ -801,6 +896,15 @@ export class StorageQuotaService {
                 { leaseExpiresAt: { lte: now } },
                 { recoveryClaimExpiresAt: { lte: now } },
                 { cleanupPending: true },
+                {
+                  cleanupState: {
+                    in: [
+                      'PENDING_CLEANUP',
+                      'UNCERTAIN_LATE_WRITE',
+                      'FAILED_RETRYABLE',
+                    ],
+                  },
+                },
                 { status: { in: ['FAILED', 'EXPIRED'] } },
               ],
             },
@@ -829,7 +933,19 @@ export class StorageQuotaService {
         recoveryClaimToken: claimToken,
         recoveryClaimExpiresAt: { gt: new Date() },
         quotaCommitted: false,
-        OR: [{ quotaReleased: false }, { cleanupPending: true }],
+        OR: [
+          { quotaReleased: false },
+          { cleanupPending: true },
+          {
+            cleanupState: {
+              in: [
+                'PENDING_CLEANUP',
+                'UNCERTAIN_LATE_WRITE',
+                'FAILED_RETRYABLE',
+              ],
+            },
+          },
+        ],
       },
     });
     return count > 0;
@@ -886,6 +1002,8 @@ export class StorageQuotaService {
             committedAt: now,
             resultingVersionId: params.resultingVersionId,
             cleanupPending: false,
+            cleanupState: 'CLEANED',
+            cleanupCompletedAt: now,
             leaseOwnerToken: null,
             leaseExpiresAt: null,
           },
@@ -937,6 +1055,8 @@ export class StorageQuotaService {
       recoveryClaimToken?: string;
       failureReason?: string;
       markExpired?: boolean;
+      preserveUncertainTombstone?: boolean;
+      cleanupResult?: string;
     },
     externalTx?: Prisma.TransactionClient,
   ): Promise<boolean> {
@@ -944,6 +1064,7 @@ export class StorageQuotaService {
     return this.withOrganizationQuotaLock(
       params.organizationId,
       async (tx, usage) => {
+        const keepTombstone = params.preserveUncertainTombstone === true;
         const claimed = await tx.documentStorageReservation.updateMany({
           where: {
             id: params.reservationId,
@@ -968,7 +1089,15 @@ export class StorageQuotaService {
                 : 'RELEASED',
             quotaReleased: true,
             releasedAt: now,
-            cleanupPending: false,
+            cleanupPending: keepTombstone,
+            cleanupState: keepTombstone ? 'UNCERTAIN_LATE_WRITE' : 'CLEANED',
+            lastCleanupAttemptAt: now,
+            lastCleanupResult: (
+              params.cleanupResult ??
+              (keepTombstone ? 'QUOTA_RELEASED_IO_UNCERTAIN' : 'CLEANED')
+            ).slice(0, 500),
+            cleanupCompletedAt: keepTombstone ? null : now,
+            cleanupRetryEligibleAt: keepTombstone ? now : null,
             failureReason: params.failureReason?.slice(0, 500) ?? null,
             leaseOwnerToken: null,
             leaseExpiresAt: null,
@@ -1014,6 +1143,7 @@ export class StorageQuotaService {
     recoveryClaimToken?: string;
     failureReason: string;
   }): Promise<void> {
+    const now = new Date();
     await this.withOrganizationQuotaLock(params.organizationId, async (tx) => {
       await tx.documentStorageReservation.updateMany({
         where: {
@@ -1031,6 +1161,10 @@ export class StorageQuotaService {
         data: {
           status: 'FAILED',
           cleanupPending: true,
+          cleanupState: 'FAILED_RETRYABLE',
+          lastCleanupAttemptAt: now,
+          lastCleanupResult: params.failureReason.slice(0, 500),
+          cleanupRetryEligibleAt: now,
           failureReason: params.failureReason.slice(0, 500),
           leaseOwnerToken: null,
           leaseExpiresAt: null,

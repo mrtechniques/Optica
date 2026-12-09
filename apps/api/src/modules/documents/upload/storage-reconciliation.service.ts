@@ -64,7 +64,19 @@ export class StorageReconciliationService {
             where: {
               organizationId,
               quotaCommitted: false,
-              quotaReleased: false,
+              OR: [
+                { quotaReleased: false },
+                { cleanupPending: true },
+                {
+                  cleanupState: {
+                    in: [
+                      'PENDING_CLEANUP',
+                      'UNCERTAIN_LATE_WRITE',
+                      'FAILED_RETRYABLE',
+                    ],
+                  },
+                },
+              ],
               attemptStorageKey: { not: null },
             },
             select: { attemptStorageKey: true },
@@ -113,7 +125,20 @@ export class StorageReconciliationService {
           where: {
             organizationId,
             attemptStorageKey: storageKey,
-            quotaReleased: false,
+            quotaCommitted: false,
+            OR: [
+              { quotaReleased: false },
+              { cleanupPending: true },
+              {
+                cleanupState: {
+                  in: [
+                    'PENDING_CLEANUP',
+                    'UNCERTAIN_LATE_WRITE',
+                    'FAILED_RETRYABLE',
+                  ],
+                },
+              },
+            ],
           },
         }),
       ]);

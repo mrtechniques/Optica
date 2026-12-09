@@ -575,9 +575,12 @@ export class DocumentVersionService {
     limit = 50,
     claimTtlMs = 120_000,
     ioGracePeriodMs = 60_000,
+    tombstoneRetentionMs = 24 * 60 * 60 * 1000,
   ): Promise<{
     scanned: number;
     released: number;
+    lateCleaned: number;
+    recheckedPending: number;
     deferredInFlight: number;
     skipped: number;
     failed: number;
@@ -587,8 +590,26 @@ export class DocumentVersionService {
       where: {
         ...(organizationId ? { organizationId } : {}),
         quotaCommitted: false,
-        OR: [{ quotaReleased: false }, { cleanupPending: true }],
+        OR: [
+          { quotaReleased: false },
+          { cleanupPending: true },
+          {
+            cleanupState: {
+              in: [
+                'PENDING_CLEANUP',
+                'UNCERTAIN_LATE_WRITE',
+                'FAILED_RETRYABLE',
+              ],
+            },
+          },
+        ],
         AND: [
+          {
+            OR: [
+              { cleanupRetryEligibleAt: null },
+              { cleanupRetryEligibleAt: { lte: now } },
+            ],
+          },
           {
             OR: [
               { leaseOwnerToken: null },
@@ -608,6 +629,15 @@ export class DocumentVersionService {
               { leaseExpiresAt: { lte: now } },
               { recoveryClaimExpiresAt: { lte: now } },
               { cleanupPending: true },
+              {
+                cleanupState: {
+                  in: [
+                    'PENDING_CLEANUP',
+                    'UNCERTAIN_LATE_WRITE',
+                    'FAILED_RETRYABLE',
+                  ],
+                },
+              },
               { status: { in: ['FAILED', 'EXPIRED'] } },
             ],
           },
@@ -618,6 +648,8 @@ export class DocumentVersionService {
     });
 
     let released = 0;
+    let lateCleaned = 0;
+    let recheckedPending = 0;
     let deferredInFlight = 0;
     let skipped = 0;
     let failed = 0;
@@ -657,10 +689,10 @@ export class DocumentVersionService {
             select: { id: true },
           });
           if (versionRef) {
-            await this.quotaService.clearVersionRecoveryClaim({
+            await this.quotaService.markVersionCleanupProtectedByVersion({
               organizationId: res.organizationId,
               reservationId: res.id,
-              claimToken,
+              recoveryClaimToken: claimToken,
             });
             skipped += 1;
             continue;
@@ -676,10 +708,12 @@ export class DocumentVersionService {
             continue;
           }
 
+          let objectExisted = false;
           const exists = await this.storageService.objectExists(
             res.attemptStorageKey,
           );
           if (exists) {
+            objectExisted = true;
             const validBeforeDelete =
               await this.quotaService.isVersionRecoveryClaimValid(
                 res.id,
@@ -697,42 +731,96 @@ export class DocumentVersionService {
               throw new Error('OBJECT_STILL_EXISTS_AFTER_DELETE');
             }
           }
-        }
 
-        if (res.quotaReleased) {
-          const cleared =
+          if (res.quotaReleased) {
+            if (objectExisted) {
+              const cleared =
+                await this.quotaService.clearVersionLateWriteCleanupPending({
+                  organizationId: res.organizationId,
+                  reservationId: res.id,
+                  recoveryClaimToken: claimToken,
+                });
+              if (cleared) {
+                lateCleaned += 1;
+                await this.documentAudit
+                  .recordAccess({
+                    organizationId: res.organizationId,
+                    documentId: res.documentId,
+                    actorType: 'SYSTEM',
+                    action: 'VERSION_LATE_OBJECT_CLEANED',
+                    reason: `Deleted late-written object for ${res.operationType} reservation ${res.id}`,
+                  })
+                  .catch(() => undefined);
+              } else {
+                skipped += 1;
+              }
+            } else {
+              const retentionElapsed =
+                now.getTime() - res.createdAt.getTime() >= tombstoneRetentionMs;
+              const finalize = Boolean(res.ioCompletedAt) || retentionElapsed;
+              const updated =
+                await this.quotaService.recordUncertainTombstoneAbsentRecheck({
+                  organizationId: res.organizationId,
+                  reservationId: res.id,
+                  recoveryClaimToken: claimToken,
+                  finalize,
+                });
+              if (updated) {
+                recheckedPending += 1;
+              } else {
+                skipped += 1;
+              }
+            }
+          } else {
+            const uncertainIo = res.ioCompletedAt === null && !objectExisted;
+            const wasReleased =
+              await this.quotaService.releaseVersionReservation({
+                organizationId: res.organizationId,
+                reservationId: res.id,
+                recoveryClaimToken: claimToken,
+                markExpired: true,
+                preserveUncertainTombstone: uncertainIo,
+                cleanupResult: objectExisted
+                  ? 'OBJECT_DELETED_AND_QUOTA_RELEASED'
+                  : uncertainIo
+                    ? 'QUOTA_RELEASED_IO_UNCERTAIN'
+                    : 'CLEANED',
+              });
+            if (wasReleased) {
+              released += 1;
+              await this.documentAudit
+                .recordAccess({
+                  organizationId: res.organizationId,
+                  documentId: res.documentId,
+                  actorType: 'SYSTEM',
+                  action: 'VERSION_RESERVATION_RECOVERED',
+                  reason: `Released abandoned ${res.operationType} reservation ${res.id}`,
+                })
+                .catch(() => undefined);
+            } else {
+              skipped += 1;
+            }
+          }
+        } else {
+          if (!res.quotaReleased) {
+            const wasReleased =
+              await this.quotaService.releaseVersionReservation({
+                organizationId: res.organizationId,
+                reservationId: res.id,
+                recoveryClaimToken: claimToken,
+                markExpired: true,
+              });
+            if (wasReleased) {
+              released += 1;
+            } else {
+              skipped += 1;
+            }
+          } else {
             await this.quotaService.clearVersionLateWriteCleanupPending({
               organizationId: res.organizationId,
               reservationId: res.id,
               recoveryClaimToken: claimToken,
             });
-          if (cleared) {
-            released += 1;
-          } else {
-            skipped += 1;
-          }
-        } else {
-          const wasReleased = await this.quotaService.releaseVersionReservation(
-            {
-              organizationId: res.organizationId,
-              reservationId: res.id,
-              recoveryClaimToken: claimToken,
-              markExpired: true,
-            },
-          );
-          if (wasReleased) {
-            released += 1;
-            await this.documentAudit
-              .recordAccess({
-                organizationId: res.organizationId,
-                documentId: res.documentId,
-                actorType: 'SYSTEM',
-                action: 'VERSION_RESERVATION_RECOVERED',
-                reason: `Released abandoned ${res.operationType} reservation ${res.id}`,
-              })
-              .catch(() => undefined);
-          } else {
-            skipped += 1;
           }
         }
       } catch (err) {
@@ -746,12 +834,22 @@ export class DocumentVersionService {
               err instanceof Error ? err.message : 'RECOVERY_CLEANUP_FAILED',
           })
           .catch(() => undefined);
+        await this.quotaService
+          .markVersionLateWriteCleanupPending({
+            organizationId: res.organizationId,
+            reservationId: res.id,
+            failureReason:
+              err instanceof Error ? err.message : 'RECOVERY_CLEANUP_FAILED',
+          })
+          .catch(() => undefined);
       }
     }
 
     return {
       scanned: candidates.length,
       released,
+      lateCleaned,
+      recheckedPending,
       deferredInFlight,
       skipped,
       failed,

@@ -369,7 +369,8 @@ describe('In-Flight Storage I/O Fencing & Late Write Recovery (Module 19 Phase 6
       120_000,
       60_000,
     );
-    expect(secondRec.released).toBe(1);
+    expect(secondRec.lateCleaned).toBe(1);
+    expect(secondRec.released).toBe(0);
     expect(await storageService.objectExists(key)).toBe(false);
     await expectZeroDrift(orgId);
   });
