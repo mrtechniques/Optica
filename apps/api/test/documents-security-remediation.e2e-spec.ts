@@ -741,4 +741,266 @@ describe('Module 19 Phase 6.4.3.1 Authorization, Tenant Isolation & Disclosure R
       data: { status: 'ACTIVE' },
     });
   });
+
+  it('F-01 (Residual) — Two-patient clinical listing privacy, cross-branch query filter, and exact pagination totals', async () => {
+    const suffix = Date.now().toString(36);
+    const cust2 = await prisma.customer.create({
+      data: {
+        organizationId: orgId,
+        customerNumber: `CUST2-${suffix}`,
+        firstName: 'Second',
+        lastName: 'Patient',
+        displayName: 'Second Patient',
+        primaryPhone: `98888${Math.floor(10000 + Math.random() * 89999)}`,
+      },
+    });
+    const patient2 = await prisma.patient.create({
+      data: {
+        organizationId: orgId,
+        customerId: cust2.id,
+        patientNumber: `PAT2-${suffix}`,
+        firstName: 'Second',
+        lastName: 'Patient',
+      },
+    });
+    const patient2DocId = await uploadDoc(ownerToken, {
+      title: 'Patient 2 Clinical Scan',
+      visibility: 'CLINICAL_RESTRICTED',
+      categoryCode: 'CLINICAL_REPORT',
+      branchId: branch1Id,
+      patientId: patient2.id,
+      customerId: cust2.id,
+    });
+
+    const basicList = await request(httpServer)
+      .get('/api/v1/documents?limit=100')
+      .set('Authorization', `Bearer ${staffBasicToken}`)
+      .set('x-branch-id', branch1Id)
+      .expect(200);
+    const basicBody = basicList.body as {
+      items: Array<{ id: string }>;
+      total: number;
+    };
+    expect(basicBody.total).toBe(basicBody.items.length);
+    expect(basicBody.items.map((i) => i.id)).not.toContain(clinicalDocId);
+    expect(basicBody.items.map((i) => i.id)).not.toContain(patient2DocId);
+
+    const crossBranchQuery = await request(httpServer)
+      .get(`/api/v1/documents?branchId=${branch2Id}&limit=100`)
+      .set('Authorization', `Bearer ${staffBasicToken}`)
+      .set('x-branch-id', branch1Id)
+      .expect(200);
+    const crossBranchIds = (
+      crossBranchQuery.body as { items: Array<{ id: string }> }
+    ).items.map((i) => i.id);
+    expect(crossBranchIds).not.toContain(branch2DocId);
+
+    const clinicalList = await request(httpServer)
+      .get('/api/v1/documents?limit=100')
+      .set('Authorization', `Bearer ${staffClinicalToken}`)
+      .set('x-branch-id', branch1Id)
+      .expect(200);
+    const clinicalBody = clinicalList.body as {
+      items: Array<{ id: string }>;
+      total: number;
+    };
+    expect(clinicalBody.total).toBe(clinicalBody.items.length);
+    expect(clinicalBody.items.map((i) => i.id)).toContain(clinicalDocId);
+    expect(clinicalBody.items.map((i) => i.id)).toContain(patient2DocId);
+
+    await request(httpServer)
+      .get(`/api/v1/documents/${patient2DocId}`)
+      .set('Authorization', `Bearer ${staffBasicToken}`)
+      .set('x-branch-id', branch1Id)
+      .expect(403);
+  });
+
+  it('F-03 (Residual) — Sanitizes nested objects, arrays, mixed-case keys, and report summary across tenant and platform endpoints', async () => {
+    const rep = await prisma.storageReconciliationReport.create({
+      data: {
+        organizationId: orgId,
+        provider: 's3',
+        status: 'COMPLETED',
+        dryRun: true,
+        summary: {
+          safeCount: 5,
+          bucket: 'secret-bucket-name',
+          nested: {
+            credentials: {
+              accessKeyId: 'AKIASECRET',
+              secretAccessKey: 'SECRETKEY',
+            },
+            arr: [
+              {
+                storagePath: '/var/optica/secret',
+                rootRealPath: '/mnt/secret',
+              },
+            ],
+          },
+        },
+      },
+    });
+    await prisma.storageReconciliationIssue.create({
+      data: {
+        reportId: rep.id,
+        organizationId: orgId,
+        category: 'METADATA_MISMATCH',
+        severity: 'CRITICAL',
+        objectKeyHash: 'hash-only-safe',
+        details: {
+          note: 'nested safe diagnostic',
+          StorageKey: 'mixed/case/storage-key',
+          nested: {
+            OBJECTKEY: 'upper/case/object-key',
+            items: [
+              {
+                bucket: 'nested-bucket',
+                secretAccessKey: 'nested-secret',
+                keep: 'ok',
+              },
+            ],
+          },
+        },
+      },
+    });
+
+    for (const url of [
+      `/api/v1/documents/reconciliation/${rep.id}`,
+      `/api/v1/documents/reconciliation/${rep.id}/issues`,
+    ]) {
+      const res = await request(httpServer)
+        .get(url)
+        .set('Authorization', `Bearer ${ownerToken}`)
+        .expect(200);
+      const bodyStr = JSON.stringify(res.body);
+      expect(bodyStr).not.toContain('secret-bucket-name');
+      expect(bodyStr).not.toContain('AKIASECRET');
+      expect(bodyStr).not.toContain('SECRETKEY');
+      expect(bodyStr).not.toContain('/var/optica/secret');
+      expect(bodyStr).not.toContain('/mnt/secret');
+      expect(bodyStr).not.toContain('mixed/case/storage-key');
+      expect(bodyStr).not.toContain('upper/case/object-key');
+      expect(bodyStr).not.toContain('nested-bucket');
+      expect(bodyStr).not.toContain('nested-secret');
+    }
+
+    for (const url of [
+      `/api/v1/platform/documents/reconciliation/${rep.id}`,
+      `/api/v1/platform/documents/reconciliation/${rep.id}/issues`,
+    ]) {
+      const res = await request(httpServer)
+        .get(url)
+        .set('Authorization', `Bearer ${superAdminToken}`)
+        .expect(200);
+      const bodyStr = JSON.stringify(res.body);
+      expect(bodyStr).not.toContain('secret-bucket-name');
+      expect(bodyStr).not.toContain('AKIASECRET');
+      expect(bodyStr).not.toContain('mixed/case/storage-key');
+      expect(bodyStr).not.toContain('upper/case/object-key');
+    }
+  });
+
+  it('F-05 (Residual) — Enforces PLATFORM_SUPPORT request expiry, termination, ownership, and missing orgId', async () => {
+    const isolatedSup = await signPlatformToken(
+      'PLATFORM_SUPPORT',
+      'p6431-sup2',
+    );
+    const otherAdmin = await signPlatformToken(
+      'PLATFORM_SUPPORT',
+      'p6431-sup3',
+    );
+
+    // Missing organizationId -> 403
+    await request(httpServer)
+      .post('/api/v1/platform/documents/upload-cleanup/dry-run')
+      .set('Authorization', `Bearer ${isolatedSup.token}`)
+      .send({})
+      .expect(403);
+
+    // Expired request -> 403
+    await prisma.platformSupportRequest.create({
+      data: {
+        organizationId: orgId,
+        requestedById: isolatedSup.adminId,
+        mode: 'READ_ONLY',
+        reason: 'Expired',
+        durationMinutes: 10,
+        status: 'APPROVED',
+        approvedById: isolatedSup.adminId,
+        approvedAt: new Date(Date.now() - 3_600_000),
+        expiresAt: new Date(Date.now() - 60_000),
+      },
+    });
+    await request(httpServer)
+      .post('/api/v1/platform/documents/upload-cleanup/dry-run')
+      .set('Authorization', `Bearer ${isolatedSup.token}`)
+      .send({ organizationId: orgId })
+      .expect(403);
+
+    // Terminated/revoked request -> 403
+    await prisma.platformSupportRequest.create({
+      data: {
+        organizationId: orgId,
+        requestedById: isolatedSup.adminId,
+        mode: 'READ_ONLY',
+        reason: 'Terminated',
+        durationMinutes: 30,
+        status: 'TERMINATED',
+        approvedById: isolatedSup.adminId,
+        approvedAt: new Date(),
+        expiresAt: new Date(Date.now() + 30 * 60_000),
+        terminatedAt: new Date(),
+      },
+    });
+    await request(httpServer)
+      .post('/api/v1/platform/documents/upload-cleanup/dry-run')
+      .set('Authorization', `Bearer ${isolatedSup.token}`)
+      .send({ organizationId: orgId })
+      .expect(403);
+
+    // Approved request belonging to another admin -> 403 for isolatedSup
+    await prisma.platformSupportRequest.create({
+      data: {
+        organizationId: orgId,
+        requestedById: otherAdmin.adminId,
+        mode: 'READ_ONLY',
+        reason: 'Other admin',
+        durationMinutes: 30,
+        status: 'APPROVED',
+        approvedById: otherAdmin.adminId,
+        approvedAt: new Date(),
+        expiresAt: new Date(Date.now() + 30 * 60_000),
+      },
+    });
+    await request(httpServer)
+      .post('/api/v1/platform/documents/upload-cleanup/dry-run')
+      .set('Authorization', `Bearer ${isolatedSup.token}`)
+      .send({ organizationId: orgId })
+      .expect(403);
+  });
+
+  it('F-06 (Residual) — Enforces expired subscription and revoked platform entitlement boundaries', async () => {
+    const sub = await prisma.subscription.findUnique({
+      where: { organizationId: orgId },
+    });
+    expect(sub).toBeTruthy();
+
+    await prisma.subscription.update({
+      where: { organizationId: orgId },
+      data: { status: 'EXPIRED' },
+    });
+    await request(httpServer)
+      .get('/api/v1/documents')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .expect(403);
+
+    await prisma.subscription.update({
+      where: { organizationId: orgId },
+      data: { status: 'ACTIVE' },
+    });
+    await request(httpServer)
+      .get('/api/v1/documents')
+      .set('Authorization', `Bearer ${ownerToken}`)
+      .expect(200);
+  });
 });

@@ -179,6 +179,7 @@ export class UploadCleanupOrchestratorService {
       }
     }
 
+    let supportRequestId: string | null = null;
     if (params?.actorRole === 'PLATFORM_SUPPORT') {
       if (!params.organizationId || !params.actorAdminId) {
         throw new ForbiddenException(
@@ -190,6 +191,7 @@ export class UploadCleanupOrchestratorService {
           requestedById: params.actorAdminId,
           organizationId: params.organizationId,
           status: 'APPROVED',
+          approvedAt: { not: null },
           terminatedAt: null,
           expiresAt: { gt: new Date() },
         },
@@ -200,6 +202,7 @@ export class UploadCleanupOrchestratorService {
           'PLATFORM_SUPPORT requires an active approved support request for this organization',
         );
       }
+      supportRequestId = activeSupport.id;
     }
 
     const startedAt = new Date().toISOString();
@@ -211,6 +214,7 @@ export class UploadCleanupOrchestratorService {
       actorUserId: params?.actorAdminId ?? null,
       entityType: 'DocumentUploadCleanup',
       metadata: {
+        supportRequestId,
         eligibleSessions: snapshot.eligibleSessionsCount,
         eligibleAttempts: snapshot.eligibleAttemptsCount,
         estimatedReleasableBytes: snapshot.estimatedReleasableBytes,

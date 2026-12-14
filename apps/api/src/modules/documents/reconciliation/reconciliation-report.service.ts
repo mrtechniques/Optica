@@ -162,7 +162,12 @@ export class ReconciliationReportService {
         where: { organizationId },
       }),
     ]);
-    return { items, total, page: safePage, limit: safeLimit };
+    return {
+      items: items.map((r) => this.sanitizeReconciliationPayload(r)),
+      total,
+      page: safePage,
+      limit: safeLimit,
+    };
   }
 
   async getOrganizationReport(
@@ -185,7 +190,7 @@ export class ReconciliationReportService {
         entityId: reportId,
       });
     }
-    return report;
+    return this.sanitizeReconciliationPayload(report);
   }
 
   async listOrganizationReportIssues(params: {
@@ -236,14 +241,15 @@ export class ReconciliationReportService {
     }
 
     return {
-      items: items.map((i) => ({
-        ...i,
-        details: this.sanitizeIssueDetails(i.details),
-        expectedSizeBytes:
-          i.expectedSizeBytes !== null ? Number(i.expectedSizeBytes) : null,
-        actualSizeBytes:
-          i.actualSizeBytes !== null ? Number(i.actualSizeBytes) : null,
-      })),
+      items: items.map((i) =>
+        this.sanitizeReconciliationPayload({
+          ...i,
+          expectedSizeBytes:
+            i.expectedSizeBytes !== null ? Number(i.expectedSizeBytes) : null,
+          actualSizeBytes:
+            i.actualSizeBytes !== null ? Number(i.actualSizeBytes) : null,
+        }),
+      ),
       total,
       page: safePage,
       limit: safeLimit,
@@ -316,7 +322,7 @@ export class ReconciliationReportService {
     if (!report) {
       throw new NotFoundException('Reconciliation report not found');
     }
-    return report;
+    return this.sanitizeReconciliationPayload(report);
   }
 
   async listPlatformReportIssues(params: {
@@ -346,44 +352,46 @@ export class ReconciliationReportService {
     ]);
 
     return {
-      items: items.map((i) => ({
-        ...i,
-        details: this.sanitizeIssueDetails(i.details),
-        expectedSizeBytes:
-          i.expectedSizeBytes !== null ? Number(i.expectedSizeBytes) : null,
-        actualSizeBytes:
-          i.actualSizeBytes !== null ? Number(i.actualSizeBytes) : null,
-      })),
+      items: items.map((i) =>
+        this.sanitizeReconciliationPayload({
+          ...i,
+          expectedSizeBytes:
+            i.expectedSizeBytes !== null ? Number(i.expectedSizeBytes) : null,
+          actualSizeBytes:
+            i.actualSizeBytes !== null ? Number(i.actualSizeBytes) : null,
+        }),
+      ),
       total,
       page: safePage,
       limit: safeLimit,
     };
   }
 
-  private sanitizeIssueDetails(details: Prisma.JsonValue | null): unknown {
-    if (details === null || details === undefined) return details;
+  private sanitizeReconciliationPayload<T>(payload: T): T {
     const sensitiveKeys = new Set([
-      'storageKey',
-      'objectKey',
-      'storagePath',
-      'rootRealPath',
+      'storagekey',
+      'objectkey',
+      'storagepath',
+      'rootrealpath',
       'bucket',
       'credentials',
-      'accessKeyId',
-      'secretAccessKey',
+      'accesskeyid',
+      'secretaccesskey',
     ]);
     const scrub = (val: unknown): unknown => {
+      if (val === null || val === undefined) return val;
+      if (val instanceof Date) return val;
       if (Array.isArray(val)) return val.map(scrub);
-      if (val && typeof val === 'object') {
+      if (typeof val === 'object') {
         const out: Record<string, unknown> = {};
         for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
-          if (sensitiveKeys.has(k)) continue;
+          if (sensitiveKeys.has(k.toLowerCase())) continue;
           out[k] = scrub(v);
         }
         return out;
       }
       return val;
     };
-    return scrub(details);
+    return scrub(payload) as T;
   }
 }
