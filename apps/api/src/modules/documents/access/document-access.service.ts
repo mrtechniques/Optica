@@ -99,8 +99,7 @@ export class DocumentAccessService {
     if (
       doc.visibility === 'BRANCH' &&
       doc.branchId &&
-      ctx.branchId &&
-      doc.branchId !== ctx.branchId
+      (!ctx.branchId || doc.branchId !== ctx.branchId)
     ) {
       await this.documentAudit.recordAccess({
         organizationId: ctx.organizationId,
@@ -111,7 +110,11 @@ export class DocumentAccessService {
         ipAddress: ctx.ipAddress,
         userAgent: ctx.userAgent,
       });
-      throw new ForbiddenException('Document belongs to a different branch');
+      throw new ForbiddenException(
+        !ctx.branchId
+          ? 'Active branch context is required to access branch-restricted documents'
+          : 'Document belongs to a different branch',
+      );
     }
 
     const isClinical =

@@ -257,6 +257,7 @@ export class PlatformOrganizationsService {
             'sales',
             'inventory',
             'accounting',
+            'documents',
           ];
 
       for (const moduleKey of moduleKeys) {

@@ -19,11 +19,16 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import type { Request, Response } from 'express';
-import { CONTEXT_HEADERS, OPTICA_PERMISSIONS } from '@optica/shared';
+import {
+  CONTEXT_HEADERS,
+  OPTICA_MODULE_KEYS,
+  OPTICA_PERMISSIONS,
+} from '@optica/shared';
 import {
   type AuthenticatedUser,
   CurrentUser,
   type FullTenantContext,
+  RequireModule,
   RequirePermissions,
   TenantContext,
 } from '../../common/decorators/security.decorators';
@@ -40,6 +45,7 @@ import { DocumentVersionService } from './versioning/document-version.service';
 @ApiBearerAuth()
 @ApiHeader({ name: CONTEXT_HEADERS.ORGANIZATION_ID, required: false })
 @ApiHeader({ name: CONTEXT_HEADERS.BRANCH_ID, required: false })
+@RequireModule(OPTICA_MODULE_KEYS.DOCUMENTS)
 @Controller('documents')
 export class DocumentsController {
   constructor(

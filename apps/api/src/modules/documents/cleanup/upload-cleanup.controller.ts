@@ -54,7 +54,7 @@ export class UploadCleanupController {
 
   @Post('dry-run')
   @ApiOperation({ summary: 'Execute non-destructive upload cleanup dry-run' })
-  @RequirePlatformPermissions(PLATFORM_PERMISSIONS.HEALTH_VIEW)
+  @RequirePlatformPermissions(PLATFORM_PERMISSIONS.RECONCILIATION_VIEW)
   runDryRun(
     @Req() req: PlatformHttpRequest,
     @Body()
@@ -67,6 +67,7 @@ export class UploadCleanupController {
       organizationId: body?.organizationId,
       gracePeriodMinutes: body?.gracePeriodMinutes,
       actorAdminId: req.platformAdmin?.id,
+      actorRole: req.platformAdmin?.role,
     });
   }
 

@@ -506,12 +506,12 @@ describe('Authoritative Quota Correction & Concurrency Safety (Module 19 Phase 6
     });
     expect(usage2.reservedBytes).toBe(BigInt(512));
 
-    // Authorization checks: VIEWER preview 201, execute 403; SUPPORT execute 403; Tenant 401
+    // Authorization checks: VIEWER preview 403, execute 403; SUPPORT execute 403; Tenant 401
     await request(httpServer)
       .post('/api/v1/platform/documents/quota-reconciliation/preview')
       .set('Authorization', `Bearer ${viewerToken}`)
       .send({ organizationId: org2Id })
-      .expect(201);
+      .expect(403);
     await request(httpServer)
       .post('/api/v1/platform/documents/quota-reconciliation/execute')
       .set('Authorization', `Bearer ${viewerToken}`)

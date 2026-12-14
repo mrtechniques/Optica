@@ -1,4 +1,11 @@
-import { Injectable, ServiceUnavailableException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
+import { isUUID } from 'class-validator';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../../../database/prisma.service';
 import { QueueRegistryService } from '../../../infrastructure/queue/queue-registry.service';
@@ -157,7 +164,44 @@ export class UploadCleanupOrchestratorService {
     organizationId?: string;
     gracePeriodMinutes?: number;
     actorAdminId?: string;
+    actorRole?: string;
   }): Promise<UploadCleanupBatchSummary> {
+    if (params?.organizationId !== undefined) {
+      if (!isUUID(params.organizationId)) {
+        throw new BadRequestException('organizationId must be a valid UUID');
+      }
+      const org = await this.prisma.organization.findUnique({
+        where: { id: params.organizationId },
+        select: { id: true },
+      });
+      if (!org) {
+        throw new NotFoundException('Target organization not found');
+      }
+    }
+
+    if (params?.actorRole === 'PLATFORM_SUPPORT') {
+      if (!params.organizationId || !params.actorAdminId) {
+        throw new ForbiddenException(
+          'PLATFORM_SUPPORT must specify an organization with an approved support request',
+        );
+      }
+      const activeSupport = await this.prisma.platformSupportRequest.findFirst({
+        where: {
+          requestedById: params.actorAdminId,
+          organizationId: params.organizationId,
+          status: 'APPROVED',
+          terminatedAt: null,
+          expiresAt: { gt: new Date() },
+        },
+        select: { id: true },
+      });
+      if (!activeSupport) {
+        throw new ForbiddenException(
+          'PLATFORM_SUPPORT requires an active approved support request for this organization',
+        );
+      }
+    }
+
     const startedAt = new Date().toISOString();
     const snapshot = await this.inspectEligibility(params);
 

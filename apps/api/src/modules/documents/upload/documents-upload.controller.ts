@@ -14,11 +14,16 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import type { Request } from 'express';
-import { CONTEXT_HEADERS, OPTICA_PERMISSIONS } from '@optica/shared';
+import {
+  CONTEXT_HEADERS,
+  OPTICA_MODULE_KEYS,
+  OPTICA_PERMISSIONS,
+} from '@optica/shared';
 import {
   type AuthenticatedUser,
   CurrentUser,
   type FullTenantContext,
+  RequireModule,
   RequirePermissions,
   TenantContext,
 } from '../../../common/decorators/security.decorators';
@@ -36,6 +41,7 @@ import { UploadSessionService } from './upload-session.service';
   name: CONTEXT_HEADERS.BRANCH_ID,
   required: false,
 })
+@RequireModule(OPTICA_MODULE_KEYS.DOCUMENTS)
 @Controller('documents/upload-sessions')
 export class DocumentsUploadController {
   constructor(

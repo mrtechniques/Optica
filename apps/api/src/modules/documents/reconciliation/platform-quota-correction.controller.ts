@@ -40,7 +40,7 @@ export class PlatformQuotaCorrectionController {
     summary:
       'Generate non-destructive quota correction preview for organization',
   })
-  @RequirePlatformPermissions(PLATFORM_PERMISSIONS.HEALTH_VIEW)
+  @RequirePlatformPermissions(PLATFORM_PERMISSIONS.QUOTA_RECONCILE)
   preview(
     @Req() req: PlatformHttpRequest,
     @Body() dto: PreviewQuotaCorrectionDto,
@@ -78,7 +78,7 @@ export class PlatformQuotaCorrectionController {
 
   @Get(':id')
   @ApiOperation({ summary: 'Get quota correction or preview record by ID' })
-  @RequirePlatformPermissions(PLATFORM_PERMISSIONS.HEALTH_VIEW)
+  @RequirePlatformPermissions(PLATFORM_PERMISSIONS.QUOTA_RECONCILE)
   getById(@Param('id', ParseUUIDPipe) id: string) {
     return this.correctionService.getCorrection(id);
   }

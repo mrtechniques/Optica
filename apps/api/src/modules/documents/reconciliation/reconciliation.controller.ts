@@ -17,11 +17,16 @@ import {
   StorageReconciliationIssueCategory,
   StorageReconciliationSeverity,
 } from '@prisma/client';
-import { CONTEXT_HEADERS, OPTICA_PERMISSIONS } from '@optica/shared';
+import {
+  CONTEXT_HEADERS,
+  OPTICA_MODULE_KEYS,
+  OPTICA_PERMISSIONS,
+} from '@optica/shared';
 import {
   type AuthenticatedUser,
   CurrentUser,
   type FullTenantContext,
+  RequireModule,
   RequirePermissions,
   TenantContext,
 } from '../../../common/decorators/security.decorators';
@@ -32,6 +37,7 @@ import { ReconciliationReportService } from './reconciliation-report.service';
 @ApiTags('Document Storage Reconciliation')
 @ApiBearerAuth()
 @ApiHeader({ name: CONTEXT_HEADERS.ORGANIZATION_ID, required: false })
+@RequireModule(OPTICA_MODULE_KEYS.DOCUMENTS)
 @Controller('documents/reconciliation')
 export class ReconciliationController {
   constructor(

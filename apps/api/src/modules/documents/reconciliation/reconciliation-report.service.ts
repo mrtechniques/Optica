@@ -238,6 +238,7 @@ export class ReconciliationReportService {
     return {
       items: items.map((i) => ({
         ...i,
+        details: this.sanitizeIssueDetails(i.details),
         expectedSizeBytes:
           i.expectedSizeBytes !== null ? Number(i.expectedSizeBytes) : null,
         actualSizeBytes:
@@ -347,6 +348,7 @@ export class ReconciliationReportService {
     return {
       items: items.map((i) => ({
         ...i,
+        details: this.sanitizeIssueDetails(i.details),
         expectedSizeBytes:
           i.expectedSizeBytes !== null ? Number(i.expectedSizeBytes) : null,
         actualSizeBytes:
@@ -356,5 +358,32 @@ export class ReconciliationReportService {
       page: safePage,
       limit: safeLimit,
     };
+  }
+
+  private sanitizeIssueDetails(details: Prisma.JsonValue | null): unknown {
+    if (details === null || details === undefined) return details;
+    const sensitiveKeys = new Set([
+      'storageKey',
+      'objectKey',
+      'storagePath',
+      'rootRealPath',
+      'bucket',
+      'credentials',
+      'accessKeyId',
+      'secretAccessKey',
+    ]);
+    const scrub = (val: unknown): unknown => {
+      if (Array.isArray(val)) return val.map(scrub);
+      if (val && typeof val === 'object') {
+        const out: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+          if (sensitiveKeys.has(k)) continue;
+          out[k] = scrub(v);
+        }
+        return out;
+      }
+      return val;
+    };
+    return scrub(details);
   }
 }

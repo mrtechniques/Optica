@@ -4,6 +4,7 @@ import {
   UnsupportedMediaTypeException,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { OPTICA_PERMISSIONS } from '@optica/shared';
 import { Readable } from 'node:stream';
 import { PrismaService } from '../../../database/prisma.service';
 import {
@@ -53,6 +54,50 @@ export class DocumentRetrievalService {
   ) {
     const page = Math.max(1, query?.page ?? 1);
     const limit = Math.min(100, Math.max(1, query?.limit ?? 20));
+    const hasClinicalPerm = ctx.permissions.includes(
+      OPTICA_PERMISSIONS.CLINIC_VIEW_PATIENT_CLINICAL,
+    );
+    const hasAuditView = ctx.permissions.includes(
+      OPTICA_PERMISSIONS.DOCUMENTS_AUDIT_VIEW,
+    );
+
+    const securityFilters: Prisma.DocumentWhereInput[] = [];
+
+    if (!hasClinicalPerm) {
+      securityFilters.push({
+        visibility: { not: 'CLINICAL_RESTRICTED' },
+        patientId: null,
+        prescriptionId: null,
+        encounterId: null,
+        NOT: { categoryCode: { startsWith: 'CLINICAL' } },
+      });
+    }
+
+    if (!hasAuditView) {
+      securityFilters.push({
+        OR: [
+          { visibility: { not: 'PRIVATE' } },
+          { visibility: 'PRIVATE', uploadedById: ctx.userId },
+        ],
+      });
+    }
+
+    securityFilters.push(
+      ctx.branchId
+        ? {
+            OR: [
+              { visibility: { not: 'BRANCH' } },
+              { visibility: 'BRANCH', branchId: null },
+              { visibility: 'BRANCH', branchId: ctx.branchId },
+            ],
+          }
+        : {
+            OR: [
+              { visibility: { not: 'BRANCH' } },
+              { visibility: 'BRANCH', branchId: null },
+            ],
+          },
+    );
 
     const where: Prisma.DocumentWhereInput = {
       organizationId: ctx.organizationId,
@@ -79,6 +124,7 @@ export class DocumentRetrievalService {
             ],
           }
         : {}),
+      AND: securityFilters,
     };
 
     const [items, total] = await Promise.all([

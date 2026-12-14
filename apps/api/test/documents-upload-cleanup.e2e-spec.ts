@@ -366,7 +366,7 @@ describe('Upload Cleanup & Recovery Concurrency & RBAC (Module 19 Phase 6.2 E2E)
       .get('/api/v1/platform/documents/upload-cleanup/eligibility')
       .expect(401);
 
-    // PLATFORM_VIEWER can inspect eligibility and run dry-run
+    // PLATFORM_VIEWER can inspect eligibility (200) but cannot run dry-run (403)
     await request(httpServer)
       .get('/api/v1/platform/documents/upload-cleanup/eligibility')
       .set('Authorization', `Bearer ${viewerToken}`)
@@ -376,7 +376,7 @@ describe('Upload Cleanup & Recovery Concurrency & RBAC (Module 19 Phase 6.2 E2E)
       .post('/api/v1/platform/documents/upload-cleanup/dry-run')
       .set('Authorization', `Bearer ${viewerToken}`)
       .send({ organizationId: orgId })
-      .expect(201);
+      .expect(403);
 
     // PLATFORM_VIEWER cannot enqueue cleanup (403)
     await request(httpServer)
