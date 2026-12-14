@@ -7,7 +7,6 @@ import request from 'supertest';
 import { OPTICA_PERMISSIONS } from '@optica/shared';
 import { AppModule } from '../src/app.module';
 import { PrismaService } from '../src/database/prisma.service';
-import { PasswordService } from '../src/core/auth/password.service';
 
 type HttpServer = Parameters<typeof request>[0];
 
@@ -16,7 +15,6 @@ describe('Module 19 Phase 6.4.3.1 Authorization, Tenant Isolation & Disclosure R
   let httpServer: HttpServer;
   let prisma: PrismaService;
   let jwtService: JwtService;
-  let passwordService: PasswordService;
 
   let orgId = '';
   let org2Id = '';
@@ -236,7 +234,6 @@ describe('Module 19 Phase 6.4.3.1 Authorization, Tenant Isolation & Disclosure R
     httpServer = app.getHttpServer() as HttpServer;
     prisma = app.get(PrismaService);
     jwtService = app.get(JwtService);
-    passwordService = app.get(PasswordService);
 
     const suffix = Date.now().toString(36);
     const reg = await request(httpServer)
