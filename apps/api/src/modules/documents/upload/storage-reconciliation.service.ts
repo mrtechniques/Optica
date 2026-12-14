@@ -56,7 +56,19 @@ export class StorageReconciliationService {
           tx.documentUploadAttempt.findMany({
             where: {
               organizationId,
-              status: 'ACTIVE',
+              OR: [
+                { status: 'ACTIVE' },
+                { cleanupPending: true },
+                {
+                  cleanupState: {
+                    in: [
+                      'PENDING_CLEANUP',
+                      'UNCERTAIN_LATE_WRITE',
+                      'FAILED_RETRYABLE',
+                    ],
+                  },
+                },
+              ],
             },
             select: { storageKey: true },
           }),
@@ -118,7 +130,19 @@ export class StorageReconciliationService {
           where: {
             organizationId,
             storageKey,
-            status: { in: ['ACTIVE', 'SUCCEEDED'] },
+            OR: [
+              { status: { in: ['ACTIVE', 'SUCCEEDED'] } },
+              { cleanupPending: true },
+              {
+                cleanupState: {
+                  in: [
+                    'PENDING_CLEANUP',
+                    'UNCERTAIN_LATE_WRITE',
+                    'FAILED_RETRYABLE',
+                  ],
+                },
+              },
+            ],
           },
         }),
         this.prisma.documentStorageReservation.count({

@@ -6303,6 +6303,13 @@ model DocumentUploadAttempt {
   cleanupAttemptCount   Int       @default(0) @map("cleanup_attempt_count")
   lastCleanupAttemptAt  DateTime? @map("last_cleanup_attempt_at") @db.Timestamptz(6)
   lastCleanupError      String?   @map("last_cleanup_error") @db.VarChar(500)
+  ioStartedAt           DateTime? @map("io_started_at") @db.Timestamptz(6)
+  ioCompletedAt         DateTime? @map("io_completed_at") @db.Timestamptz(6)
+  ioOutcome             String?   @map("io_outcome") @db.VarChar(40)
+  cleanupState          String?   @map("cleanup_state") @db.VarChar(40)
+  cleanupCompletedAt    DateTime? @map("cleanup_completed_at") @db.Timestamptz(6)
+  cleanupRetryEligibleAt DateTime? @map("cleanup_retry_eligible_at") @db.Timestamptz(6)
+  lastCleanupResult     String?   @map("last_cleanup_result") @db.VarChar(500)
   startedAt             DateTime  @default(now()) @map("started_at") @db.Timestamptz(6)
   completedAt     DateTime? @map("completed_at") @db.Timestamptz(6)
 
@@ -6312,6 +6319,7 @@ model DocumentUploadAttempt {
   @@index([uploadSessionId, status])
   @@index([organizationId, cleanupPending])
   @@index([cleanupClaimExpiresAt])
+  @@index([cleanupState, cleanupRetryEligibleAt])
   @@map("document_upload_attempts")
 }
 

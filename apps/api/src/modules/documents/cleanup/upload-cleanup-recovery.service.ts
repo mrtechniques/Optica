@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../../../database/prisma.service';
 import { StorageKeyService } from '../storage/storage-key.service';
 import { DocumentStorageService } from '../storage/storage.service';
+import { DEFINITIVE_STORAGE_IO_OUTCOMES } from '../storage/storage-io-outcome.util';
 import { StorageQuotaService } from '../upload/storage-quota.service';
 import { UploadCleanupAuditService } from './upload-cleanup.audit.service';
 import { UploadCleanupClaimService } from './upload-cleanup-claim.service';
@@ -107,10 +108,21 @@ export class UploadCleanupRecoveryService {
       attempt.id,
     );
     if (isProtected) {
+      const versionRefCount = await this.prisma.documentVersion.count({
+        where: {
+          storageKey: attempt.storageKey,
+          document: { organizationId: attempt.organizationId },
+        },
+      });
       await this.claimService.finalizeAttemptSuccess({
         attemptId: attempt.id,
         claimToken: attempt.cleanupClaimToken,
         newStatus: attempt.status === 'ABORTED' ? 'ABORTED' : 'FAILED',
+        cleanupState: versionRefCount > 0 ? 'PROTECTED_BY_VERSION' : 'CLEANED',
+        resultMessage:
+          versionRefCount > 0
+            ? 'PROTECTED_BY_VERSION'
+            : 'PROTECTED_BY_ACTIVE_REF',
       });
       return 'SKIPPED';
     }
@@ -151,10 +163,28 @@ export class UploadCleanupRecoveryService {
       return 'FAILED';
     }
 
+    const hasDefinitiveIoEvidence =
+      attempt.ioCompletedAt !== null &&
+      Boolean(
+        attempt.ioOutcome &&
+        DEFINITIVE_STORAGE_IO_OUTCOMES.has(attempt.ioOutcome),
+      );
+
+    if (!hasDefinitiveIoEvidence) {
+      await this.claimService.retainUncertainAttempt({
+        attemptId: attempt.id,
+        claimToken: attempt.cleanupClaimToken,
+        resultMessage: 'ABSENT_OR_DELETED_UNCERTAIN_IO_RETAINED',
+      });
+      return 'SKIPPED';
+    }
+
     const finalized = await this.claimService.finalizeAttemptSuccess({
       attemptId: attempt.id,
       claimToken: attempt.cleanupClaimToken,
       newStatus: 'CLEANED',
+      cleanupState: 'CLEANED',
+      resultMessage: 'DELETED_AND_VERIFIED_ABSENT',
     });
     if (!finalized) {
       return 'SKIPPED';
@@ -206,6 +236,27 @@ export class UploadCleanupRecoveryService {
 
     const markExpired =
       session.status === 'RESERVED' || session.status === 'UPLOADING';
+
+    // Do not release session quota while any upload attempt retains uncertain I/O evidence
+    const uncertainAttemptCount = await this.prisma.documentUploadAttempt.count(
+      {
+        where: {
+          uploadSessionId: session.id,
+          organizationId: session.organizationId,
+          cleanupState: { in: ['UNCERTAIN_LATE_WRITE', 'FAILED_RETRYABLE'] },
+          cleanupPending: true,
+        },
+      },
+    );
+    if (uncertainAttemptCount > 0) {
+      await this.claimService.recordSessionFailure({
+        sessionId: session.id,
+        claimToken: session.cleanupClaimToken,
+        markExpired,
+        errorMessage: 'DEFERRED_UNCERTAIN_ATTEMPT_IO',
+      });
+      return { outcome: 'SKIPPED', releasedBytes: 0 };
+    }
 
     // Check if an attempt-specific key is used; never delete shared session key if protected
     let storageDeleted = false;

@@ -222,6 +222,8 @@ describe('Upload Cleanup & Recovery Concurrency & RBAC (Module 19 Phase 6.2 E2E)
         storageKey: attemptKey,
         status: 'ABORTED',
         cleanupPending: true,
+        ioOutcome: 'PROVIDER_CONFIRMED_SUCCESS',
+        ioCompletedAt: new Date(),
         startedAt: oldCutoff,
       },
     });
@@ -424,6 +426,8 @@ describe('Upload Cleanup & Recovery Concurrency & RBAC (Module 19 Phase 6.2 E2E)
         storageKey: attKey,
         status: 'ABORTED',
         cleanupPending: true,
+        ioOutcome: 'PROVIDER_CONFIRMED_SUCCESS',
+        ioCompletedAt: new Date(),
         startedAt: oldCutoff,
       },
     });
@@ -562,6 +566,8 @@ describe('Upload Cleanup & Recovery Concurrency & RBAC (Module 19 Phase 6.2 E2E)
         storageKey: failKey,
         status: 'FAILED',
         cleanupPending: true,
+        ioOutcome: 'PROVIDER_CONFIRMED_SUCCESS',
+        ioCompletedAt: new Date(),
         startedAt: oldCutoff,
       },
     });
@@ -672,6 +678,8 @@ describe('Upload Cleanup & Recovery Concurrency & RBAC (Module 19 Phase 6.2 E2E)
         storageKey: keyA,
         status: 'ABORTED',
         cleanupPending: true,
+        ioOutcome: 'PROVIDER_CONFIRMED_SUCCESS',
+        ioCompletedAt: new Date(),
         startedAt: oldCutoff,
       },
     });

@@ -14,6 +14,11 @@ import { PrismaService } from '../../../database/prisma.service';
 import { StorageConfigService } from '../storage/storage-config.service';
 import { StorageChecksumMismatchError } from '../storage/storage-errors';
 import { DocumentStorageService } from '../storage/storage.service';
+import {
+  classifyStorageIoOutcome,
+  DEFINITIVE_STORAGE_IO_OUTCOMES,
+  type StorageIoOutcome,
+} from '../storage/storage-io-outcome.util';
 import { normalizeSafeFileName } from '../validation/file-type-policy';
 import { FileValidationService } from '../validation/file-validation.service';
 import { OoxmlValidationSemaphore } from '../validation/ooxml-validation-semaphore';
@@ -179,6 +184,8 @@ export class DocumentUploadService {
         data: {
           status: 'ABORTED',
           cleanupPending: true,
+          cleanupState: 'UNCERTAIN_LATE_WRITE',
+          lastCleanupResult: 'LEASE_EXPIRED_ABORTED',
           completedAt: new Date(),
         },
       });
@@ -191,6 +198,8 @@ export class DocumentUploadService {
           storageProvider: this.storageService.getProviderName(),
           storageKey: attemptStorageKey,
           status: 'ACTIVE',
+          ioStartedAt: new Date(),
+          ioOutcome: 'IN_FLIGHT',
         },
       });
 
@@ -305,6 +314,7 @@ export class DocumentUploadService {
       integrityStatus: 'VERIFIED' | 'UNVERIFIED';
     };
 
+    let storagePutSucceeded = false;
     try {
       putResult = await this.storageService.putObject({
         key: attemptStorageKey,
@@ -313,6 +323,17 @@ export class DocumentUploadService {
         expectedSha256: session.expectedSha256 ?? undefined,
         overwrite: false,
       });
+      storagePutSucceeded = true;
+
+      await this.prisma.documentUploadAttempt
+        .updateMany({
+          where: { leaseOwnerToken },
+          data: {
+            ioCompletedAt: new Date(),
+            ioOutcome: 'PROVIDER_CONFIRMED_SUCCESS',
+          },
+        })
+        .catch(() => undefined);
 
       const inspectionBuffer = Buffer.concat(inspectionChunks);
       this.fileValidation.validateSignatureAndSize({
@@ -348,6 +369,9 @@ export class DocumentUploadService {
         }
       }
     } catch (err) {
+      const ioOutcome: StorageIoOutcome = storagePutSucceeded
+        ? 'PROVIDER_CONFIRMED_SUCCESS'
+        : classifyStorageIoOutcome(err);
       await this.compensateFailedAttempt({
         organizationId: params.organizationId,
         sessionId: session.id,
@@ -358,6 +382,7 @@ export class DocumentUploadService {
         requestId: params.requestId,
         ipAddress: params.ipAddress,
         isChecksumMismatch: err instanceof StorageChecksumMismatchError,
+        ioOutcome,
         reason: err instanceof Error ? err.message : 'Upload failed',
       });
 
@@ -498,6 +523,9 @@ export class DocumentUploadService {
             data: {
               status: 'SUCCEEDED',
               cleanupPending: false,
+              cleanupState: 'CLEANED',
+              ioCompletedAt: new Date(),
+              ioOutcome: 'PROVIDER_CONFIRMED_SUCCESS',
               completedAt: new Date(),
             },
           });
@@ -564,6 +592,7 @@ export class DocumentUploadService {
         requestId: params.requestId,
         ipAddress: params.ipAddress,
         isChecksumMismatch: false,
+        ioOutcome: 'PROVIDER_CONFIRMED_SUCCESS',
         reason: err instanceof Error ? err.message : 'Finalization failed',
       });
       throw err;
@@ -580,8 +609,11 @@ export class DocumentUploadService {
     requestId?: string;
     ipAddress?: string;
     isChecksumMismatch: boolean;
+    ioOutcome: StorageIoOutcome;
     reason: string;
   }): Promise<void> {
+    const isDefinitiveIo = DEFINITIVE_STORAGE_IO_OUTCOMES.has(params.ioOutcome);
+
     // Only delete THIS attempt's isolated storageKey, never any newer attempt's key!
     let deleteFailed = false;
     try {
@@ -590,13 +622,33 @@ export class DocumentUploadService {
       deleteFailed = true;
     }
 
+    const now = new Date();
+    const attemptCleanupPending = !isDefinitiveIo || deleteFailed;
+    const attemptCleanupState = !isDefinitiveIo
+      ? 'UNCERTAIN_LATE_WRITE'
+      : deleteFailed
+        ? 'FAILED_RETRYABLE'
+        : 'CLEANED';
+
     await this.prisma.documentUploadAttempt
       .updateMany({
         where: { leaseOwnerToken: params.leaseOwnerToken },
         data: {
           status: 'FAILED',
-          cleanupPending: deleteFailed,
-          completedAt: new Date(),
+          ioOutcome: params.ioOutcome,
+          ioCompletedAt: isDefinitiveIo ? now : null,
+          cleanupPending: attemptCleanupPending,
+          cleanupState: attemptCleanupState,
+          cleanupCompletedAt: isDefinitiveIo && !deleteFailed ? now : null,
+          cleanupRetryEligibleAt: attemptCleanupPending
+            ? new Date(now.getTime() + 30_000)
+            : null,
+          lastCleanupResult: !isDefinitiveIo
+            ? `AMBIGUOUS_IO_${params.ioOutcome}`
+            : deleteFailed
+              ? 'COMPENSATION_DELETE_FAILED'
+              : 'COMPENSATED_CLEANED',
+          completedAt: now,
         },
       })
       .catch(() => undefined);
@@ -614,11 +666,12 @@ export class DocumentUploadService {
             status: 'FAILED',
             leaseOwnerToken: null,
             leaseExpiresAt: null,
-            cleanupPending: deleteFailed,
+            cleanupPending: attemptCleanupPending,
           },
         });
 
-        if (failClaim.count > 0) {
+        // Do NOT release quota while the provider I/O outcome remains uncertain
+        if (failClaim.count > 0 && isDefinitiveIo && !deleteFailed) {
           await this.quotaService.releaseReservationForSession(
             params.organizationId,
             params.sessionId,

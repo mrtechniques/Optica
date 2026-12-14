@@ -33,6 +33,9 @@ export interface ClaimedUploadAttempt {
   storageKey: string;
   status: string;
   cleanupPending: boolean;
+  ioOutcome: string | null;
+  ioCompletedAt: Date | null;
+  cleanupState: string | null;
   cleanupClaimToken: string;
   cleanupAttemptCount: number;
   recoveredStaleClaim: boolean;

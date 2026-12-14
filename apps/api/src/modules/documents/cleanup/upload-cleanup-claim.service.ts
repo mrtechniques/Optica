@@ -147,6 +147,9 @@ export class UploadCleanupClaimService {
           storage_key: string;
           status: string;
           cleanup_pending: boolean;
+          io_outcome: string | null;
+          io_completed_at: Date | null;
+          cleanup_state: string | null;
           cleanup_attempt_count: number;
           had_stale_claim: boolean;
         }>
@@ -158,14 +161,24 @@ export class UploadCleanupClaimService {
           a."storage_key",
           a."status",
           a."cleanup_pending",
+          a."io_outcome",
+          a."io_completed_at",
+          a."cleanup_state",
           a."cleanup_attempt_count",
           (a."cleanup_claim_token" IS NOT NULL) AS "had_stale_claim"
         FROM "document_upload_attempts" a
-        WHERE a."cleanup_pending" = true
+        WHERE (
+            a."cleanup_pending" = true
+            OR a."cleanup_state" IN ('PENDING_CLEANUP', 'UNCERTAIN_LATE_WRITE', 'FAILED_RETRYABLE')
+          )
           ${orgCondition}
           AND a."status" IN ('FAILED', 'ABORTED')
           AND a."started_at" <= ${params.cutoff}
-          AND a."cleanup_attempt_count" < ${MAX_CLEANUP_ATTEMPTS}
+          AND (a."cleanup_retry_eligible_at" IS NULL OR a."cleanup_retry_eligible_at" <= ${now})
+          AND (
+            a."cleanup_state" = 'UNCERTAIN_LATE_WRITE'
+            OR a."cleanup_attempt_count" < ${MAX_CLEANUP_ATTEMPTS}
+          )
           AND (a."cleanup_claim_token" IS NULL OR a."cleanup_claim_expires_at" <= ${now})
         ORDER BY a."started_at" ASC
         LIMIT ${limit}
@@ -193,6 +206,9 @@ export class UploadCleanupClaimService {
         storageKey: r.storage_key,
         status: r.status,
         cleanupPending: r.cleanup_pending,
+        ioOutcome: r.io_outcome,
+        ioCompletedAt: r.io_completed_at,
+        cleanupState: r.cleanup_state,
         cleanupClaimToken: claimToken,
         cleanupAttemptCount: Number(r.cleanup_attempt_count) + 1,
         recoveredStaleClaim: Boolean(r.had_stale_claim),
@@ -310,7 +326,10 @@ export class UploadCleanupClaimService {
     attemptId: string;
     claimToken: string;
     newStatus: 'CLEANED' | 'FAILED' | 'ABORTED';
+    cleanupState?: 'CLEANED' | 'PROTECTED_BY_VERSION';
+    resultMessage?: string;
   }): Promise<boolean> {
+    const now = new Date();
     const res = await this.prisma.documentUploadAttempt.updateMany({
       where: {
         id: params.attemptId,
@@ -319,6 +338,10 @@ export class UploadCleanupClaimService {
       data: {
         status: params.newStatus,
         cleanupPending: false,
+        cleanupState: params.cleanupState ?? 'CLEANED',
+        cleanupCompletedAt: now,
+        cleanupRetryEligibleAt: null,
+        lastCleanupResult: params.resultMessage ?? params.newStatus,
         cleanupClaimToken: null,
         cleanupClaimedAt: null,
         cleanupClaimExpiresAt: null,
@@ -328,11 +351,13 @@ export class UploadCleanupClaimService {
     return res.count > 0;
   }
 
-  async recordAttemptFailure(params: {
+  async retainUncertainAttempt(params: {
     attemptId: string;
     claimToken: string;
-    errorMessage: string;
+    resultMessage: string;
+    retryDelayMs?: number;
   }): Promise<boolean> {
+    const nextRetry = new Date(Date.now() + (params.retryDelayMs ?? 60_000));
     const res = await this.prisma.documentUploadAttempt.updateMany({
       where: {
         id: params.attemptId,
@@ -340,6 +365,37 @@ export class UploadCleanupClaimService {
       },
       data: {
         cleanupPending: true,
+        cleanupState: 'UNCERTAIN_LATE_WRITE',
+        cleanupRetryEligibleAt: nextRetry,
+        lastCleanupResult: params.resultMessage.slice(0, 480),
+        cleanupClaimToken: null,
+        cleanupClaimedAt: null,
+        cleanupClaimExpiresAt: null,
+      },
+    });
+    return res.count > 0;
+  }
+
+  async recordAttemptFailure(params: {
+    attemptId: string;
+    claimToken: string;
+    errorMessage: string;
+    retryDelayMs?: number;
+  }): Promise<boolean> {
+    const nextRetry =
+      params.retryDelayMs && params.retryDelayMs > 0
+        ? new Date(Date.now() + params.retryDelayMs)
+        : null;
+    const res = await this.prisma.documentUploadAttempt.updateMany({
+      where: {
+        id: params.attemptId,
+        cleanupClaimToken: params.claimToken,
+      },
+      data: {
+        cleanupPending: true,
+        cleanupState: 'FAILED_RETRYABLE',
+        cleanupRetryEligibleAt: nextRetry,
+        lastCleanupResult: params.errorMessage.slice(0, 480),
         cleanupClaimToken: null,
         cleanupClaimedAt: null,
         cleanupClaimExpiresAt: null,
