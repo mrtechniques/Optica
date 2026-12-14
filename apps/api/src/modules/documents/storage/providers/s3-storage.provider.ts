@@ -8,6 +8,7 @@ import {
   PutObjectCommand,
   S3Client,
 } from '@aws-sdk/client-s3';
+import { Logger } from '@nestjs/common';
 import { createHash } from 'node:crypto';
 import { PassThrough, Readable } from 'node:stream';
 import type { IStorageProvider } from '../interfaces/storage-provider.interface';
@@ -48,6 +49,7 @@ export interface S3StorageConfig {
 
 export class S3StorageProvider implements IStorageProvider {
   readonly providerName = 's3' as const;
+  private readonly logger = new Logger(S3StorageProvider.name);
   private readonly client: S3Client;
 
   constructor(
@@ -92,6 +94,13 @@ export class S3StorageProvider implements IStorageProvider {
     const code = errorObj?.Code ?? errorObj?.name ?? '';
     const status = errorObj?.$metadata?.httpStatusCode;
 
+    if (
+      code === 'PreconditionFailed' ||
+      code === 'ConditionalRequestConflict' ||
+      status === 412
+    ) {
+      return new StorageObjectAlreadyExistsError(key, err);
+    }
     if (code === 'NoSuchKey' || code === 'NotFound' || status === 404) {
       return new StorageObjectNotFoundError(key, err);
     }
@@ -132,13 +141,6 @@ export class S3StorageProvider implements IStorageProvider {
   async putObject(input: PutObjectInput): Promise<PutObjectResult> {
     const normalizedKey = this.keyService.normalizeAndValidateKey(input.key);
 
-    if (!input.overwrite) {
-      const existing = await this.headObject(normalizedKey);
-      if (existing.exists) {
-        throw new StorageObjectAlreadyExistsError(normalizedKey);
-      }
-    }
-
     const hash = createHash('sha256');
     let sizeBytes = 0;
     let bodyToSend: Buffer | PassThrough;
@@ -172,6 +174,7 @@ export class S3StorageProvider implements IStorageProvider {
           ServerSideEncryption: this.config.serverSideEncryption
             ? (this.config.serverSideEncryption as 'AES256' | 'aws:kms')
             : undefined,
+          IfNoneMatch: input.overwrite ? undefined : '*',
         }),
       );
 
@@ -180,8 +183,24 @@ export class S3StorageProvider implements IStorageProvider {
         input.expectedSha256 &&
         input.expectedSha256.toLowerCase() !== checksumSha256.toLowerCase()
       ) {
-        await this.deleteObject(normalizedKey).catch(() => undefined);
-        throw new StorageChecksumMismatchError(normalizedKey);
+        let cleanupDeleteFailed = false;
+        try {
+          await this.deleteObject(normalizedKey);
+        } catch (cleanupErr) {
+          cleanupDeleteFailed = true;
+          const keyHash = createHash('sha256')
+            .update(normalizedKey)
+            .digest('hex')
+            .slice(0, 16);
+          const errName =
+            cleanupErr instanceof Error ? cleanupErr.name : 'UnknownError';
+          this.logger.warn(
+            `S3 post-mismatch cleanup deletion failed (keyHash=${keyHash}, error=${errName}); object remains pending lifecycle cleanup`,
+          );
+        }
+        throw new StorageChecksumMismatchError(normalizedKey, undefined, {
+          cleanupDeleteFailed,
+        });
       }
 
       return {

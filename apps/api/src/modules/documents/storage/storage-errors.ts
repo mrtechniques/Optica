@@ -62,12 +62,19 @@ export class StoragePathTraversalError extends StorageError {
 }
 
 export class StorageChecksumMismatchError extends StorageError {
-  constructor(key: string, cause?: unknown) {
+  readonly cleanupDeleteFailed: boolean;
+
+  constructor(
+    key: string,
+    cause?: unknown,
+    options?: { cleanupDeleteFailed?: boolean },
+  ) {
     super(
       'STORAGE_CHECKSUM_MISMATCH',
       `SHA-256 checksum mismatch for storage object: ${key}`,
       { retryable: false, cause },
     );
+    this.cleanupDeleteFailed = options?.cleanupDeleteFailed ?? false;
   }
 }
 

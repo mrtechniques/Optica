@@ -422,6 +422,12 @@ export class StorageQuotaService {
     );
   }
 
+  /**
+   * @deprecated Legacy internal-only quota recalculation helper.
+   * Application services and admin workflows MUST use `QuotaCorrectionService`
+   * (`previewCorrection` / `executeCorrection`), which enforces platform RBAC,
+   * audit logging, idempotency, and stale-preview protection.
+   */
   async reconcileUsage(organizationId: string) {
     const updated = await this.withOrganizationQuotaLock(
       organizationId,

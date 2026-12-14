@@ -143,6 +143,11 @@ export class DocumentUploadService {
     const leaseOwnerToken = randomUUID();
     const initialLeaseExpiry = new Date(Date.now() + UPLOAD_LEASE_TTL_MS);
 
+    // L-03: Lease-claim runs outside `withOrganizationQuotaLock` intentionally:
+    // it only transitions RESERVED/expired-lease UPLOADING -> UPLOADING with a fresh
+    // `leaseOwnerToken` and isolated `attemptStorageKey` without mutating quota counters.
+    // Finalization and compensation both acquire `withOrganizationQuotaLock` and verify
+    // `leaseOwnerToken` conditionally, preventing stale commits, double releases, and lock-order inversion.
     const claimed = await this.prisma.$transaction(async (tx) => {
       const claimRes = await tx.documentUploadSession.updateMany({
         where: {

@@ -12,8 +12,10 @@ import { Readable } from 'node:stream';
 import { S3StorageProvider } from './providers/s3-storage.provider';
 import {
   StorageAccessDeniedError,
+  StorageChecksumMismatchError,
   StorageConfigurationError,
   StorageCrossTenantForbiddenError,
+  StorageObjectAlreadyExistsError,
   StorageObjectNotFoundError,
   StorageTimeoutError,
 } from './storage-errors';
@@ -202,5 +204,115 @@ describe('S3StorageProvider (Module 19 Phase 3)', () => {
     expect(health.healthy).toBe(true);
     expect(JSON.stringify(health)).not.toContain('SECRET_TEST_KEY');
     expect(JSON.stringify(health)).not.toContain('AKIA_TEST_KEY');
+  });
+
+  it('L-01: sends IfNoneMatch="*" when overwrite=false and maps 412 PreconditionFailed to StorageObjectAlreadyExistsError', async () => {
+    const payload = Buffer.from('CONDITIONAL-PUT');
+    const key = keyService.generateObjectKey({ organizationId: orgA });
+    const sentCommands: unknown[] = [];
+
+    const { provider: okProvider } = makeProvider((cmd) => {
+      sentCommands.push(cmd);
+      if (cmd instanceof PutObjectCommand) {
+        return Promise.resolve({ ETag: '"etag-cond"' });
+      }
+      return Promise.resolve({});
+    });
+
+    await okProvider.putObject({
+      key,
+      body: payload,
+      contentType: 'application/pdf',
+      overwrite: false,
+    });
+    const putCmd = sentCommands.find(
+      (c): c is PutObjectCommand => c instanceof PutObjectCommand,
+    );
+    expect(putCmd?.input.IfNoneMatch).toBe('*');
+
+    const { provider: conflictProvider } = makeProvider((cmd) => {
+      if (cmd instanceof PutObjectCommand) {
+        return Promise.reject(
+          Object.assign(new Error('PreconditionFailed'), {
+            name: 'PreconditionFailed',
+            $metadata: { httpStatusCode: 412 },
+          }),
+        );
+      }
+      return Promise.resolve({});
+    });
+
+    await expect(
+      conflictProvider.putObject({
+        key,
+        body: payload,
+        contentType: 'application/pdf',
+        overwrite: false,
+      }),
+    ).rejects.toThrow(StorageObjectAlreadyExistsError);
+  });
+
+  it('M-02: deletes object on checksum mismatch and surfaces cleanupDeleteFailed without leaking credentials if delete fails', async () => {
+    const payload = Buffer.from('MISMATCH-BYTES');
+    const wrongSha = '0'.repeat(64);
+    const key = keyService.generateObjectKey({ organizationId: orgA });
+
+    const deletedKeys: string[] = [];
+    const { provider: cleanProvider } = makeProvider((cmd) => {
+      if (cmd instanceof PutObjectCommand) {
+        return Promise.resolve({ ETag: '"etag-bad"' });
+      }
+      if (cmd instanceof DeleteObjectCommand) {
+        deletedKeys.push(cmd.input.Key ?? '');
+        return Promise.resolve({});
+      }
+      return Promise.resolve({});
+    });
+
+    try {
+      await cleanProvider.putObject({
+        key,
+        body: payload,
+        contentType: 'application/pdf',
+        expectedSha256: wrongSha,
+      });
+      throw new Error('Expected mismatch');
+    } catch (err) {
+      expect(err).toBeInstanceOf(StorageChecksumMismatchError);
+      expect((err as StorageChecksumMismatchError).cleanupDeleteFailed).toBe(
+        false,
+      );
+    }
+    expect(deletedKeys).toEqual([key]);
+
+    const { provider: failingDeleteProvider } = makeProvider((cmd) => {
+      if (cmd instanceof PutObjectCommand) {
+        return Promise.resolve({ ETag: '"etag-bad-2"' });
+      }
+      if (cmd instanceof DeleteObjectCommand) {
+        return Promise.reject(
+          Object.assign(new Error('ServiceUnavailable'), {
+            name: 'ServiceUnavailable',
+            $metadata: { httpStatusCode: 503 },
+          }),
+        );
+      }
+      return Promise.resolve({});
+    });
+
+    try {
+      await failingDeleteProvider.putObject({
+        key,
+        body: payload,
+        contentType: 'application/pdf',
+        expectedSha256: wrongSha,
+      });
+      throw new Error('Expected mismatch');
+    } catch (err) {
+      expect(err).toBeInstanceOf(StorageChecksumMismatchError);
+      expect((err as StorageChecksumMismatchError).cleanupDeleteFailed).toBe(
+        true,
+      );
+    }
   });
 });
