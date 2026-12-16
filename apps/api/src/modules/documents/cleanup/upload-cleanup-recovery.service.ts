@@ -136,13 +136,22 @@ export class UploadCleanupRecoveryService {
       return 'SKIPPED';
     }
 
+    const isUncertainState = attempt.cleanupState === 'UNCERTAIN_LATE_WRITE';
+    let existedBefore = false;
     try {
-      await this.storageService.deleteObject(attempt.storageKey);
-      const existsAfter = await this.storageService.objectExists(
-        attempt.storageKey,
-      );
-      if (existsAfter) {
-        throw new Error('STORAGE_OBJECT_STILL_EXISTS_AFTER_DELETE');
+      if (isUncertainState) {
+        existedBefore = await this.storageService.objectExists(
+          attempt.storageKey,
+        );
+      }
+      if (!isUncertainState || existedBefore) {
+        await this.storageService.deleteObject(attempt.storageKey);
+        const existsAfter = await this.storageService.objectExists(
+          attempt.storageKey,
+        );
+        if (existsAfter) {
+          throw new Error('STORAGE_OBJECT_STILL_EXISTS_AFTER_DELETE');
+        }
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'STORAGE_DELETE_FAILED';
@@ -174,8 +183,32 @@ export class UploadCleanupRecoveryService {
       await this.claimService.retainUncertainAttempt({
         attemptId: attempt.id,
         claimToken: attempt.cleanupClaimToken,
-        resultMessage: 'ABSENT_OR_DELETED_UNCERTAIN_IO_RETAINED',
+        resultMessage: existedBefore
+          ? 'DELETED_UNCERTAIN_IO_RETAINED'
+          : 'ABSENT_UNCERTAIN_IO_RETAINED',
       });
+      if (existedBefore) {
+        await this.cleanupAudit.record({
+          action: 'STORAGE_OBJECT_DELETED',
+          organizationId: attempt.organizationId,
+          entityType: 'DocumentUploadAttempt',
+          entityId: attempt.id,
+          jobId,
+          metadata: {
+            lateWriteDeleted: true,
+            uncertainRetained: true,
+          },
+        });
+      } else {
+        await this.cleanupAudit.record({
+          action: 'UPLOAD_ATTEMPT_UNCERTAIN_RECHECKED',
+          organizationId: attempt.organizationId,
+          entityType: 'DocumentUploadAttempt',
+          entityId: attempt.id,
+          jobId,
+          metadata: { objectAbsent: true },
+        });
+      }
       return 'SKIPPED';
     }
 
@@ -203,6 +236,7 @@ export class UploadCleanupRecoveryService {
   async recoverClaimedSession(
     session: ClaimedUploadSession,
     jobId?: string,
+    ioGracePeriodMs = 60_000,
   ): Promise<{
     outcome: 'CLEANED' | 'SKIPPED' | 'FAILED';
     releasedBytes: number;
@@ -237,25 +271,109 @@ export class UploadCleanupRecoveryService {
     const markExpired =
       session.status === 'RESERVED' || session.status === 'UPLOADING';
 
-    // Do not release session quota while any upload attempt retains uncertain I/O evidence
-    const uncertainAttemptCount = await this.prisma.documentUploadAttempt.count(
-      {
-        where: {
-          uploadSessionId: session.id,
-          organizationId: session.organizationId,
-          cleanupState: { in: ['UNCERTAIN_LATE_WRITE', 'FAILED_RETRYABLE'] },
-          cleanupPending: true,
-        },
+    // Check all attempts for this session before deciding whether quota can be safely released
+    const sessionAttempts = await this.prisma.documentUploadAttempt.findMany({
+      where: {
+        uploadSessionId: session.id,
+        organizationId: session.organizationId,
       },
-    );
-    if (uncertainAttemptCount > 0) {
-      await this.claimService.recordSessionFailure({
-        sessionId: session.id,
-        claimToken: session.cleanupClaimToken,
-        markExpired,
-        errorMessage: 'DEFERRED_UNCERTAIN_ATTEMPT_IO',
-      });
-      return { outcome: 'SKIPPED', releasedBytes: 0 };
+    });
+    const nowMs = Date.now();
+    for (const att of sessionAttempts) {
+      const ioStartMs = (att.ioStartedAt ?? att.startedAt).getTime();
+      const inGrace =
+        (att.status === 'ACTIVE' || att.ioOutcome === 'IN_FLIGHT') &&
+        !att.ioCompletedAt &&
+        ioStartMs + ioGracePeriodMs > nowMs;
+      if (inGrace) {
+        await this.claimService.releaseSessionClaimWithoutPenalty({
+          sessionId: session.id,
+          claimToken: session.cleanupClaimToken,
+          note: 'DEFERRED_IO_GRACE_PERIOD',
+        });
+        return { outcome: 'SKIPPED', releasedBytes: 0 };
+      }
+      if (att.cleanupState === 'FAILED_RETRYABLE' && att.cleanupPending) {
+        await this.claimService.releaseSessionClaimWithoutPenalty({
+          sessionId: session.id,
+          claimToken: session.cleanupClaimToken,
+          note: 'DEFERRED_FAILED_RETRYABLE_ATTEMPT',
+        });
+        return { outcome: 'SKIPPED', releasedBytes: 0 };
+      }
+    }
+
+    // Verify/clean every uncertain attempt's exact storage key while preserving UNCERTAIN_LATE_WRITE tombstones
+    for (const att of sessionAttempts) {
+      if (
+        !att.cleanupPending &&
+        att.cleanupState !== 'UNCERTAIN_LATE_WRITE' &&
+        att.cleanupState !== 'PENDING_CLEANUP'
+      ) {
+        continue;
+      }
+      this.keyService.assertKeyBelongsToOrganization(
+        session.organizationId,
+        att.storageKey,
+      );
+      const attProtected = await this.isStorageKeyProtected(
+        session.organizationId,
+        att.storageKey,
+        session.id,
+        att.id,
+      );
+      if (attProtected) {
+        await this.prisma.documentUploadAttempt.updateMany({
+          where: { id: att.id },
+          data: {
+            cleanupPending: false,
+            cleanupState: 'PROTECTED_BY_VERSION',
+            lastCleanupResult: 'PROTECTED_BY_VERSION',
+          },
+        });
+        await this.claimService.releaseSessionClaimWithoutPenalty({
+          sessionId: session.id,
+          claimToken: session.cleanupClaimToken,
+          note: 'DEFERRED_PROTECTED_BY_VERSION',
+        });
+        return { outcome: 'SKIPPED', releasedBytes: 0 };
+      }
+
+      try {
+        const existed = await this.storageService.objectExists(att.storageKey);
+        if (existed) {
+          await this.storageService.deleteObject(att.storageKey);
+          const stillExists = await this.storageService.objectExists(
+            att.storageKey,
+          );
+          if (stillExists) {
+            throw new Error('STORAGE_OBJECT_STILL_EXISTS_AFTER_DELETE');
+          }
+          await this.cleanupAudit.record({
+            action: 'STORAGE_OBJECT_DELETED',
+            organizationId: session.organizationId,
+            entityType: 'DocumentUploadAttempt',
+            entityId: att.id,
+            jobId,
+            metadata: { lateWriteDeleted: true, uncertainRetained: true },
+          });
+        }
+      } catch {
+        await this.prisma.documentUploadAttempt.updateMany({
+          where: { id: att.id },
+          data: {
+            cleanupPending: true,
+            cleanupState: 'FAILED_RETRYABLE',
+            lastCleanupError: 'STORAGE_DELETE_FAILED',
+          },
+        });
+        await this.claimService.releaseSessionClaimWithoutPenalty({
+          sessionId: session.id,
+          claimToken: session.cleanupClaimToken,
+          note: 'DEFERRED_ATTEMPT_DELETE_FAILED',
+        });
+        return { outcome: 'FAILED', releasedBytes: 0 };
+      }
     }
 
     // Check if an attempt-specific key is used; never delete shared session key if protected

@@ -156,10 +156,12 @@ describe('Module 19 Phase 6.4.4.1 M-01 Initial Upload I/O Evidence & Late-Write 
     expect(sessionAfterTimeout.quotaReleased).toBe(false);
     expect(sessionAfterTimeout.cleanupPending).toBe(true);
 
-    // Scenario 3: Cleanup runs before delayed object becomes visible -> must NOT mark CLEANED or release quota
+    // Scenario 3: After grace period + verified object absence, session quota IS released once,
+    // while attempt remains UNCERTAIN_LATE_WRITE with cleanupPending=true
     await prisma.documentUploadAttempt.update({
       where: { id: attempt.id },
       data: {
+        ioStartedAt: new Date(Date.now() - 3_600_000),
         startedAt: new Date(Date.now() - 3_600_000),
         cleanupRetryEligibleAt: new Date(Date.now() - 10_000),
       },
@@ -178,13 +180,21 @@ describe('Module 19 Phase 6.4.4.1 M-01 Initial Upload I/O Evidence & Late-Write 
     expect(attemptAfterEarlyCleanup.cleanupPending).toBe(true);
     expect(attemptAfterEarlyCleanup.status).not.toBe('CLEANED');
 
-    const sessionStillReserved =
+    const sessionReleasedAfterGrace =
       await prisma.documentUploadSession.findUniqueOrThrow({
         where: { id: sessionId },
       });
-    expect(sessionStillReserved.quotaReleased).toBe(false);
+    expect(sessionReleasedAfterGrace.quotaReleased).toBe(true);
+    const usageAfterRelease =
+      await prisma.documentStorageUsage.findUniqueOrThrow({
+        where: { organizationId: orgId },
+      });
+    expect(usageAfterRelease.reservedBytes).toBe(
+      usageBefore.reservedBytes - BigInt(1024),
+    );
 
-    // Scenario 4: Delayed object appears on storage -> discovered, deleted, and finalized once definitive evidence arrives
+    // Scenario 4: Delayed object appears on storage while I/O is still uncertain -> discovered, deleted,
+    // audit recorded without raw storageKey, and no second quota release occurs
     await storageService.putObject({
       key: attempt.storageKey,
       body: pdfBytes,
@@ -196,8 +206,6 @@ describe('Module 19 Phase 6.4.4.1 M-01 Initial Upload I/O Evidence & Late-Write 
       where: { id: attempt.id },
       data: {
         cleanupRetryEligibleAt: new Date(Date.now() - 10_000),
-        ioOutcome: 'PROVIDER_CONFIRMED_SUCCESS',
-        ioCompletedAt: new Date(),
       },
     });
 
@@ -208,14 +216,26 @@ describe('Module 19 Phase 6.4.4.1 M-01 Initial Upload I/O Evidence & Late-Write 
     });
 
     expect(await storageService.objectExists(attempt.storageKey)).toBe(false);
-    const cleanedAttempt = await prisma.documentUploadAttempt.findUniqueOrThrow(
-      {
+    const stillUncertainAfterLateDelete =
+      await prisma.documentUploadAttempt.findUniqueOrThrow({
         where: { id: attempt.id },
-      },
+      });
+    expect(stillUncertainAfterLateDelete.cleanupState).toBe(
+      'UNCERTAIN_LATE_WRITE',
     );
-    expect(cleanedAttempt.cleanupState).toBe('CLEANED');
-    expect(cleanedAttempt.cleanupPending).toBe(false);
-    expect(cleanedAttempt.status).toBe('CLEANED');
+    expect(stillUncertainAfterLateDelete.cleanupPending).toBe(true);
+
+    const lateDeleteAudit = await prisma.auditLog.findFirst({
+      where: {
+        organizationId: orgId,
+        action: 'STORAGE_OBJECT_DELETED',
+        entityId: attempt.id,
+      },
+    });
+    expect(lateDeleteAudit).toBeTruthy();
+    expect(JSON.stringify(lateDeleteAudit?.metadata ?? {})).not.toContain(
+      attempt.storageKey,
+    );
 
     // Scenario 8: Duplicate cleanup runs do not double-release quota
     await orchestrator.executeCleanupBatch({
@@ -385,5 +405,97 @@ describe('Module 19 Phase 6.4.4.1 M-01 Initial Upload I/O Evidence & Late-Write 
     expect(protectedAttempt.cleanupState).toBe('PROTECTED_BY_VERSION');
     expect(protectedAttempt.cleanupPending).toBe(false);
     expect(await storageService.objectExists(docRecord.storageKey)).toBe(true);
+  });
+
+  it('Phase 6.4.4.1.3 — Covers CLIENT_ABORT & UNKNOWN_OUTCOME, >5 deferrals without claim exhaustion, FAILED_RETRYABLE quota lock, and concurrent recovery', async () => {
+    for (const [label, err] of [
+      [
+        'CLIENT_ABORT',
+        Object.assign(new Error('Aborted by client'), { name: 'AbortError' }),
+      ],
+      ['UNKNOWN_OUTCOME', new Error('Opaque upstream failure')],
+    ] as const) {
+      const sId = await createSession(`Uncertain ${label}`);
+      const spy = jest
+        .spyOn(storageService, 'putObject')
+        .mockRejectedValueOnce(err);
+      await expect(
+        uploadService.uploadToSession({
+          organizationId: orgId,
+          branchId,
+          actorUserId: ownerUserId,
+          sessionId: sId,
+          stream: Readable.from([pdfBytes]),
+        }),
+      ).rejects.toThrow();
+      spy.mockRestore();
+
+      const att = await prisma.documentUploadAttempt.findFirstOrThrow({
+        where: { uploadSessionId: sId },
+      });
+      expect(att.ioOutcome).toBe(label);
+      expect(att.ioCompletedAt).toBeNull();
+      expect(att.cleanupState).toBe('UNCERTAIN_LATE_WRITE');
+      expect(att.cleanupPending).toBe(true);
+
+      // Simulate 6 consecutive FAILED_RETRYABLE / grace deferrals -> must NOT exhaust session claim budget
+      await prisma.documentUploadAttempt.update({
+        where: { id: att.id },
+        data: { cleanupState: 'FAILED_RETRYABLE', cleanupPending: true },
+      });
+      for (let i = 0; i < 6; i += 1) {
+        const claims = await claimService.claimEligibleSessions({
+          organizationId: orgId,
+          batchSize: 10,
+          cutoff: new Date(),
+        });
+        const target = claims.find((c) => c.id === sId);
+        if (target) {
+          const res = await recoveryService.recoverClaimedSession(target);
+          expect(res.outcome).toBe('SKIPPED');
+          expect(res.releasedBytes).toBe(0);
+        }
+      }
+      const sessDeferred = await prisma.documentUploadSession.findUniqueOrThrow(
+        {
+          where: { id: sId },
+        },
+      );
+      expect(sessDeferred.quotaReleased).toBe(false);
+      expect(sessDeferred.cleanupAttemptCount).toBeLessThan(5);
+
+      // Transition attempt back to UNCERTAIN_LATE_WRITE after grace -> concurrent recovery workers release quota once
+      await prisma.documentUploadAttempt.update({
+        where: { id: att.id },
+        data: {
+          cleanupState: 'UNCERTAIN_LATE_WRITE',
+          ioStartedAt: new Date(Date.now() - 3_600_000),
+          startedAt: new Date(Date.now() - 3_600_000),
+        },
+      });
+      const [c1, c2] = await Promise.all([
+        claimService.claimEligibleSessions({
+          organizationId: orgId,
+          batchSize: 10,
+          cutoff: new Date(),
+        }),
+        claimService.claimEligibleSessions({
+          organizationId: orgId,
+          batchSize: 10,
+          cutoff: new Date(),
+        }),
+      ]);
+      const claimed = [...c1, ...c2].filter((c) => c.id === sId);
+      expect(claimed).toHaveLength(1);
+      const rec = await recoveryService.recoverClaimedSession(claimed[0]);
+      expect(rec.outcome).toBe('CLEANED');
+      expect(rec.releasedBytes).toBe(1024);
+
+      const attAfter = await prisma.documentUploadAttempt.findUniqueOrThrow({
+        where: { id: att.id },
+      });
+      expect(attAfter.cleanupState).toBe('UNCERTAIN_LATE_WRITE');
+      expect(attAfter.cleanupPending).toBe(true);
+    }
   });
 });

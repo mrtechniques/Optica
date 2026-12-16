@@ -12,7 +12,8 @@ export type UploadCleanupAuditAction =
   | 'CLEANUP_RETRY_SCHEDULED'
   | 'CLEANUP_FAILED'
   | 'CLEANUP_BATCH_COMPLETED'
-  | 'CLEANUP_CLAIM_RECOVERED';
+  | 'CLEANUP_CLAIM_RECOVERED'
+  | 'UPLOAD_ATTEMPT_UNCERTAIN_RECHECKED';
 
 @Injectable()
 export class UploadCleanupAuditService {

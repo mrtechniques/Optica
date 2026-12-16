@@ -438,6 +438,25 @@ export class UploadCleanupClaimService {
     return res.count > 0;
   }
 
+  async releaseSessionClaimWithoutPenalty(params: {
+    sessionId: string;
+    claimToken: string;
+    note?: string;
+  }): Promise<boolean> {
+    const count = await this.prisma.$executeRaw`
+      UPDATE "document_upload_sessions"
+      SET
+        "cleanup_claim_token" = NULL,
+        "cleanup_claimed_at" = NULL,
+        "cleanup_claim_expires_at" = NULL,
+        "cleanup_attempt_count" = GREATEST(0, "cleanup_attempt_count" - 1),
+        "last_cleanup_error" = ${params.note ? params.note.slice(0, 480) : null}
+      WHERE "id" = ${params.sessionId}::uuid
+        AND "cleanup_claim_token" = ${params.claimToken}
+    `;
+    return Number(count) > 0;
+  }
+
   async recordSessionFailure(params: {
     sessionId: string;
     claimToken: string;
