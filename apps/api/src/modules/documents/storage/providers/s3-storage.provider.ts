@@ -200,12 +200,11 @@ export class S3StorageProvider implements IStorageProvider {
     if (input.contentLength !== undefined) {
       if (
         typeof input.contentLength !== 'number' ||
-        !Number.isFinite(input.contentLength) ||
-        !Number.isInteger(input.contentLength) ||
+        !Number.isSafeInteger(input.contentLength) ||
         input.contentLength < 0
       ) {
         throw new StorageConfigurationError(
-          'Invalid S3 upload contentLength: must be a non-negative integer',
+          'Invalid S3 upload contentLength: must be a non-negative safe integer',
         );
       }
       if (
@@ -275,6 +274,24 @@ export class S3StorageProvider implements IStorageProvider {
       );
 
       const checksumSha256 = hash.digest('hex');
+      if (sizeBytes !== resolvedContentLength) {
+        try {
+          await this.deleteObject(normalizedKey);
+        } catch (cleanupErr) {
+          const keyHash = createHash('sha256')
+            .update(normalizedKey)
+            .digest('hex')
+            .slice(0, 16);
+          const errName =
+            cleanupErr instanceof Error ? cleanupErr.name : 'UnknownError';
+          this.logger.warn(
+            `S3 post-length-mismatch cleanup deletion failed (keyHash=${keyHash}, error=${errName}); object remains pending lifecycle cleanup`,
+          );
+        }
+        throw new StorageConfigurationError(
+          `Streamed S3 upload byte count (${sizeBytes}) did not match declared contentLength (${resolvedContentLength})`,
+        );
+      }
       if (
         input.expectedSha256 &&
         input.expectedSha256.toLowerCase() !== checksumSha256.toLowerCase()

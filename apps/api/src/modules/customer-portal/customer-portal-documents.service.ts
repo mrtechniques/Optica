@@ -8,6 +8,7 @@ import { ConfigService } from '@nestjs/config';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { PrismaService } from '../../database/prisma.service';
+import { DocumentAccessService } from '../documents/access/document-access.service';
 import { DocumentAuditService } from '../documents/audit/document-audit.service';
 import { StorageConfigService } from '../documents/storage/storage-config.service';
 import { DocumentStorageService } from '../documents/storage/storage.service';
@@ -20,6 +21,7 @@ export class CustomerPortalDocumentsService {
     private readonly prisma: PrismaService,
     private readonly configService: ConfigService,
     private readonly accessService: CustomerPortalAccessService,
+    private readonly documentAccessService: DocumentAccessService,
     private readonly storageService: DocumentStorageService,
     private readonly storageConfig: StorageConfigService,
     private readonly documentAudit: DocumentAuditService,
@@ -159,6 +161,24 @@ export class CustomerPortalDocumentsService {
         customerId,
         centralDoc,
       );
+      const currentVer = await this.prisma.documentVersion.findUnique({
+        where: {
+          documentId_versionNumber: {
+            documentId: centralDoc.id,
+            versionNumber: centralDoc.currentVersionNumber,
+          },
+        },
+      });
+      if (currentVer) {
+        await this.documentAccessService.assertVersionRetrievable(
+          centralDoc,
+          currentVer,
+          {
+            actorType: 'PORTAL',
+            actorId: customerId,
+          },
+        );
+      }
       const token = this.signAccessToken({
         organizationId,
         customerId,
@@ -350,6 +370,13 @@ export class CustomerPortalDocumentsService {
     if (!version) {
       throw new NotFoundException('Document version not found');
     }
+
+    await this.documentAccessService.assertVersionRetrievable(doc, version, {
+      actorType: 'PORTAL',
+      actorId: params.customerId,
+      ipAddress: params.ipAddress,
+      userAgent: params.userAgent,
+    });
 
     const obj = await this.storageService.getObject(version.storageKey);
     const { safeFileName } = normalizeSafeFileName(version.originalFileName);

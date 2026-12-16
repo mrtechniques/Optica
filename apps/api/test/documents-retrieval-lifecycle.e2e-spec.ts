@@ -142,7 +142,17 @@ describe('Document Retrieval, Access Control, Versioning & Lifecycle (Module 19 
         loginBody.data?.accessToken ?? loginBody.accessToken ?? '';
     }
 
-    // Create Patient + Customer + Payer + Portal accounts
+    await prisma.platformSettings.upsert({
+      where: { settingKey: 'default' },
+      create: {
+        settingKey: 'default',
+        featureFlags: { documentsAllowUnscannedRetrieval: true },
+      },
+      update: {
+        featureFlags: { documentsAllowUnscannedRetrieval: true },
+      },
+    });
+
     const cust = await prisma.customer.create({
       data: {
         organizationId: orgAId,
@@ -233,6 +243,12 @@ describe('Document Retrieval, Access Control, Versioning & Lifecycle (Module 19 
   });
 
   afterAll(async () => {
+    await prisma.platformSettings
+      .updateMany({
+        where: { settingKey: 'default' },
+        data: { featureFlags: {} },
+      })
+      .catch(() => undefined);
     await app.close();
   });
 

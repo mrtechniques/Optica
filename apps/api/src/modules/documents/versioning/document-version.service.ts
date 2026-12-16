@@ -2,6 +2,7 @@ import {
   BadRequestException,
   Injectable,
   NotFoundException,
+  Optional,
   PayloadTooLargeException,
 } from '@nestjs/common';
 import * as path from 'node:path';
@@ -29,6 +30,7 @@ import {
 import { FileValidationService } from '../validation/file-validation.service';
 import { OoxmlValidationSemaphore } from '../validation/ooxml-validation-semaphore';
 import { validateZipOoxmlStream } from '../validation/zip-ooxml.validator';
+import { MalwareScanService } from '../scanning/malware-scan.service';
 
 const INSPECTION_BUFFER_BYTES = 64 * 1024;
 const OOXML_DOCX =
@@ -47,6 +49,7 @@ export class DocumentVersionService {
     private readonly storageConfig: StorageConfigService,
     private readonly ooxmlSemaphore: OoxmlValidationSemaphore,
     private readonly documentAudit: DocumentAuditService,
+    @Optional() private readonly malwareScanService?: MalwareScanService,
   ) {}
 
   async listVersions(ctx: StaffAccessContext, documentId: string) {
@@ -88,11 +91,23 @@ export class DocumentVersionService {
       originalFileName: string;
       declaredMimeType: string;
       declaredSizeBytes: number;
+      contentLength?: number;
       expectedSha256?: string;
       changeReason?: string;
       stream: Readable;
     },
   ) {
+    if (
+      params.contentLength !== undefined &&
+      (!Number.isSafeInteger(params.contentLength) ||
+        params.contentLength < 0 ||
+        params.contentLength !== params.declaredSizeBytes)
+    ) {
+      throw new BadRequestException(
+        'Upload Content-Length conflicts with declared version size',
+      );
+    }
+
     const doc = await this.accessService.getAuthorizedDocument(
       ctx,
       documentId,
@@ -291,6 +306,12 @@ export class DocumentVersionService {
               mimeType: precheck.normalizedMimeType,
               fileSizeBytes: BigInt(putResult.sizeBytes),
               checksumSha256: putResult.checksumSha256,
+              scanStatus,
+              scannerProvider: scannerProvider === 'clamav' ? 'clamav' : null,
+              scanResultMessage:
+                scannerProvider === 'disabled'
+                  ? 'Malware scanner is not configured; file has not been scanned'
+                  : 'Queued for malware scanning',
               uploadedById: ctx.userId,
               changeReason:
                 params.changeReason?.trim() || 'Version replacement',
@@ -309,6 +330,11 @@ export class DocumentVersionService {
               fileSizeBytes: BigInt(putResult.sizeBytes),
               checksumSha256: putResult.checksumSha256,
               scanStatus,
+              scannedAt: null,
+              scanResultMessage:
+                scannerProvider === 'disabled'
+                  ? 'Malware scanner is not configured; file has not been scanned'
+                  : 'Queued for malware scanning',
               status: docStatus,
               integrityStatus: 'VERIFIED',
               integrityVerifiedAt: new Date(),
@@ -326,14 +352,25 @@ export class DocumentVersionService {
             tx,
           );
 
-          return nextDoc;
+          return { nextDoc, createdVersion };
         },
       );
+
+      if (scannerProvider === 'clamav' && this.malwareScanService) {
+        await this.malwareScanService.enqueueVersionScan({
+          organizationId: ctx.organizationId,
+          documentId: doc.id,
+          versionId: updated.createdVersion.id,
+          versionNumber: updated.nextDoc.currentVersionNumber,
+          expectedChecksumSha256: updated.createdVersion.checksumSha256,
+          triggeredByUserId: ctx.userId,
+        });
+      }
 
       await this.documentAudit.recordAccess({
         organizationId: ctx.organizationId,
         documentId: doc.id,
-        versionNumber: updated.currentVersionNumber,
+        versionNumber: updated.nextDoc.currentVersionNumber,
         actorType: 'STAFF',
         actorId: ctx.userId,
         action: 'VERSION_CREATED',
@@ -342,7 +379,7 @@ export class DocumentVersionService {
         userAgent: ctx.userAgent,
       });
 
-      return this.accessService.sanitizeDocumentMetadata(updated);
+      return this.accessService.sanitizeDocumentMetadata(updated.nextDoc);
     } catch (err) {
       await this.compensateFailedVersionReservation({
         organizationId: ctx.organizationId,
@@ -447,6 +484,24 @@ export class DocumentVersionService {
           const nextVersion =
             Number(locked[0]?.current_version_number ?? 1) + 1;
 
+          const scannerProvider = this.storageConfig.getScannerProvider();
+          const hasVerifiedCleanEvidence =
+            targetVersion.scanStatus === 'CLEAN' &&
+            Boolean(targetVersion.scannedChecksumSha256) &&
+            targetVersion.scannedChecksumSha256?.toLowerCase() ===
+              targetVersion.checksumSha256.toLowerCase();
+
+          const restoredScanStatus = hasVerifiedCleanEvidence
+            ? 'CLEAN'
+            : scannerProvider === 'clamav'
+              ? 'PENDING'
+              : 'SCAN_NOT_CONFIGURED';
+          const restoredDocStatus = hasVerifiedCleanEvidence
+            ? 'AVAILABLE'
+            : scannerProvider === 'clamav'
+              ? 'PENDING_SCAN'
+              : 'SCAN_NOT_CONFIGURED';
+
           const createdVersion = await tx.documentVersion.create({
             data: {
               documentId: doc.id,
@@ -457,6 +512,26 @@ export class DocumentVersionService {
               mimeType: targetVersion.mimeType,
               fileSizeBytes: targetVersion.fileSizeBytes,
               checksumSha256: targetVersion.checksumSha256,
+              scanStatus: restoredScanStatus,
+              scannerProvider: hasVerifiedCleanEvidence
+                ? targetVersion.scannerProvider
+                : scannerProvider === 'clamav'
+                  ? 'clamav'
+                  : null,
+              scannerEngineVersion: hasVerifiedCleanEvidence
+                ? targetVersion.scannerEngineVersion
+                : null,
+              scannedAt: hasVerifiedCleanEvidence
+                ? targetVersion.scannedAt
+                : null,
+              scannedChecksumSha256: hasVerifiedCleanEvidence
+                ? targetVersion.scannedChecksumSha256
+                : null,
+              scanResultMessage: hasVerifiedCleanEvidence
+                ? targetVersion.scanResultMessage
+                : scannerProvider === 'disabled'
+                  ? 'Malware scanner is not configured; restored version has not been scanned'
+                  : 'Queued for malware scanning',
               uploadedById: ctx.userId,
               changeReason:
                 reason?.trim() ||
@@ -475,6 +550,16 @@ export class DocumentVersionService {
               mimeType: targetVersion.mimeType,
               fileSizeBytes: targetVersion.fileSizeBytes,
               checksumSha256: targetVersion.checksumSha256,
+              scanStatus: restoredScanStatus,
+              scannedAt: hasVerifiedCleanEvidence
+                ? targetVersion.scannedAt
+                : null,
+              scanResultMessage: hasVerifiedCleanEvidence
+                ? targetVersion.scanResultMessage
+                : scannerProvider === 'disabled'
+                  ? 'Malware scanner is not configured; restored version has not been scanned'
+                  : 'Queued for malware scanning',
+              status: restoredDocStatus,
             },
           });
 
@@ -489,14 +574,33 @@ export class DocumentVersionService {
             tx,
           );
 
-          return nextDoc;
+          return {
+            nextDoc,
+            createdVersion,
+            needsScan: !hasVerifiedCleanEvidence,
+          };
         },
       );
+
+      if (
+        updated.needsScan &&
+        this.storageConfig.getScannerProvider() === 'clamav' &&
+        this.malwareScanService
+      ) {
+        await this.malwareScanService.enqueueVersionScan({
+          organizationId: ctx.organizationId,
+          documentId: doc.id,
+          versionId: updated.createdVersion.id,
+          versionNumber: updated.nextDoc.currentVersionNumber,
+          expectedChecksumSha256: updated.createdVersion.checksumSha256,
+          triggeredByUserId: ctx.userId,
+        });
+      }
 
       await this.documentAudit.recordAccess({
         organizationId: ctx.organizationId,
         documentId: doc.id,
-        versionNumber: updated.currentVersionNumber,
+        versionNumber: updated.nextDoc.currentVersionNumber,
         actorType: 'STAFF',
         actorId: ctx.userId,
         action: 'VERSION_RESTORED',
@@ -506,7 +610,7 @@ export class DocumentVersionService {
         userAgent: ctx.userAgent,
       });
 
-      return this.accessService.sanitizeDocumentMetadata(updated);
+      return this.accessService.sanitizeDocumentMetadata(updated.nextDoc);
     } catch (err) {
       await this.quotaService
         .markVersionIoCompleted({

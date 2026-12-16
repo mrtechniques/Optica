@@ -165,13 +165,7 @@ export class DocumentRetrievalService {
     documentId: string,
     versionNumber?: number,
   ): Promise<PreparedDocumentStream> {
-    const doc = await this.accessService.getAuthorizedDocument(
-      ctx,
-      documentId,
-      {
-        forRetrieval: true,
-      },
-    );
+    const doc = await this.accessService.getAuthorizedDocument(ctx, documentId);
 
     const targetVersionNumber = versionNumber ?? doc.currentVersionNumber;
     const version = await this.prisma.documentVersion.findUnique({
@@ -188,6 +182,13 @@ export class DocumentRetrievalService {
         `Document version ${targetVersionNumber} not found`,
       );
     }
+
+    await this.accessService.assertVersionRetrievable(doc, version, {
+      actorType: 'STAFF',
+      actorId: ctx.userId,
+      ipAddress: ctx.ipAddress,
+      userAgent: ctx.userAgent,
+    });
 
     const obj = await this.storageService.getObject(version.storageKey);
     const { safeFileName } = normalizeSafeFileName(version.originalFileName);
@@ -221,13 +222,7 @@ export class DocumentRetrievalService {
     documentId: string,
     versionNumber?: number,
   ): Promise<PreparedDocumentStream> {
-    const doc = await this.accessService.getAuthorizedDocument(
-      ctx,
-      documentId,
-      {
-        forRetrieval: true,
-      },
-    );
+    const doc = await this.accessService.getAuthorizedDocument(ctx, documentId);
 
     const targetVersionNumber = versionNumber ?? doc.currentVersionNumber;
     const version = await this.prisma.documentVersion.findUnique({

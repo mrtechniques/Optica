@@ -4,6 +4,7 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
   PayloadTooLargeException,
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
@@ -23,6 +24,7 @@ import { normalizeSafeFileName } from '../validation/file-type-policy';
 import { FileValidationService } from '../validation/file-validation.service';
 import { OoxmlValidationSemaphore } from '../validation/ooxml-validation-semaphore';
 import { validateZipOoxmlStream } from '../validation/zip-ooxml.validator';
+import { MalwareScanService } from '../scanning/malware-scan.service';
 import { StorageQuotaService } from './storage-quota.service';
 
 const INSPECTION_BUFFER_BYTES = 64 * 1024;
@@ -44,6 +46,7 @@ export class DocumentUploadService {
     private readonly storageConfig: StorageConfigService,
     private readonly ooxmlSemaphore: OoxmlValidationSemaphore,
     private readonly auditService: AuditService,
+    @Optional() private readonly malwareScanService?: MalwareScanService,
   ) {}
 
   async renewUploadLease(
@@ -76,6 +79,13 @@ export class DocumentUploadService {
     ipAddress?: string;
     leaseRenewalIntervalMs?: number;
   }) {
+    let earlyStreamError: unknown = null;
+    const onEarlyStreamError = (err: unknown) => {
+      earlyStreamError = err;
+    };
+    params.stream.pause();
+    params.stream.on('error', onEarlyStreamError);
+
     const session = await this.prisma.documentUploadSession.findFirst({
       where: {
         id: params.sessionId,
@@ -146,6 +156,33 @@ export class DocumentUploadService {
       versionNumber: 1,
       extension,
     });
+    const categoryCode = session.categoryCode ?? 'GENERAL_DOCUMENT';
+    const policy = await this.fileValidation.resolveCategoryPolicy(
+      params.organizationId,
+      categoryCode,
+    );
+    const maxAllowedBytes = Math.min(
+      policy.maxBytes,
+      Number(session.reservedBytes),
+    );
+
+    if (params.contentLength !== undefined) {
+      if (
+        typeof params.contentLength !== 'number' ||
+        !Number.isSafeInteger(params.contentLength) ||
+        params.contentLength < 0
+      ) {
+        throw new BadRequestException('Invalid upload Content-Length');
+      }
+      if (params.contentLength > maxAllowedBytes) {
+        throw new PayloadTooLargeException(
+          `Declared Content-Length (${params.contentLength} bytes) exceeds reserved/allowed limit (${maxAllowedBytes} bytes)`,
+        );
+      }
+    }
+
+    const declaredContentLength = params.contentLength;
+
     const leaseOwnerToken = randomUUID();
     const initialLeaseExpiry = new Date(Date.now() + UPLOAD_LEASE_TTL_MS);
 
@@ -224,16 +261,6 @@ export class DocumentUploadService {
       ipAddress: params.ipAddress,
     });
 
-    const categoryCode = session.categoryCode ?? 'GENERAL_DOCUMENT';
-    const policy = await this.fileValidation.resolveCategoryPolicy(
-      params.organizationId,
-      categoryCode,
-    );
-    const maxAllowedBytes = Math.min(
-      policy.maxBytes,
-      Number(session.reservedBytes),
-    );
-
     const inspectionChunks: Buffer[] = [];
     let inspectionCaptured = 0;
     let streamedBytes = 0;
@@ -255,6 +282,17 @@ export class DocumentUploadService {
       transform(chunk: Buffer | string, _encoding, callback) {
         const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
         streamedBytes += buf.length;
+        if (
+          declaredContentLength !== undefined &&
+          streamedBytes > declaredContentLength
+        ) {
+          callback(
+            new PayloadTooLargeException(
+              `Streamed upload exceeds declared Content-Length (${declaredContentLength} bytes)`,
+            ),
+          );
+          return;
+        }
         if (streamedBytes > maxAllowedBytes) {
           callback(
             new PayloadTooLargeException(
@@ -301,6 +339,12 @@ export class DocumentUploadService {
       },
     });
 
+    let guardStreamError: unknown = null;
+    guardTransform.on('error', (err) => {
+      guardStreamError = err;
+    });
+
+    params.stream.off('error', onEarlyStreamError);
     params.stream.on('error', (err) => {
       abortController.abort();
       guardTransform.destroy(err);
@@ -317,17 +361,36 @@ export class DocumentUploadService {
 
     let storagePutSucceeded = false;
     try {
-      const knownContentLength =
-        params.contentLength ?? Number(session.reservedBytes);
+      if (earlyStreamError) {
+        throw new BadRequestException(
+          earlyStreamError instanceof Error
+            ? earlyStreamError.message
+            : 'Upload stream failed before storage write',
+        );
+      }
       putResult = await this.storageService.putObject({
         key: attemptStorageKey,
         body: inspectedStream,
         contentType: session.expectedMimeType,
-        contentLength: knownContentLength,
+        contentLength: declaredContentLength,
         expectedSha256: session.expectedSha256 ?? undefined,
         overwrite: false,
       });
+      if (guardStreamError) {
+        throw guardStreamError instanceof Error
+          ? guardStreamError
+          : new Error('Upload stream failed during storage write');
+      }
       storagePutSucceeded = true;
+
+      if (
+        declaredContentLength !== undefined &&
+        putResult.sizeBytes !== declaredContentLength
+      ) {
+        throw new BadRequestException(
+          `Streamed upload size (${putResult.sizeBytes} bytes) does not match declared Content-Length (${declaredContentLength} bytes)`,
+        );
+      }
 
       await this.prisma.documentUploadAttempt
         .updateMany({
@@ -410,140 +473,160 @@ export class DocumentUploadService {
     const docNumber = `DOC-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${randomUUID().slice(0, 8).toUpperCase()}`;
 
     try {
-      const document = await this.quotaService.withOrganizationQuotaLock(
-        params.organizationId,
-        async (tx) => {
-          const ownedSession = await tx.documentUploadSession.findFirst({
-            where: {
-              id: session.id,
-              organizationId: params.organizationId,
-              status: 'UPLOADING',
-              leaseOwnerToken,
-            },
-          });
-          if (!ownedSession) {
-            throw new ConflictException(
-              'Upload lease expired or was reclaimed before finalization',
+      const { created: document, createdVersion } =
+        await this.quotaService.withOrganizationQuotaLock(
+          params.organizationId,
+          async (tx) => {
+            const ownedSession = await tx.documentUploadSession.findFirst({
+              where: {
+                id: session.id,
+                organizationId: params.organizationId,
+                status: 'UPLOADING',
+                leaseOwnerToken,
+              },
+            });
+            if (!ownedSession) {
+              throw new ConflictException(
+                'Upload lease expired or was reclaimed before finalization',
+              );
+            }
+
+            const created = await tx.document.create({
+              data: {
+                organizationId: params.organizationId,
+                branchId: session.branchId,
+                documentNumber: docNumber,
+                title:
+                  session.title ??
+                  session.originalFileName ??
+                  'Untitled Document',
+                description:
+                  typeof meta.description === 'string'
+                    ? meta.description
+                    : null,
+                categoryCode,
+                documentType:
+                  typeof meta.documentType === 'string'
+                    ? meta.documentType
+                    : 'GENERAL',
+                mimeType: session.expectedMimeType,
+                originalFileName: session.originalFileName ?? 'document',
+                storedFileName: path.basename(attemptStorageKey),
+                storageProvider: putResult.provider,
+                storageKey: attemptStorageKey,
+                fileSizeBytes: BigInt(putResult.sizeBytes),
+                checksumSha256: putResult.checksumSha256,
+                scanStatus,
+                scanResultMessage:
+                  scannerProvider === 'disabled'
+                    ? 'Malware scanner is not configured; file has not been scanned'
+                    : 'Queued for malware scanning',
+                integrityStatus: 'VERIFIED',
+                integrityVerifiedAt: new Date(),
+                uploadCompletedAt: new Date(),
+                status: docStatus,
+                visibility:
+                  (meta.visibility as
+                    | 'PRIVATE'
+                    | 'BRANCH'
+                    | 'ORGANIZATION'
+                    | 'CLINICAL_RESTRICTED'
+                    | 'PORTAL_SHARED') ?? 'ORGANIZATION',
+                currentVersionNumber: 1,
+                uploadedById: params.actorUserId,
+                customerId: (meta.customerId as string) ?? null,
+                patientId: (meta.patientId as string) ?? null,
+                prescriptionId: (meta.prescriptionId as string) ?? null,
+                encounterId: (meta.encounterId as string) ?? null,
+                appointmentId: (meta.appointmentId as string) ?? null,
+                spectacleOrderId: (meta.spectacleOrderId as string) ?? null,
+                salesInvoiceId: (meta.salesInvoiceId as string) ?? null,
+                supplierId: (meta.supplierId as string) ?? null,
+                purchaseOrderId: (meta.purchaseOrderId as string) ?? null,
+                grnId: (meta.grnId as string) ?? null,
+                opticalCalculationId:
+                  (meta.opticalCalculationId as string) ?? null,
+                supportTicketId: (meta.supportTicketId as string) ?? null,
+              },
+            });
+
+            const createdVersion = await tx.documentVersion.create({
+              data: {
+                documentId: created.id,
+                versionNumber: 1,
+                storageProvider: putResult.provider,
+                storageKey: attemptStorageKey,
+                originalFileName: created.originalFileName,
+                mimeType: created.mimeType,
+                fileSizeBytes: created.fileSizeBytes,
+                checksumSha256: created.checksumSha256,
+                scanStatus,
+                scannerProvider: scannerProvider === 'clamav' ? 'clamav' : null,
+                scanResultMessage:
+                  scannerProvider === 'disabled'
+                    ? 'Malware scanner is not configured; file has not been scanned'
+                    : 'Queued for malware scanning',
+                uploadedById: params.actorUserId,
+                changeReason: 'Initial upload',
+              },
+            });
+
+            const finalized = await tx.documentUploadSession.updateMany({
+              where: {
+                id: session.id,
+                organizationId: params.organizationId,
+                status: 'UPLOADING',
+                leaseOwnerToken,
+              },
+              data: {
+                status: 'COMPLETED',
+                documentId: created.id,
+                completedAt: new Date(),
+                leaseOwnerToken: null,
+                leaseExpiresAt: null,
+                cleanupPending: false,
+              },
+            });
+
+            if (finalized.count === 0) {
+              throw new ConflictException(
+                'Upload lease expired or session was modified concurrently',
+              );
+            }
+
+            await tx.documentUploadAttempt.updateMany({
+              where: { leaseOwnerToken },
+              data: {
+                status: 'SUCCEEDED',
+                cleanupPending: false,
+                cleanupState: 'CLEANED',
+                ioCompletedAt: new Date(),
+                ioOutcome: 'PROVIDER_CONFIRMED_SUCCESS',
+                completedAt: new Date(),
+              },
+            });
+
+            await this.quotaService.commitStorageForSession(
+              params.organizationId,
+              session.id,
+              BigInt(putResult.sizeBytes),
+              tx,
             );
-          }
 
-          const created = await tx.document.create({
-            data: {
-              organizationId: params.organizationId,
-              branchId: session.branchId,
-              documentNumber: docNumber,
-              title:
-                session.title ??
-                session.originalFileName ??
-                'Untitled Document',
-              description:
-                typeof meta.description === 'string' ? meta.description : null,
-              categoryCode,
-              documentType:
-                typeof meta.documentType === 'string'
-                  ? meta.documentType
-                  : 'GENERAL',
-              mimeType: session.expectedMimeType,
-              originalFileName: session.originalFileName ?? 'document',
-              storedFileName: path.basename(attemptStorageKey),
-              storageProvider: putResult.provider,
-              storageKey: attemptStorageKey,
-              fileSizeBytes: BigInt(putResult.sizeBytes),
-              checksumSha256: putResult.checksumSha256,
-              scanStatus,
-              scanResultMessage:
-                scannerProvider === 'disabled'
-                  ? 'Malware scanner is not configured; file has not been scanned'
-                  : 'Queued for malware scanning',
-              integrityStatus: 'VERIFIED',
-              integrityVerifiedAt: new Date(),
-              uploadCompletedAt: new Date(),
-              status: docStatus,
-              visibility:
-                (meta.visibility as
-                  | 'PRIVATE'
-                  | 'BRANCH'
-                  | 'ORGANIZATION'
-                  | 'CLINICAL_RESTRICTED'
-                  | 'PORTAL_SHARED') ?? 'ORGANIZATION',
-              currentVersionNumber: 1,
-              uploadedById: params.actorUserId,
-              customerId: (meta.customerId as string) ?? null,
-              patientId: (meta.patientId as string) ?? null,
-              prescriptionId: (meta.prescriptionId as string) ?? null,
-              encounterId: (meta.encounterId as string) ?? null,
-              appointmentId: (meta.appointmentId as string) ?? null,
-              spectacleOrderId: (meta.spectacleOrderId as string) ?? null,
-              salesInvoiceId: (meta.salesInvoiceId as string) ?? null,
-              supplierId: (meta.supplierId as string) ?? null,
-              purchaseOrderId: (meta.purchaseOrderId as string) ?? null,
-              grnId: (meta.grnId as string) ?? null,
-              opticalCalculationId:
-                (meta.opticalCalculationId as string) ?? null,
-              supportTicketId: (meta.supportTicketId as string) ?? null,
-            },
-          });
+            return { created, createdVersion };
+          },
+        );
 
-          await tx.documentVersion.create({
-            data: {
-              documentId: created.id,
-              versionNumber: 1,
-              storageProvider: putResult.provider,
-              storageKey: attemptStorageKey,
-              originalFileName: created.originalFileName,
-              mimeType: created.mimeType,
-              fileSizeBytes: created.fileSizeBytes,
-              checksumSha256: created.checksumSha256,
-              uploadedById: params.actorUserId,
-              changeReason: 'Initial upload',
-            },
-          });
-
-          const finalized = await tx.documentUploadSession.updateMany({
-            where: {
-              id: session.id,
-              organizationId: params.organizationId,
-              status: 'UPLOADING',
-              leaseOwnerToken,
-            },
-            data: {
-              status: 'COMPLETED',
-              documentId: created.id,
-              completedAt: new Date(),
-              leaseOwnerToken: null,
-              leaseExpiresAt: null,
-              cleanupPending: false,
-            },
-          });
-
-          if (finalized.count === 0) {
-            throw new ConflictException(
-              'Upload lease expired or session was modified concurrently',
-            );
-          }
-
-          await tx.documentUploadAttempt.updateMany({
-            where: { leaseOwnerToken },
-            data: {
-              status: 'SUCCEEDED',
-              cleanupPending: false,
-              cleanupState: 'CLEANED',
-              ioCompletedAt: new Date(),
-              ioOutcome: 'PROVIDER_CONFIRMED_SUCCESS',
-              completedAt: new Date(),
-            },
-          });
-
-          await this.quotaService.commitStorageForSession(
-            params.organizationId,
-            session.id,
-            BigInt(putResult.sizeBytes),
-            tx,
-          );
-
-          return created;
-        },
-      );
+      if (scannerProvider === 'clamav' && this.malwareScanService) {
+        await this.malwareScanService.enqueueVersionScan({
+          organizationId: params.organizationId,
+          documentId: document.id,
+          versionId: createdVersion.id,
+          versionNumber: 1,
+          expectedChecksumSha256: createdVersion.checksumSha256,
+          triggeredByUserId: params.actorUserId,
+        });
+      }
 
       await this.auditService.log({
         organizationId: params.organizationId,

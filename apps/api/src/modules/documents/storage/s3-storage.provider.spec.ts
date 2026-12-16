@@ -728,5 +728,171 @@ describe('S3StorageProvider (Module 19 Phase 3)', () => {
       ).rejects.toBeInstanceOf(StorageObjectAlreadyExistsError);
       expect(seenIfNoneMatch).toBe('*');
     });
+
+    it('rejects short and oversized streams and deletes uploaded object', async () => {
+      const key = keyService.generateObjectKey({
+        organizationId: orgA,
+        extension: 'pdf',
+      });
+      const deletedKeys: string[] = [];
+      const { provider } = makeProvider(async (cmd) => {
+        if (cmd instanceof PutObjectCommand) {
+          const stream = cmd.input.Body as Readable;
+          for await (const chunk of stream) {
+            expect(chunk).toBeDefined();
+          }
+          return { ETag: '"len-mismatch"' };
+        }
+        if (cmd instanceof DeleteObjectCommand && cmd.input.Key) {
+          deletedKeys.push(cmd.input.Key);
+        }
+        return {};
+      });
+
+      // Short stream: declared 20 bytes, actually 5 bytes
+      await expect(
+        provider.putObject({
+          key,
+          body: Readable.from([Buffer.from('SHORT')]),
+          contentType: 'application/pdf',
+          contentLength: 20,
+          overwrite: false,
+        }),
+      ).rejects.toBeInstanceOf(StorageConfigurationError);
+
+      // Oversized stream: declared 4 bytes, actually 9 bytes
+      await expect(
+        provider.putObject({
+          key,
+          body: Readable.from([Buffer.from('OVERSIZED')]),
+          contentType: 'application/pdf',
+          contentLength: 4,
+          overwrite: false,
+        }),
+      ).rejects.toBeInstanceOf(StorageConfigurationError);
+
+      // Unsafe integer contentLength rejected pre-upload
+      await expect(
+        provider.putObject({
+          key,
+          body: Readable.from([Buffer.from('SAFE')]),
+          contentType: 'application/pdf',
+          contentLength: Number.MAX_SAFE_INTEGER + 1,
+          overwrite: false,
+        }),
+      ).rejects.toBeInstanceOf(StorageConfigurationError);
+
+      expect(deletedKeys).toEqual([key, key]);
+    });
+
+    it('verifies real AWS SDK v3 middleware ordering, x-amz-decoded-content-length before SigV4 signing, checksums, and If-None-Match', async () => {
+      const payload = Buffer.from('REAL-AWS-SDK-STREAMED-PAYLOAD');
+      const expectedSha = createHash('sha256').update(payload).digest('hex');
+      const key = keyService.generateObjectKey({
+        organizationId: orgA,
+        extension: 'pdf',
+      });
+
+      let capturedRequest:
+        | {
+            method?: string;
+            headers: Record<string, string>;
+            body?: unknown;
+          }
+        | undefined;
+
+      const realClient = new S3Client({
+        region: 'ap-hyderabad-1',
+        endpoint:
+          'https://testns.compat.objectstorage.ap-hyderabad-1.oci.customer-oci.com',
+        forcePathStyle: true,
+        credentials: {
+          accessKeyId: 'AKIA_TEST_KEY',
+          secretAccessKey: 'SECRET_TEST_KEY',
+        },
+        requestHandler: {
+          handle: async (httpRequest: {
+            method?: string;
+            headers: Record<string, string>;
+            body?: unknown;
+          }) => {
+            if (
+              httpRequest.body &&
+              typeof (httpRequest.body as Readable)[Symbol.asyncIterator] ===
+                'function'
+            ) {
+              for await (const chunk of httpRequest.body as AsyncIterable<unknown>) {
+                expect(chunk).toBeDefined();
+              }
+            }
+            capturedRequest = {
+              method: httpRequest.method,
+              headers: { ...httpRequest.headers },
+            };
+            return {
+              response: {
+                statusCode: 200,
+                headers: { etag: '"real-sdk-etag"' },
+                body: Readable.from([]),
+              },
+            };
+          },
+        },
+      });
+
+      const provider = new S3StorageProvider(
+        {
+          endpoint:
+            'https://testns.compat.objectstorage.ap-hyderabad-1.oci.customer-oci.com',
+          region: 'ap-hyderabad-1',
+          bucket: 'optica-private-docs',
+          accessKeyId: 'AKIA_TEST_KEY',
+          secretAccessKey: 'SECRET_TEST_KEY',
+          forcePathStyle: true,
+        },
+        keyService,
+        realClient,
+      );
+
+      const res = await provider.putObject({
+        key,
+        body: Readable.from([payload]),
+        contentType: 'application/pdf',
+        contentLength: payload.length,
+        expectedSha256: expectedSha,
+        overwrite: false,
+      });
+
+      expect(res.integrityStatus).toBe('VERIFIED');
+      expect(res.sizeBytes).toBe(payload.length);
+      expect(capturedRequest).toBeDefined();
+
+      const lowerHeaders: Record<string, string> = {};
+      for (const [k, v] of Object.entries(capturedRequest!.headers)) {
+        lowerHeaders[k.toLowerCase()] = v;
+      }
+
+      // 1. If-None-Match: * intact
+      expect(lowerHeaders['if-none-match']).toBe('*');
+
+      // 2. Checksum middleware (WHEN_SUPPORTED) intact
+      expect(
+        lowerHeaders['x-amz-sdk-checksum-algorithm'] ??
+          lowerHeaders['x-amz-trailer'],
+      ).toBeDefined();
+
+      // 3. aws-chunked + x-amz-decoded-content-length matches ContentLength and is signed
+      expect(lowerHeaders['content-encoding']).toContain('aws-chunked');
+      expect(lowerHeaders['x-amz-decoded-content-length']).toBe(
+        String(payload.length),
+      );
+      expect(lowerHeaders['authorization']).toContain('SignedHeaders=');
+      const signedHeadersMatch = lowerHeaders['authorization'].match(
+        /SignedHeaders=([^,\s]+)/,
+      );
+      expect(signedHeadersMatch?.[1]?.split(';')).toContain(
+        'x-amz-decoded-content-length',
+      );
+    });
   });
 });

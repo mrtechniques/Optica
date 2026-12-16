@@ -36,6 +36,8 @@ import { DOCUMENT_UPLOAD_CLEANUP_JOB } from './cleanup/upload-cleanup.types';
 import { DocumentOperationsProcessor } from './document-operations.processor';
 import { ReconciliationEngineService } from './reconciliation/reconciliation-engine.service';
 import { ReconciliationProcessor } from './reconciliation/reconciliation.processor';
+import { MalwareScanProcessor } from './scanning/malware-scan.processor';
+import { MalwareScanService } from './scanning/malware-scan.service';
 import { DOCUMENT_STORAGE_RECONCILIATION_JOB } from './reconciliation/reconciliation.types';
 
 describe('DocumentOperationsProcessor (Phase 6.4.4.2.3.1 Single Router Worker)', () => {
@@ -84,6 +86,9 @@ describe('DocumentOperationsProcessor (Phase 6.4.4.2.3.1 Single Router Worker)',
 
     const uploadCleanupHandler = new UploadCleanupProcessor(orchestrator);
     const reconciliationHandler = new ReconciliationProcessor(engine);
+    const malwareScanHandler = new MalwareScanProcessor(
+      {} as unknown as MalwareScanService,
+    );
 
     const router = new DocumentOperationsProcessor(
       queueConfig,
@@ -91,6 +96,7 @@ describe('DocumentOperationsProcessor (Phase 6.4.4.2.3.1 Single Router Worker)',
       registryService,
       uploadCleanupHandler,
       reconciliationHandler,
+      malwareScanHandler,
     );
 
     return {

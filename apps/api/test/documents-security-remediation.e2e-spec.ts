@@ -265,6 +265,17 @@ describe('Module 19 Phase 6.4.3.1 Authorization, Tenant Isolation & Disclosure R
       regBody.context?.activeBranchId ??
       '';
 
+    await prisma.platformSettings.upsert({
+      where: { settingKey: 'default' },
+      create: {
+        settingKey: 'default',
+        featureFlags: { documentsAllowUnscannedRetrieval: true },
+      },
+      update: {
+        featureFlags: { documentsAllowUnscannedRetrieval: true },
+      },
+    });
+
     const b2 = await prisma.branch.create({
       data: {
         organizationId: orgId,
@@ -421,6 +432,12 @@ describe('Module 19 Phase 6.4.3.1 Authorization, Tenant Isolation & Disclosure R
   }, 60_000);
 
   afterAll(async () => {
+    await prisma.platformSettings
+      .updateMany({
+        where: { settingKey: 'default' },
+        data: { featureFlags: {} },
+      })
+      .catch(() => undefined);
     await app.close();
   });
 

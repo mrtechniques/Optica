@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Controller,
   Get,
   Param,
@@ -108,10 +109,18 @@ export class DocumentsUploadController {
     @Req() req: Request,
   ) {
     const rawContentLength = req.header('content-length');
-    const parsedContentLength =
-      rawContentLength !== undefined && /^\d+$/.test(rawContentLength.trim())
-        ? Number(rawContentLength.trim())
-        : undefined;
+    let parsedContentLength: number | undefined;
+    if (rawContentLength !== undefined) {
+      const trimmed = rawContentLength.trim();
+      if (!/^\d+$/.test(trimmed)) {
+        throw new BadRequestException('Invalid Content-Length header');
+      }
+      const num = Number(trimmed);
+      if (!Number.isSafeInteger(num) || num < 0) {
+        throw new BadRequestException('Invalid Content-Length header');
+      }
+      parsedContentLength = num;
+    }
 
     return this.documentUploadService.uploadToSession({
       organizationId: context.organizationId,

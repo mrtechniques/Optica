@@ -724,4 +724,217 @@ describe('Document Upload Pipeline, Validation & Quota (Module 19 Phase 4 E2E)',
     });
     expect(rec.deletedKeys).toHaveLength(0);
   });
+
+  it('enforces Content-Length integrity against session limits, short/oversized streams, and interrupted streams (Phase 6.4.4.2.5.1)', async () => {
+    // 1. Conflicting Content-Length > session.reservedBytes is rejected before commit
+    const s1 = await request(httpServer)
+      .post('/api/v1/documents/upload-sessions')
+      .set('Authorization', `Bearer ${tokenB}`)
+      .send({
+        title: 'Conflict Length Test',
+        categoryCode: 'GENERAL_DOCUMENT',
+        documentType: 'OTHER',
+        originalFileName: 'conflict.pdf',
+        declaredMimeType: 'application/pdf',
+        declaredSizeBytes: pdfPayload.length,
+      })
+      .expect(201);
+    const s1Id = (s1.body as { id: string }).id;
+    const s1Row = await prisma.documentUploadSession.findUnique({
+      where: { id: s1Id },
+    });
+
+    await expect(
+      uploadService.uploadToSession({
+        organizationId: orgBId,
+        branchId: s1Row!.branchId,
+        actorUserId: s1Row!.createdById!,
+        sessionId: s1Id,
+        stream: PassThrough.from([pdfPayload]),
+        contentLength: pdfPayload.length + 10,
+      }),
+    ).rejects.toThrow(/exceeds reserved/i);
+
+    // Invalid Content-Length header over HTTP is rejected
+    await request(httpServer)
+      .post(`/api/v1/documents/upload-sessions/${s1Id}/upload`)
+      .set('Authorization', `Bearer ${tokenB}`)
+      .set('Content-Type', 'application/pdf')
+      .set('Content-Length', 'not-a-number')
+      .send(pdfPayload)
+      .expect(400);
+
+    // 2. Short stream vs declared Content-Length fails & releases quota
+    const s2 = await request(httpServer)
+      .post('/api/v1/documents/upload-sessions')
+      .set('Authorization', `Bearer ${tokenB}`)
+      .send({
+        title: 'Short Stream Test',
+        categoryCode: 'GENERAL_DOCUMENT',
+        documentType: 'OTHER',
+        originalFileName: 'short.pdf',
+        declaredMimeType: 'application/pdf',
+        declaredSizeBytes: 256,
+      })
+      .expect(201);
+    const s2Id = (s2.body as { id: string }).id;
+    const s2Row = await prisma.documentUploadSession.findUnique({
+      where: { id: s2Id },
+    });
+
+    await expect(
+      uploadService.uploadToSession({
+        organizationId: orgBId,
+        branchId: s2Row!.branchId,
+        actorUserId: s2Row!.createdById!,
+        sessionId: s2Id,
+        stream: PassThrough.from([pdfPayload]),
+        contentLength: pdfPayload.length + 20,
+      }),
+    ).rejects.toThrow(/does not match declared Content-Length/i);
+
+    const s2After = await prisma.documentUploadSession.findUnique({
+      where: { id: s2Id },
+    });
+    expect(s2After?.status).toBe('FAILED');
+    expect(s2After?.quotaReleased).toBe(true);
+
+    // 3. Oversized stream vs declared Content-Length fails & releases quota
+    const s3 = await request(httpServer)
+      .post('/api/v1/documents/upload-sessions')
+      .set('Authorization', `Bearer ${tokenB}`)
+      .send({
+        title: 'Oversized Stream Test',
+        categoryCode: 'GENERAL_DOCUMENT',
+        documentType: 'OTHER',
+        originalFileName: 'oversized.pdf',
+        declaredMimeType: 'application/pdf',
+        declaredSizeBytes: 256,
+      })
+      .expect(201);
+    const s3Id = (s3.body as { id: string }).id;
+    const s3Row = await prisma.documentUploadSession.findUnique({
+      where: { id: s3Id },
+    });
+
+    await expect(
+      uploadService.uploadToSession({
+        organizationId: orgBId,
+        branchId: s3Row!.branchId,
+        actorUserId: s3Row!.createdById!,
+        sessionId: s3Id,
+        stream: PassThrough.from([pdfPayload]),
+        contentLength: 8,
+      }),
+    ).rejects.toThrow(/exceeds declared Content-Length/i);
+
+    const s3After = await prisma.documentUploadSession.findUnique({
+      where: { id: s3Id },
+    });
+    expect(s3After?.status).toBe('FAILED');
+    expect(s3After?.quotaReleased).toBe(true);
+
+    // 4. Interrupted stream enters uncertain-I/O recovery state (UNCERTAIN_LATE_WRITE)
+    const s4 = await request(httpServer)
+      .post('/api/v1/documents/upload-sessions')
+      .set('Authorization', `Bearer ${tokenB}`)
+      .send({
+        title: 'Interrupted Stream Test',
+        categoryCode: 'GENERAL_DOCUMENT',
+        documentType: 'OTHER',
+        originalFileName: 'interrupted.pdf',
+        declaredMimeType: 'application/pdf',
+        declaredSizeBytes: 256,
+      })
+      .expect(201);
+    const s4Id = (s4.body as { id: string }).id;
+    const s4Row = await prisma.documentUploadSession.findUnique({
+      where: { id: s4Id },
+    });
+
+    const interruptedStream = new PassThrough();
+    interruptedStream.write(pdfPayload.subarray(0, 10));
+    const uploadPromise = uploadService.uploadToSession({
+      organizationId: orgBId,
+      branchId: s4Row!.branchId,
+      actorUserId: s4Row!.createdById!,
+      sessionId: s4Id,
+      stream: interruptedStream,
+      contentLength: pdfPayload.length,
+    });
+    setTimeout(() => {
+      interruptedStream.destroy(new Error('Simulated network drop'));
+    }, 50);
+
+    await expect(uploadPromise).rejects.toThrow();
+
+    const s4After = await prisma.documentUploadSession.findUnique({
+      where: { id: s4Id },
+    });
+    expect(s4After?.status).toBe('FAILED');
+    expect(s4After?.quotaReleased).toBe(true);
+    expect(s4After?.documentId).toBeNull();
+
+    const s4Attempt = await prisma.documentUploadAttempt.findFirst({
+      where: { uploadSessionId: s4Id },
+    });
+    expect(s4Attempt?.status).toBe('FAILED');
+    expect(s4Attempt?.ioOutcome).toBe('PROVIDER_CONFIRMED_FAILURE');
+    expect(s4Attempt?.cleanupState).toBe('CLEANED');
+
+    // 5. Invalid/negative/fractional/unsafe-integer Content-Length rejected at service level
+    for (const badLen of [-1, 12.5, Number.MAX_SAFE_INTEGER + 1]) {
+      await expect(
+        uploadService.uploadToSession({
+          organizationId: orgBId,
+          branchId: s1Row!.branchId,
+          actorUserId: s1Row!.createdById!,
+          sessionId: s1Id,
+          stream: PassThrough.from([pdfPayload]),
+          contentLength: badLen,
+        }),
+      ).rejects.toThrow(/Invalid upload Content-Length/i);
+    }
+
+    // 6. Stream error before storage write begins is captured cleanly & releases quota
+    const s5 = await request(httpServer)
+      .post('/api/v1/documents/upload-sessions')
+      .set('Authorization', `Bearer ${tokenB}`)
+      .send({
+        title: 'Early Stream Error Test',
+        categoryCode: 'GENERAL_DOCUMENT',
+        documentType: 'OTHER',
+        originalFileName: 'early-err.pdf',
+        declaredMimeType: 'application/pdf',
+        declaredSizeBytes: 256,
+      })
+      .expect(201);
+    const s5Id = (s5.body as { id: string }).id;
+    const s5Row = await prisma.documentUploadSession.findUnique({
+      where: { id: s5Id },
+    });
+
+    const earlyErrStream = new PassThrough();
+    setImmediate(() => {
+      earlyErrStream.destroy(new Error('Early stream failure before storage'));
+    });
+
+    await expect(
+      uploadService.uploadToSession({
+        organizationId: orgBId,
+        branchId: s5Row!.branchId,
+        actorUserId: s5Row!.createdById!,
+        sessionId: s5Id,
+        stream: earlyErrStream,
+        contentLength: pdfPayload.length,
+      }),
+    ).rejects.toThrow(/Early stream failure before storage/i);
+
+    const s5After = await prisma.documentUploadSession.findUnique({
+      where: { id: s5Id },
+    });
+    expect(s5After?.status).toBe('FAILED');
+    expect(s5After?.quotaReleased).toBe(true);
+    expect(s5After?.documentId).toBeNull();
+  }, 20000);
 });

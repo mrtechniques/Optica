@@ -24,6 +24,9 @@ import { ReconciliationProcessor } from './reconciliation/reconciliation.process
 import { ReconciliationQuotaService } from './reconciliation/reconciliation-quota.service';
 import { ReconciliationReportService } from './reconciliation/reconciliation-report.service';
 import { ReconciliationScheduler } from './reconciliation/reconciliation.scheduler';
+import { ClamavScannerAdapter } from './scanning/clamav-scanner.adapter';
+import { MalwareScanProcessor } from './scanning/malware-scan.processor';
+import { MalwareScanService } from './scanning/malware-scan.service';
 import { DocumentVersionService } from './versioning/document-version.service';
 import { DocumentUploadService } from './upload/document-upload.service';
 import { DocumentsUploadController } from './upload/documents-upload.controller';
@@ -71,6 +74,9 @@ import { OoxmlValidationSemaphore } from './validation/ooxml-validation-semaphor
     QuotaCorrectionService,
     ReconciliationProcessor,
     ReconciliationScheduler,
+    ClamavScannerAdapter,
+    MalwareScanService,
+    MalwareScanProcessor,
     DocumentOperationsProcessor,
   ],
   exports: [
@@ -94,6 +100,8 @@ import { OoxmlValidationSemaphore } from './validation/ooxml-validation-semaphor
     ReconciliationReportService,
     ReconciliationEngineService,
     QuotaCorrectionService,
+    ClamavScannerAdapter,
+    MalwareScanService,
   ],
 })
 export class DocumentsModule {}

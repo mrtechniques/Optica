@@ -41,6 +41,29 @@ const envSchema = z.object({
     .max(300000)
     .default(30000),
   DOCUMENT_SCANNER_PROVIDER: z.enum(['disabled', 'clamav']).default('disabled'),
+  DOCUMENT_CLAMAV_HOST: z.string().trim().default('127.0.0.1'),
+  DOCUMENT_CLAMAV_PORT: z.coerce.number().int().min(1).max(65535).default(3310),
+  DOCUMENT_CLAMAV_CONNECT_TIMEOUT_MS: z.coerce
+    .number()
+    .int()
+    .min(500)
+    .max(30000)
+    .default(5000),
+  DOCUMENT_CLAMAV_SCAN_TIMEOUT_MS: z.coerce
+    .number()
+    .int()
+    .min(1000)
+    .max(300000)
+    .default(60000),
+  DOCUMENT_CLAMAV_MAX_STREAM_BYTES: z.coerce
+    .number()
+    .int()
+    .min(1024)
+    .max(524288000)
+    .default(104857600),
+  DOCUMENT_ALLOW_UNSCANNED_RETRIEVAL: z
+    .enum(['true', 'false'])
+    .default('false'),
   QUEUE_WORKER_MODE: z
     .enum(['integrated', 'worker', 'api_only', 'disabled'])
     .optional(),
@@ -144,6 +167,12 @@ export interface ValidatedEnv {
   DOCUMENT_S3_SERVER_SIDE_ENCRYPTION?: string;
   DOCUMENT_S3_REQUEST_TIMEOUT_MS: number;
   DOCUMENT_SCANNER_PROVIDER: 'disabled' | 'clamav';
+  DOCUMENT_CLAMAV_HOST: string;
+  DOCUMENT_CLAMAV_PORT: number;
+  DOCUMENT_CLAMAV_CONNECT_TIMEOUT_MS: number;
+  DOCUMENT_CLAMAV_SCAN_TIMEOUT_MS: number;
+  DOCUMENT_CLAMAV_MAX_STREAM_BYTES: number;
+  DOCUMENT_ALLOW_UNSCANNED_RETRIEVAL: boolean;
   QUEUE_WORKER_MODE: 'integrated' | 'worker' | 'api_only' | 'disabled';
   QUEUE_CONCURRENCY: number;
   QUEUE_JOB_TIMEOUT_MS: number;
@@ -309,6 +338,13 @@ export function validateEnv(config: Record<string, unknown>): ValidatedEnv {
       data.DOCUMENT_S3_SERVER_SIDE_ENCRYPTION || undefined,
     DOCUMENT_S3_REQUEST_TIMEOUT_MS: data.DOCUMENT_S3_REQUEST_TIMEOUT_MS,
     DOCUMENT_SCANNER_PROVIDER: data.DOCUMENT_SCANNER_PROVIDER,
+    DOCUMENT_CLAMAV_HOST: data.DOCUMENT_CLAMAV_HOST,
+    DOCUMENT_CLAMAV_PORT: data.DOCUMENT_CLAMAV_PORT,
+    DOCUMENT_CLAMAV_CONNECT_TIMEOUT_MS: data.DOCUMENT_CLAMAV_CONNECT_TIMEOUT_MS,
+    DOCUMENT_CLAMAV_SCAN_TIMEOUT_MS: data.DOCUMENT_CLAMAV_SCAN_TIMEOUT_MS,
+    DOCUMENT_CLAMAV_MAX_STREAM_BYTES: data.DOCUMENT_CLAMAV_MAX_STREAM_BYTES,
+    DOCUMENT_ALLOW_UNSCANNED_RETRIEVAL:
+      data.DOCUMENT_ALLOW_UNSCANNED_RETRIEVAL === 'true',
     QUEUE_WORKER_MODE: resolvedQueueMode,
     QUEUE_CONCURRENCY: data.QUEUE_CONCURRENCY,
     QUEUE_JOB_TIMEOUT_MS: data.QUEUE_JOB_TIMEOUT_MS,

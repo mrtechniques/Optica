@@ -4,7 +4,7 @@ import {
   NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import { Document } from '@prisma/client';
+import { Document, DocumentVersion } from '@prisma/client';
 import { OPTICA_PERMISSIONS } from '@optica/shared';
 import { PrismaService } from '../../../database/prisma.service';
 import { DocumentAuditService } from '../audit/document-audit.service';
@@ -238,6 +238,157 @@ export class DocumentAccessService {
     }
 
     return doc;
+  }
+
+  async isUnscannedRetrievalAllowed(): Promise<boolean> {
+    if (this.storageConfig.getScannerProvider() === 'clamav') {
+      return false;
+    }
+    if (this.storageConfig.isEnvUnscannedRetrievalAllowed()) {
+      return true;
+    }
+    const settings = await this.prisma.platformSettings.findUnique({
+      where: { settingKey: 'default' },
+      select: { featureFlags: true },
+    });
+    const flags = settings?.featureFlags as Record<string, unknown> | null;
+    return flags?.documentsAllowUnscannedRetrieval === true;
+  }
+
+  async assertVersionRetrievable(
+    doc: Pick<Document, 'id' | 'organizationId' | 'status' | 'integrityStatus'>,
+    version: Pick<
+      DocumentVersion,
+      | 'id'
+      | 'versionNumber'
+      | 'scanStatus'
+      | 'checksumSha256'
+      | 'scannedChecksumSha256'
+    >,
+    actor: {
+      actorType: 'STAFF' | 'PORTAL' | 'SYSTEM';
+      actorId?: string;
+      ipAddress?: string;
+      userAgent?: string;
+    },
+  ): Promise<void> {
+    if (doc.status === 'QUARANTINED' || version.scanStatus === 'INFECTED') {
+      await this.documentAudit.recordAccess({
+        organizationId: doc.organizationId,
+        documentId: doc.id,
+        versionNumber: version.versionNumber,
+        actorType: actor.actorType,
+        actorId: actor.actorId,
+        action: 'ACCESS_DENIED_QUARANTINED',
+        ipAddress: actor.ipAddress,
+        userAgent: actor.userAgent,
+      });
+      throw new ForbiddenException(
+        'Document version is infected or quarantined and cannot be retrieved',
+      );
+    }
+
+    if (doc.integrityStatus === 'MISMATCH') {
+      throw new ForbiddenException(
+        'Document failed SHA-256 integrity verification',
+      );
+    }
+
+    if (version.scanStatus === 'PENDING') {
+      await this.documentAudit.recordAccess({
+        organizationId: doc.organizationId,
+        documentId: doc.id,
+        versionNumber: version.versionNumber,
+        actorType: actor.actorType,
+        actorId: actor.actorId,
+        action: 'ACCESS_DENIED_PENDING_SCAN',
+        ipAddress: actor.ipAddress,
+        userAgent: actor.userAgent,
+      });
+      throw new ServiceUnavailableException(
+        'Document version is pending malware scan and cannot be retrieved yet',
+      );
+    }
+
+    if (version.scanStatus === 'FAILED') {
+      await this.documentAudit.recordAccess({
+        organizationId: doc.organizationId,
+        documentId: doc.id,
+        versionNumber: version.versionNumber,
+        actorType: actor.actorType,
+        actorId: actor.actorId,
+        action: 'ACCESS_DENIED_SCAN_FAILED',
+        ipAddress: actor.ipAddress,
+        userAgent: actor.userAgent,
+      });
+      throw new ServiceUnavailableException(
+        'Document version malware scan failed and cannot be retrieved',
+      );
+    }
+
+    if (version.scanStatus === 'SCAN_NOT_CONFIGURED') {
+      const allowed = await this.isUnscannedRetrievalAllowed();
+      if (!allowed) {
+        await this.documentAudit.recordAccess({
+          organizationId: doc.organizationId,
+          documentId: doc.id,
+          versionNumber: version.versionNumber,
+          actorType: actor.actorType,
+          actorId: actor.actorId,
+          action: 'ACCESS_DENIED_UNSCANNED',
+          reason:
+            'Unscanned retrieval is disabled by platform policy (SCAN_NOT_CONFIGURED)',
+          ipAddress: actor.ipAddress,
+          userAgent: actor.userAgent,
+        });
+        throw new ServiceUnavailableException(
+          'Document version has not been scanned and unscanned retrieval is disabled by platform policy',
+        );
+      }
+
+      await this.documentAudit.recordAccess({
+        organizationId: doc.organizationId,
+        documentId: doc.id,
+        versionNumber: version.versionNumber,
+        actorType: actor.actorType,
+        actorId: actor.actorId,
+        action: 'UNSCANNED_RETRIEVAL_ALLOWED_BY_POLICY',
+        reason:
+          'Explicit platform policy permitted SCAN_NOT_CONFIGURED retrieval',
+        ipAddress: actor.ipAddress,
+        userAgent: actor.userAgent,
+      });
+      return;
+    }
+
+    if (version.scanStatus === 'CLEAN') {
+      if (
+        !version.scannedChecksumSha256 ||
+        version.scannedChecksumSha256.toLowerCase() !==
+          version.checksumSha256.toLowerCase()
+      ) {
+        await this.documentAudit.recordAccess({
+          organizationId: doc.organizationId,
+          documentId: doc.id,
+          versionNumber: version.versionNumber,
+          actorType: actor.actorType,
+          actorId: actor.actorId,
+          action: 'ACCESS_DENIED_SCAN_CHECKSUM_MISMATCH',
+          reason:
+            'Version scan checksum does not match immutable version checksum',
+          ipAddress: actor.ipAddress,
+          userAgent: actor.userAgent,
+        });
+        throw new ServiceUnavailableException(
+          'Document version scan evidence does not match version checksum',
+        );
+      }
+      return;
+    }
+
+    throw new ServiceUnavailableException(
+      'Document version scan status is not acceptable for retrieval',
+    );
   }
 
   sanitizeDocumentMetadata(doc: Document) {

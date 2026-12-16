@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { Test } from '@nestjs/testing';
 import { createHash, randomUUID } from 'node:crypto';
+import { PassThrough } from 'node:stream';
 import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { PrismaService } from '../src/database/prisma.service';
@@ -425,5 +426,38 @@ describe('Durable Version Upload Reservations & Concurrency (Module 19 Phase 6.4
       .set('Authorization', `Bearer ${tenantToken}`)
       .send({ organizationId: orgId });
     expect([401, 403]).toContain(denied.status);
+  });
+
+  it('rejects version upload when Content-Length conflicts with declaredSizeBytes without leaking quota (Phase 6.4.4.2.5.2)', async () => {
+    const payload = Buffer.from('%PDF-1.4\nversion-conflict-test\n%%EOF');
+    const doc = await prisma.document.findUnique({ where: { id: docId } });
+    const ctx = {
+      organizationId: orgId,
+      branchId: doc!.branchId,
+      userId: doc!.uploadedById!,
+      permissions: ['documents.upload'],
+    };
+
+    await expect(
+      versionService.uploadNewVersion(ctx, docId, {
+        originalFileName: 'conflict-v.pdf',
+        declaredMimeType: 'application/pdf',
+        declaredSizeBytes: payload.length,
+        contentLength: payload.length + 10,
+        stream: PassThrough.from([payload]),
+      }),
+    ).rejects.toThrow(/conflicts with declared version size/i);
+
+    await expect(
+      versionService.uploadNewVersion(ctx, docId, {
+        originalFileName: 'negative-v.pdf',
+        declaredMimeType: 'application/pdf',
+        declaredSizeBytes: payload.length,
+        contentLength: -1,
+        stream: PassThrough.from([payload]),
+      }),
+    ).rejects.toThrow(/conflicts with declared version size/i);
+
+    await expectZeroDrift(orgId);
   });
 });

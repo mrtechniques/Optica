@@ -17,9 +17,15 @@ import {
   DOCUMENT_STORAGE_RECONCILIATION_JOB,
   ReconciliationRunOptions,
 } from './reconciliation/reconciliation.types';
+import { MalwareScanProcessor } from './scanning/malware-scan.processor';
+import {
+  DOCUMENT_MALWARE_SCAN_JOB,
+  MalwareScanJobPayload,
+  MalwareScanJobResult,
+} from './scanning/malware-scan.types';
 
 export type DocumentOperationsJobPayload =
-  UploadCleanupJobPayload | ReconciliationRunOptions;
+  UploadCleanupJobPayload | ReconciliationRunOptions | MalwareScanJobPayload;
 
 /**
  * Single router worker for QUEUE_NAMES.DOCUMENT_OPERATIONS.
@@ -37,6 +43,7 @@ export class DocumentOperationsProcessor extends BaseQueueProcessor<
     registryService: QueueRegistryService,
     private readonly uploadCleanupHandler: UploadCleanupProcessor,
     private readonly reconciliationHandler: ReconciliationProcessor,
+    private readonly malwareScanHandler: MalwareScanProcessor,
   ) {
     super(
       QUEUE_NAMES.DOCUMENT_OPERATIONS,
@@ -59,6 +66,11 @@ export class DocumentOperationsProcessor extends BaseQueueProcessor<
       case DOCUMENT_STORAGE_RECONCILIATION_JOB:
         return this.reconciliationHandler.handleJob(
           job as Job<ReconciliationRunOptions, unknown>,
+          signal,
+        );
+      case DOCUMENT_MALWARE_SCAN_JOB:
+        return this.malwareScanHandler.handleJob(
+          job as Job<MalwareScanJobPayload, MalwareScanJobResult>,
           signal,
         );
       default:

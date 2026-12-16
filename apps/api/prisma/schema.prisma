@@ -6182,9 +6182,18 @@ model DocumentVersion {
   mimeType         String   @map("mime_type") @db.VarChar(160)
   fileSizeBytes    BigInt   @map("file_size_bytes")
   checksumSha256   String   @map("checksum_sha256") @db.VarChar(64)
-  uploadedById     String?  @map("uploaded_by_id") @db.Uuid
-  changeReason     String?  @map("change_reason") @db.VarChar(500)
-  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  uploadedById          String?            @map("uploaded_by_id") @db.Uuid
+  changeReason          String?            @map("change_reason") @db.VarChar(500)
+  scanStatus            DocumentScanStatus @default(SCAN_NOT_CONFIGURED) @map("scan_status")
+  scannerProvider       String?            @map("scanner_provider") @db.VarChar(40)
+  scannerEngineVersion  String?            @map("scanner_engine_version") @db.VarChar(120)
+  scannedAt             DateTime?          @map("scanned_at") @db.Timestamptz(6)
+  scannedChecksumSha256 String?            @map("scanned_checksum_sha256") @db.VarChar(64)
+  scanResultMessage     String?            @map("scan_result_message") @db.VarChar(500)
+  scanAttemptCount      Int                @default(0) @map("scan_attempt_count")
+  lastScanError         String?            @map("last_scan_error") @db.VarChar(500)
+  scanJobId             String?            @map("scan_job_id") @db.VarChar(120)
+  createdAt             DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
 
   document   Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
   uploadedBy User?    @relation("DocumentVersionUploadedBy", fields: [uploadedById], references: [id], onDelete: SetNull)
@@ -6192,6 +6201,7 @@ model DocumentVersion {
 
   @@unique([documentId, versionNumber])
   @@index([documentId, createdAt])
+  @@index([scanStatus, createdAt])
   @@map("document_versions")
 }
 

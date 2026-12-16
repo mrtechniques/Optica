@@ -104,4 +104,58 @@ export class StorageConfigService {
       this.configService.get<string>('DOCUMENT_SCANNER_PROVIDER') ?? 'disabled';
     return raw === 'clamav' ? 'clamav' : 'disabled';
   }
+
+  isEnvUnscannedRetrievalAllowed(): boolean {
+    const raw = this.configService.get<boolean | string>(
+      'DOCUMENT_ALLOW_UNSCANNED_RETRIEVAL',
+    );
+    return raw === true || raw === 'true';
+  }
+
+  getClamavConfig(): {
+    host: string;
+    port: number;
+    connectTimeoutMs: number;
+    scanTimeoutMs: number;
+    maxStreamBytes: number;
+  } {
+    const host =
+      this.configService.get<string>('DOCUMENT_CLAMAV_HOST')?.trim() ||
+      '127.0.0.1';
+    const portRaw = this.configService.get<number | string>(
+      'DOCUMENT_CLAMAV_PORT',
+    );
+    const port = portRaw !== undefined ? Number(portRaw) : 3310;
+    const connectRaw = this.configService.get<number | string>(
+      'DOCUMENT_CLAMAV_CONNECT_TIMEOUT_MS',
+    );
+    const connectTimeoutMs =
+      connectRaw !== undefined ? Number(connectRaw) : 5_000;
+    const scanRaw = this.configService.get<number | string>(
+      'DOCUMENT_CLAMAV_SCAN_TIMEOUT_MS',
+    );
+    const scanTimeoutMs = scanRaw !== undefined ? Number(scanRaw) : 60_000;
+    const maxBytesRaw = this.configService.get<number | string>(
+      'DOCUMENT_CLAMAV_MAX_STREAM_BYTES',
+    );
+    const maxStreamBytes =
+      maxBytesRaw !== undefined ? Number(maxBytesRaw) : 104_857_600;
+
+    return {
+      host,
+      port: Number.isInteger(port) && port >= 1 && port <= 65535 ? port : 3310,
+      connectTimeoutMs:
+        Number.isInteger(connectTimeoutMs) && connectTimeoutMs >= 500
+          ? connectTimeoutMs
+          : 5_000,
+      scanTimeoutMs:
+        Number.isInteger(scanTimeoutMs) && scanTimeoutMs >= 1000
+          ? scanTimeoutMs
+          : 60_000,
+      maxStreamBytes:
+        Number.isInteger(maxStreamBytes) && maxStreamBytes >= 1024
+          ? maxStreamBytes
+          : 104_857_600,
+    };
+  }
 }
