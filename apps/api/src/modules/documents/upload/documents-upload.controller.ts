@@ -107,12 +107,19 @@ export class DocumentsUploadController {
     @Param('id', ParseUUIDPipe) id: string,
     @Req() req: Request,
   ) {
+    const rawContentLength = req.header('content-length');
+    const parsedContentLength =
+      rawContentLength !== undefined && /^\d+$/.test(rawContentLength.trim())
+        ? Number(rawContentLength.trim())
+        : undefined;
+
     return this.documentUploadService.uploadToSession({
       organizationId: context.organizationId,
       branchId: context.activeBranchId ?? null,
       actorUserId: user.userId,
       sessionId: id,
       stream: req,
+      contentLength: parsedContentLength,
       requestId: req.header(CONTEXT_HEADERS.REQUEST_ID) ?? undefined,
       ipAddress: req.ip,
     });

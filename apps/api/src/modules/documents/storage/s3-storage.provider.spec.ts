@@ -7,18 +7,26 @@ import {
   PutObjectCommand,
   S3Client,
 } from '@aws-sdk/client-s3';
+import { ConfigService } from '@nestjs/config';
 import { createHash, randomUUID } from 'node:crypto';
-import { Readable } from 'node:stream';
-import { S3StorageProvider } from './providers/s3-storage.provider';
+import { PassThrough, Readable } from 'node:stream';
+import {
+  DEFAULT_S3_REQUEST_TIMEOUT_MS,
+  S3StorageProvider,
+} from './providers/s3-storage.provider';
+import { StorageConfigService } from './storage-config.service';
 import {
   StorageAccessDeniedError,
   StorageChecksumMismatchError,
   StorageConfigurationError,
   StorageCrossTenantForbiddenError,
+  StorageError,
   StorageObjectAlreadyExistsError,
   StorageObjectNotFoundError,
+  StorageProviderUnavailableError,
   StorageTimeoutError,
 } from './storage-errors';
+import { classifyStorageIoOutcome } from './storage-io-outcome.util';
 import { StorageKeyService } from './storage-key.service';
 
 describe('S3StorageProvider (Module 19 Phase 3)', () => {
@@ -314,5 +322,411 @@ describe('S3StorageProvider (Module 19 Phase 3)', () => {
         true,
       );
     }
+  });
+
+  describe('Phase 6.4.4.2.5 OCI Readiness Hardening', () => {
+    it('supports known-length buffer uploads with ContentLength and IfNoneMatch', async () => {
+      const payload = Buffer.from('KNOWN-LEN-BUFFER');
+      const expectedSha = createHash('sha256').update(payload).digest('hex');
+      const key = keyService.generateObjectKey({
+        organizationId: orgA,
+        extension: 'pdf',
+      });
+
+      let capturedCmd: PutObjectCommand | undefined;
+      const { provider } = makeProvider((cmd) => {
+        if (cmd instanceof PutObjectCommand) {
+          capturedCmd = cmd;
+          return Promise.resolve({ ETag: '"buf-etag"' });
+        }
+        return Promise.resolve({});
+      });
+
+      const res = await provider.putObject({
+        key,
+        body: payload,
+        contentType: 'application/pdf',
+        contentLength: payload.length,
+        expectedSha256: expectedSha,
+        overwrite: false,
+      });
+
+      expect(res.sizeBytes).toBe(payload.length);
+      expect(res.checksumSha256).toBe(expectedSha);
+      expect(res.integrityStatus).toBe('VERIFIED');
+      expect(capturedCmd?.input.ContentLength).toBe(payload.length);
+      expect(capturedCmd?.input.IfNoneMatch).toBe('*');
+    });
+
+    it('streams known-length uploads without buffering and preserves SHA-256 and ContentLength', async () => {
+      const chunk1 = Buffer.from('OCI-STREAM-PART-1-');
+      const chunk2 = Buffer.from('OCI-STREAM-PART-2');
+      const fullPayload = Buffer.concat([chunk1, chunk2]);
+      const expectedSha = createHash('sha256')
+        .update(fullPayload)
+        .digest('hex');
+      const key = keyService.generateObjectKey({
+        organizationId: orgA,
+        extension: 'pdf',
+      });
+
+      let capturedCmd: PutObjectCommand | undefined;
+      const { provider } = makeProvider(async (cmd) => {
+        if (cmd instanceof PutObjectCommand) {
+          capturedCmd = cmd;
+          expect(Buffer.isBuffer(cmd.input.Body)).toBe(false);
+          const stream = cmd.input.Body as Readable;
+          for await (const chunk of stream) {
+            expect(Buffer.isBuffer(chunk) || typeof chunk === 'string').toBe(
+              true,
+            );
+          }
+          return { ETag: '"stream-etag"' };
+        }
+        return {};
+      });
+
+      const res = await provider.putObject({
+        key,
+        body: Readable.from([chunk1, chunk2]),
+        contentType: 'application/pdf',
+        contentLength: fullPayload.length,
+        expectedSha256: expectedSha,
+        overwrite: false,
+      });
+
+      expect(capturedCmd?.input.ContentLength).toBe(fullPayload.length);
+      expect(capturedCmd?.input.IfNoneMatch).toBe('*');
+      expect(res.sizeBytes).toBe(fullPayload.length);
+      expect(res.checksumSha256).toBe(expectedSha);
+      expect(res.integrityStatus).toBe('VERIFIED');
+    });
+
+    it('attaches x-amz-decoded-content-length middleware for aws-chunked requests', async () => {
+      let registeredMiddleware:
+        | ((
+            next: (args: unknown) => Promise<unknown>,
+          ) => (args: unknown) => Promise<unknown>)
+        | undefined;
+      const mockClient = {
+        send: jest.fn(),
+        middlewareStack: {
+          add: jest.fn((fn: typeof registeredMiddleware) => {
+            registeredMiddleware = fn;
+          }),
+        },
+      } as unknown as S3Client;
+
+      new S3StorageProvider(
+        {
+          region: 'ap-hyderabad-1',
+          bucket: 'optica-docs',
+          accessKeyId: 'AKIA_TEST',
+          secretAccessKey: 'SECRET_TEST',
+          forcePathStyle: true,
+        },
+        keyService,
+        mockClient,
+      );
+
+      expect(registeredMiddleware).toBeDefined();
+      const nextMock = jest.fn((args: unknown) => Promise.resolve(args));
+      const handler = registeredMiddleware!(nextMock);
+      const args = {
+        input: { ContentLength: 4096 },
+        request: {
+          headers: {
+            'content-encoding': 'aws-chunked',
+          } as Record<string, string>,
+        },
+      };
+      await handler(args);
+      expect(args.request.headers['x-amz-decoded-content-length']).toBe('4096');
+    });
+
+    it('rejects missing or invalid contentLength on S3 uploads', async () => {
+      const key = keyService.generateObjectKey({
+        organizationId: orgA,
+        extension: 'pdf',
+      });
+      const { provider, mockClient } = makeProvider(() =>
+        Promise.resolve({ ETag: '"unused"' }),
+      );
+
+      // Missing contentLength on stream
+      await expect(
+        provider.putObject({
+          key,
+          body: Readable.from([Buffer.from('abc')]),
+          contentType: 'application/pdf',
+        }),
+      ).rejects.toBeInstanceOf(StorageConfigurationError);
+
+      // Negative contentLength
+      await expect(
+        provider.putObject({
+          key,
+          body: Readable.from([Buffer.from('abc')]),
+          contentType: 'application/pdf',
+          contentLength: -1,
+        }),
+      ).rejects.toBeInstanceOf(StorageConfigurationError);
+
+      // NaN / non-integer contentLength
+      await expect(
+        provider.putObject({
+          key,
+          body: Readable.from([Buffer.from('abc')]),
+          contentType: 'application/pdf',
+          contentLength: 12.5,
+        }),
+      ).rejects.toBeInstanceOf(StorageConfigurationError);
+
+      // Buffer length mismatch
+      await expect(
+        provider.putObject({
+          key,
+          body: Buffer.from('abc'),
+          contentType: 'application/pdf',
+          contentLength: 99,
+        }),
+      ).rejects.toBeInstanceOf(StorageConfigurationError);
+
+      expect((mockClient.send as jest.Mock).mock.calls.length).toBe(0);
+    });
+
+    it('propagates stream failure before upload completes and classifies outcome safely', async () => {
+      const key = keyService.generateObjectKey({
+        organizationId: orgA,
+        extension: 'pdf',
+      });
+
+      const { provider } = makeProvider(async (cmd) => {
+        if (cmd instanceof PutObjectCommand) {
+          const stream = cmd.input.Body as Readable;
+          for await (const chunk of stream) {
+            expect(chunk).toBeDefined();
+          }
+        }
+        return {};
+      });
+
+      const failingStream = new PassThrough();
+      setImmediate(() => {
+        failingStream.destroy(new Error('Premature client stream reset'));
+      });
+
+      let caught: unknown;
+      try {
+        await provider.putObject({
+          key,
+          body: failingStream,
+          contentType: 'application/pdf',
+          contentLength: 128,
+        });
+      } catch (err) {
+        caught = err;
+      }
+
+      expect(caught).toBeInstanceOf(StorageError);
+      expect(classifyStorageIoOutcome(caught)).toBe('UNKNOWN_OUTCOME');
+    });
+
+    it('classifies timeout after upload begins as CLIENT_TIMEOUT', async () => {
+      const key = keyService.generateObjectKey({
+        organizationId: orgA,
+        extension: 'pdf',
+      });
+      const { provider } = makeProvider(() =>
+        Promise.reject(
+          Object.assign(new Error('Request timed out'), {
+            name: 'TimeoutError',
+            code: 'ETIMEDOUT',
+          }),
+        ),
+      );
+
+      let caught: unknown;
+      try {
+        await provider.putObject({
+          key,
+          body: Buffer.from('TIMEOUT-PAYLOAD'),
+          contentType: 'application/pdf',
+        });
+      } catch (err) {
+        caught = err;
+      }
+
+      expect(caught).toBeInstanceOf(StorageTimeoutError);
+      expect(classifyStorageIoOutcome(caught)).toBe('CLIENT_TIMEOUT');
+    });
+
+    it('distinguishes provider-confirmed success, provider-confirmed failure, and uncertain I/O outcomes', async () => {
+      const key = keyService.generateObjectKey({
+        organizationId: orgA,
+        extension: 'pdf',
+      });
+      const payload = Buffer.from('OUTCOME-TEST');
+
+      // Provider-confirmed success
+      const { provider: okProvider } = makeProvider(() =>
+        Promise.resolve({ ETag: '"ok-etag"' }),
+      );
+      const okRes = await okProvider.putObject({
+        key,
+        body: payload,
+        contentType: 'application/pdf',
+        expectedSha256: createHash('sha256').update(payload).digest('hex'),
+      });
+      expect(okRes.integrityStatus).toBe('VERIFIED');
+
+      // Provider-confirmed failure (AccessDenied 403 / PreconditionFailed 412)
+      const { provider: deniedProvider } = makeProvider(() =>
+        Promise.reject(
+          Object.assign(new Error('AccessDenied'), {
+            name: 'AccessDenied',
+            $metadata: { httpStatusCode: 403 },
+          }),
+        ),
+      );
+      let deniedErr: unknown;
+      try {
+        await deniedProvider.putObject({
+          key,
+          body: payload,
+          contentType: 'application/pdf',
+        });
+      } catch (err) {
+        deniedErr = err;
+      }
+      expect(deniedErr).toBeInstanceOf(StorageAccessDeniedError);
+      expect(classifyStorageIoOutcome(deniedErr)).toBe(
+        'PROVIDER_CONFIRMED_FAILURE',
+      );
+
+      // Uncertain I/O: CONNECTION_LOST (ECONNRESET)
+      const { provider: resetProvider } = makeProvider(() =>
+        Promise.reject(
+          Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' }),
+        ),
+      );
+      let resetErr: unknown;
+      try {
+        await resetProvider.putObject({
+          key,
+          body: payload,
+          contentType: 'application/pdf',
+        });
+      } catch (err) {
+        resetErr = err;
+      }
+      expect(resetErr).toBeInstanceOf(StorageProviderUnavailableError);
+      expect(classifyStorageIoOutcome(resetErr)).toBe('CONNECTION_LOST');
+
+      // Uncertain I/O: UNKNOWN_OUTCOME (500 InternalError)
+      const { provider: unknownProvider } = makeProvider(() =>
+        Promise.reject(
+          Object.assign(new Error('InternalError'), {
+            name: 'InternalError',
+            $metadata: { httpStatusCode: 500 },
+          }),
+        ),
+      );
+      let unknownErr: unknown;
+      try {
+        await unknownProvider.putObject({
+          key,
+          body: payload,
+          contentType: 'application/pdf',
+        });
+      } catch (err) {
+        unknownErr = err;
+      }
+      expect(unknownErr).toBeInstanceOf(StorageError);
+      expect(classifyStorageIoOutcome(unknownErr)).toBe('UNKNOWN_OUTCOME');
+    });
+
+    it('wires DOCUMENT_S3_REQUEST_TIMEOUT_MS with validation and safe default', () => {
+      const baseEnv: Record<string, string | undefined> = {
+        DOCUMENT_S3_REGION: 'ap-hyderabad-1',
+        DOCUMENT_S3_BUCKET: 'optica-bucket',
+        DOCUMENT_S3_ACCESS_KEY_ID: 'AKIA_KEY',
+        DOCUMENT_S3_SECRET_ACCESS_KEY: 'SECRET_KEY',
+        DOCUMENT_S3_FORCE_PATH_STYLE: 'true',
+      };
+
+      const defaultCfg = new StorageConfigService({
+        get: (k: string) => baseEnv[k],
+      } as unknown as ConfigService);
+      expect(defaultCfg.getS3Config().requestTimeoutMs).toBe(
+        DEFAULT_S3_REQUEST_TIMEOUT_MS,
+      );
+
+      const customCfg = new StorageConfigService({
+        get: (k: string) =>
+          k === 'DOCUMENT_S3_REQUEST_TIMEOUT_MS' ? '45000' : baseEnv[k],
+      } as unknown as ConfigService);
+      expect(customCfg.getS3Config().requestTimeoutMs).toBe(45000);
+
+      const invalidLowCfg = new StorageConfigService({
+        get: (k: string) =>
+          k === 'DOCUMENT_S3_REQUEST_TIMEOUT_MS' ? '100' : baseEnv[k],
+      } as unknown as ConfigService);
+      expect(() => invalidLowCfg.getS3Config()).toThrow(
+        StorageConfigurationError,
+      );
+
+      const invalidNanCfg = new StorageConfigService({
+        get: (k: string) =>
+          k === 'DOCUMENT_S3_REQUEST_TIMEOUT_MS' ? 'not-a-number' : baseEnv[k],
+      } as unknown as ConfigService);
+      expect(() => invalidNanCfg.getS3Config()).toThrow(
+        StorageConfigurationError,
+      );
+
+      const s3Default = new S3StorageProvider(
+        defaultCfg.getS3Config(),
+        keyService,
+      );
+      expect(s3Default.requestTimeoutMs).toBe(DEFAULT_S3_REQUEST_TIMEOUT_MS);
+
+      expect(
+        () =>
+          new S3StorageProvider(
+            { ...defaultCfg.getS3Config(), requestTimeoutMs: 50 },
+            keyService,
+          ),
+      ).toThrow(StorageConfigurationError);
+    });
+
+    it('preserves overwrite:false conditional write protection (IfNoneMatch: *)', async () => {
+      const key = keyService.generateObjectKey({
+        organizationId: orgA,
+        extension: 'pdf',
+      });
+      let seenIfNoneMatch: string | undefined;
+      const { provider } = makeProvider((cmd) => {
+        if (cmd instanceof PutObjectCommand) {
+          seenIfNoneMatch = cmd.input.IfNoneMatch;
+          return Promise.reject(
+            Object.assign(new Error('PreconditionFailed'), {
+              name: 'PreconditionFailed',
+              $metadata: { httpStatusCode: 412 },
+            }),
+          );
+        }
+        return Promise.resolve({});
+      });
+
+      await expect(
+        provider.putObject({
+          key,
+          body: Buffer.from('NO-OVERWRITE'),
+          contentType: 'application/pdf',
+          overwrite: false,
+        }),
+      ).rejects.toBeInstanceOf(StorageObjectAlreadyExistsError);
+      expect(seenIfNoneMatch).toBe('*');
+    });
   });
 });

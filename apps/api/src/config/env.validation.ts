@@ -34,6 +34,12 @@ const envSchema = z.object({
   DOCUMENT_S3_SECRET_ACCESS_KEY: z.string().trim().optional(),
   DOCUMENT_S3_FORCE_PATH_STYLE: z.enum(['true', 'false']).default('false'),
   DOCUMENT_S3_SERVER_SIDE_ENCRYPTION: z.string().trim().optional(),
+  DOCUMENT_S3_REQUEST_TIMEOUT_MS: z.coerce
+    .number()
+    .int()
+    .min(1000)
+    .max(300000)
+    .default(30000),
   DOCUMENT_SCANNER_PROVIDER: z.enum(['disabled', 'clamav']).default('disabled'),
   QUEUE_WORKER_MODE: z
     .enum(['integrated', 'worker', 'api_only', 'disabled'])
@@ -136,6 +142,7 @@ export interface ValidatedEnv {
   DOCUMENT_S3_SECRET_ACCESS_KEY?: string;
   DOCUMENT_S3_FORCE_PATH_STYLE: boolean;
   DOCUMENT_S3_SERVER_SIDE_ENCRYPTION?: string;
+  DOCUMENT_S3_REQUEST_TIMEOUT_MS: number;
   DOCUMENT_SCANNER_PROVIDER: 'disabled' | 'clamav';
   QUEUE_WORKER_MODE: 'integrated' | 'worker' | 'api_only' | 'disabled';
   QUEUE_CONCURRENCY: number;
@@ -300,6 +307,7 @@ export function validateEnv(config: Record<string, unknown>): ValidatedEnv {
     DOCUMENT_S3_FORCE_PATH_STYLE: data.DOCUMENT_S3_FORCE_PATH_STYLE === 'true',
     DOCUMENT_S3_SERVER_SIDE_ENCRYPTION:
       data.DOCUMENT_S3_SERVER_SIDE_ENCRYPTION || undefined,
+    DOCUMENT_S3_REQUEST_TIMEOUT_MS: data.DOCUMENT_S3_REQUEST_TIMEOUT_MS,
     DOCUMENT_SCANNER_PROVIDER: data.DOCUMENT_SCANNER_PROVIDER,
     QUEUE_WORKER_MODE: resolvedQueueMode,
     QUEUE_CONCURRENCY: data.QUEUE_CONCURRENCY,

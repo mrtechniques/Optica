@@ -178,6 +178,7 @@ export class DocumentVersionService {
         key: newStorageKey,
         body: params.stream.pipe(guardTransform),
         contentType: precheck.normalizedMimeType,
+        contentLength: params.declaredSizeBytes,
         expectedSha256: params.expectedSha256?.trim().toLowerCase(),
         overwrite: false,
       });

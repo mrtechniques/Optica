@@ -71,6 +71,7 @@ export class DocumentUploadService {
     actorUserId: string;
     sessionId: string;
     stream: Readable;
+    contentLength?: number;
     requestId?: string;
     ipAddress?: string;
     leaseRenewalIntervalMs?: number;
@@ -316,10 +317,13 @@ export class DocumentUploadService {
 
     let storagePutSucceeded = false;
     try {
+      const knownContentLength =
+        params.contentLength ?? Number(session.reservedBytes);
       putResult = await this.storageService.putObject({
         key: attemptStorageKey,
         body: inspectedStream,
         contentType: session.expectedMimeType,
+        contentLength: knownContentLength,
         expectedSha256: session.expectedSha256 ?? undefined,
         overwrite: false,
       });
