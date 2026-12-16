@@ -1,0 +1,45 @@
+# Isolated local acceptance infrastructure for OPTICA Module 19 (Phase 6.4.4.2.1)
+# Usage: docker compose -f docker-compose.infra-test.yml up -d
+# Never use production credentials or expose ports outside 127.0.0.1.
+
+services:
+  redis-test:
+    image: redis:7-alpine
+    container_name: optica-m19-redis-test
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --requirepass
+      - ${M19_TEST_REDIS_PASSWORD:-optica_m19_test_redis_pass}
+    ports:
+      - "127.0.0.1:${M19_TEST_REDIS_PORT:-6380}:6379"
+    volumes:
+      - optica_m19_redis_test_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$${M19_TEST_REDIS_PASSWORD:-optica_m19_test_redis_pass}\" ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  minio-test:
+    image: minio/minio:RELEASE.2025-02-28T09-55-16Z
+    container_name: optica-m19-minio-test
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${M19_TEST_MINIO_ROOT_USER:-optica_m19_test_user}
+      MINIO_ROOT_PASSWORD: ${M19_TEST_MINIO_ROOT_PASSWORD:-optica_m19_test_minio_pass}
+    ports:
+      - "127.0.0.1:${M19_TEST_MINIO_PORT:-9000}:9000"
+      - "127.0.0.1:${M19_TEST_MINIO_CONSOLE_PORT:-9001}:9001"
+    volumes:
+      - optica_m19_minio_test_data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  optica_m19_redis_test_data:
+  optica_m19_minio_test_data:

@@ -4,7 +4,6 @@ import { Job } from 'bullmq';
 import { validateEnv } from '../../../config/env.validation';
 import { PrismaService } from '../../../database/prisma.service';
 import { QueueConfigService } from '../../../infrastructure/queue/queue.config';
-import { QueueConnectionService } from '../../../infrastructure/queue/queue.connection';
 import { QUEUE_NAMES } from '../../../infrastructure/queue/queue.constants';
 import { PermanentJobError } from '../../../infrastructure/queue/queue.errors';
 import { QueueRegistryService } from '../../../infrastructure/queue/queue-registry.service';
@@ -140,32 +139,16 @@ describe('Upload Cleanup & Recovery Unit Tests (Phase 6.2)', () => {
   });
 
   it('processor rejects invalid job names, invalid payloads, and disabled flags with PermanentJobError', async () => {
-    const queueConfig = new QueueConfigService(
-      new ConfigService({ QUEUE_WORKER_MODE: 'disabled' }),
-    );
-    const conn = {} as QueueConnectionService;
-    const reg = {} as QueueRegistryService;
     const orchestrator = {
       isCleanupEnabled: jest.fn(() => true),
       executeCleanupBatch: jest.fn().mockResolvedValue({ dryRun: false }),
     } as unknown as UploadCleanupOrchestratorService;
 
-    const processor = new (class extends UploadCleanupProcessor {
-      runTest(
-        job: Job<
-          import('./upload-cleanup.types').UploadCleanupJobPayload,
-          import('./upload-cleanup.types').UploadCleanupBatchSummary
-        >,
-        signal: AbortSignal,
-      ) {
-        return this.processJob(job, signal);
-      }
-    })(queueConfig, conn, reg, orchestrator);
-
+    const processor = new UploadCleanupProcessor(orchestrator);
     const ac = new AbortController();
 
     await expect(
-      processor.runTest(
+      processor.handleJob(
         { id: '1', name: 'wrong-job', data: {} } as unknown as Job<
           import('./upload-cleanup.types').UploadCleanupJobPayload,
           import('./upload-cleanup.types').UploadCleanupBatchSummary
@@ -175,7 +158,7 @@ describe('Upload Cleanup & Recovery Unit Tests (Phase 6.2)', () => {
     ).rejects.toBeInstanceOf(PermanentJobError);
 
     await expect(
-      processor.runTest(
+      processor.handleJob(
         {
           id: '2',
           name: DOCUMENT_UPLOAD_CLEANUP_JOB,
@@ -190,7 +173,7 @@ describe('Upload Cleanup & Recovery Unit Tests (Phase 6.2)', () => {
 
     (orchestrator.isCleanupEnabled as jest.Mock).mockReturnValueOnce(false);
     await expect(
-      processor.runTest(
+      processor.handleJob(
         {
           id: '3',
           name: DOCUMENT_UPLOAD_CLEANUP_JOB,
@@ -204,7 +187,7 @@ describe('Upload Cleanup & Recovery Unit Tests (Phase 6.2)', () => {
     ).rejects.toBeInstanceOf(PermanentJobError);
 
     await expect(
-      processor.runTest(
+      processor.handleJob(
         {
           id: '4',
           name: DOCUMENT_UPLOAD_CLEANUP_JOB,

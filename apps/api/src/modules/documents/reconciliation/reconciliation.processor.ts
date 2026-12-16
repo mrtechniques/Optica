@@ -1,37 +1,21 @@
 import { Injectable } from '@nestjs/common';
 import { Job } from 'bullmq';
-import { BaseQueueProcessor } from '../../../infrastructure/queue/processors/base-queue.processor';
-import { QueueConfigService } from '../../../infrastructure/queue/queue.config';
-import { QueueConnectionService } from '../../../infrastructure/queue/queue.connection';
-import { QUEUE_NAMES } from '../../../infrastructure/queue/queue.constants';
 import { PermanentJobError } from '../../../infrastructure/queue/queue.errors';
-import { QueueRegistryService } from '../../../infrastructure/queue/queue-registry.service';
 import { ReconciliationEngineService } from './reconciliation-engine.service';
 import {
   DOCUMENT_STORAGE_RECONCILIATION_JOB,
   ReconciliationRunOptions,
 } from './reconciliation.types';
 
+/**
+ * Domain job handler for `document-storage-reconciliation`.
+ * Executed by the single `DocumentOperationsProcessor` router worker on `QUEUE_NAMES.DOCUMENT_OPERATIONS`.
+ */
 @Injectable()
-export class ReconciliationProcessor extends BaseQueueProcessor<
-  ReconciliationRunOptions,
-  unknown
-> {
-  constructor(
-    queueConfig: QueueConfigService,
-    connectionService: QueueConnectionService,
-    registryService: QueueRegistryService,
-    private readonly engine: ReconciliationEngineService,
-  ) {
-    super(
-      QUEUE_NAMES.DOCUMENT_OPERATIONS,
-      queueConfig,
-      connectionService,
-      registryService,
-    );
-  }
+export class ReconciliationProcessor {
+  constructor(private readonly engine: ReconciliationEngineService) {}
 
-  protected async processJob(
+  async handleJob(
     job: Job<ReconciliationRunOptions, unknown>,
     signal: AbortSignal,
   ): Promise<unknown> {

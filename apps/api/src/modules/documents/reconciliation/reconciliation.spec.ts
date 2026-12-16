@@ -1,8 +1,6 @@
-import { ConfigService } from '@nestjs/config';
 import { Job } from 'bullmq';
 import { validateEnv } from '../../../config/env.validation';
 import { QueueConfigService } from '../../../infrastructure/queue/queue.config';
-import { QueueConnectionService } from '../../../infrastructure/queue/queue.connection';
 import { QUEUE_NAMES } from '../../../infrastructure/queue/queue.constants';
 import { PermanentJobError } from '../../../infrastructure/queue/queue.errors';
 import { QueueRegistryService } from '../../../infrastructure/queue/queue-registry.service';
@@ -85,9 +83,6 @@ describe('Storage Reconciliation Unit Tests (Phase 6.3)', () => {
   });
 
   it('processor rejects invalid job names, missing organizationId, and disabled flags', async () => {
-    const queueConfig = new QueueConfigService(
-      new ConfigService({ QUEUE_WORKER_MODE: 'disabled' }),
-    );
     const engine = {
       isEnabled: jest.fn(() => true),
       runOrganizationReconciliation: jest
@@ -95,23 +90,11 @@ describe('Storage Reconciliation Unit Tests (Phase 6.3)', () => {
         .mockResolvedValue({ status: 'COMPLETED' }),
     } as unknown as ReconciliationEngineService;
 
-    const proc = new (class extends ReconciliationProcessor {
-      runTest(
-        job: Job<ReconciliationRunOptions, unknown>,
-        signal: AbortSignal,
-      ) {
-        return this.processJob(job, signal);
-      }
-    })(
-      queueConfig,
-      {} as QueueConnectionService,
-      {} as QueueRegistryService,
-      engine,
-    );
+    const proc = new ReconciliationProcessor(engine);
 
     const ac = new AbortController();
     await expect(
-      proc.runTest(
+      proc.handleJob(
         {
           id: '1',
           name: 'wrong-job',
@@ -122,7 +105,7 @@ describe('Storage Reconciliation Unit Tests (Phase 6.3)', () => {
     ).rejects.toBeInstanceOf(PermanentJobError);
 
     await expect(
-      proc.runTest(
+      proc.handleJob(
         {
           id: '2',
           name: DOCUMENT_STORAGE_RECONCILIATION_JOB,
@@ -134,7 +117,7 @@ describe('Storage Reconciliation Unit Tests (Phase 6.3)', () => {
 
     (engine.isEnabled as jest.Mock).mockReturnValueOnce(false);
     await expect(
-      proc.runTest(
+      proc.handleJob(
         {
           id: '3',
           name: DOCUMENT_STORAGE_RECONCILIATION_JOB,
@@ -145,7 +128,7 @@ describe('Storage Reconciliation Unit Tests (Phase 6.3)', () => {
     ).rejects.toBeInstanceOf(PermanentJobError);
 
     await expect(
-      proc.runTest(
+      proc.handleJob(
         {
           id: '4',
           name: DOCUMENT_STORAGE_RECONCILIATION_JOB,

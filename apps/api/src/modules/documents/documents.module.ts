@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { AuditModule } from '../../core/audit/audit.module';
 import { DocumentAccessService } from './access/document-access.service';
 import { DocumentAuditService } from './audit/document-audit.service';
+import { DocumentOperationsProcessor } from './document-operations.processor';
 import { DocumentsController } from './documents.controller';
 import { DocumentLifecycleService } from './lifecycle/document-lifecycle.service';
 import { DocumentRetrievalService } from './retrieval/document-retrieval.service';
@@ -70,6 +71,7 @@ import { OoxmlValidationSemaphore } from './validation/ooxml-validation-semaphor
     QuotaCorrectionService,
     ReconciliationProcessor,
     ReconciliationScheduler,
+    DocumentOperationsProcessor,
   ],
   exports: [
     DocumentStorageModule,

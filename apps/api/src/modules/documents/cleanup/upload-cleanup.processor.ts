@@ -1,11 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { Job } from 'bullmq';
-import { BaseQueueProcessor } from '../../../infrastructure/queue/processors/base-queue.processor';
-import { QueueConfigService } from '../../../infrastructure/queue/queue.config';
-import { QueueConnectionService } from '../../../infrastructure/queue/queue.connection';
-import { QUEUE_NAMES } from '../../../infrastructure/queue/queue.constants';
 import { PermanentJobError } from '../../../infrastructure/queue/queue.errors';
-import { QueueRegistryService } from '../../../infrastructure/queue/queue-registry.service';
 import { UploadCleanupOrchestratorService } from './upload-cleanup-orchestrator.service';
 import {
   DOCUMENT_UPLOAD_CLEANUP_JOB,
@@ -13,26 +8,17 @@ import {
   UploadCleanupJobPayload,
 } from './upload-cleanup.types';
 
+/**
+ * Domain job handler for `document-upload-cleanup`.
+ * Executed by the single `DocumentOperationsProcessor` router worker on `QUEUE_NAMES.DOCUMENT_OPERATIONS`.
+ */
 @Injectable()
-export class UploadCleanupProcessor extends BaseQueueProcessor<
-  UploadCleanupJobPayload,
-  UploadCleanupBatchSummary
-> {
+export class UploadCleanupProcessor {
   constructor(
-    queueConfig: QueueConfigService,
-    connectionService: QueueConnectionService,
-    registryService: QueueRegistryService,
     private readonly orchestrator: UploadCleanupOrchestratorService,
-  ) {
-    super(
-      QUEUE_NAMES.DOCUMENT_OPERATIONS,
-      queueConfig,
-      connectionService,
-      registryService,
-    );
-  }
+  ) {}
 
-  protected async processJob(
+  async handleJob(
     job: Job<UploadCleanupJobPayload, UploadCleanupBatchSummary>,
     signal: AbortSignal,
   ): Promise<UploadCleanupBatchSummary> {
