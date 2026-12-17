@@ -205,7 +205,7 @@ describeIfDb('Module 12 Reports & Analytics (e2e)', () => {
       .set(authHeaders(tenantA))
       .expect(200);
     expect(getData<{ content: string }>(dlRes).content).toContain(
-      '# Branch Export',
+      'branchId,code,name',
     );
 
     // 4. Scheduled report + run via Module 11 Notifications + pause + delete
@@ -247,5 +247,122 @@ describeIfDb('Module 12 Reports & Analytics (e2e)', () => {
       .get(`/${API_PREFIX}/analytics/exports/${exportJob.id}`)
       .set(authHeaders(tenantB))
       .expect(404);
+
+    // 6. Enhanced Module 12 endpoints: Employee Performance, Drill-down, Loyalty, Operational & Module 20 Exports
+    const perfRes = await request(app.getHttpServer())
+      .get(
+        `/${API_PREFIX}/analytics/staff/performance?preset=THIS_MONTH&sortBy=netSales&sortOrder=desc`,
+      )
+      .set(authHeaders(tenantA))
+      .expect(200);
+    const perfData = getData<{
+      includePerformanceMetrics: boolean;
+      items: unknown[];
+      totals: unknown;
+    }>(perfRes);
+    expect(perfData.includePerformanceMetrics).toBe(true);
+    expect(Array.isArray(perfData.items)).toBe(true);
+    expect(perfData.totals).toBeDefined();
+
+    await request(app.getHttpServer())
+      .get(
+        `/${API_PREFIX}/analytics/staff/${tenantA.userId}/transactions?preset=THIS_MONTH`,
+      )
+      .set(authHeaders(tenantA))
+      .expect(200);
+
+    const loyaltyRes = await request(app.getHttpServer())
+      .get(`/${API_PREFIX}/analytics/loyalty?preset=THIS_MONTH`)
+      .set(authHeaders(tenantA))
+      .expect(200);
+    expect(getData<{ sourceOfTruth: string }>(loyaltyRes).sourceOfTruth).toBe(
+      'MODULE_18_LOYALTY_LEDGER',
+    );
+
+    const opRes = await request(app.getHttpServer())
+      .get(`/${API_PREFIX}/analytics/operational?preset=THIS_MONTH`)
+      .set(authHeaders(tenantA))
+      .expect(200);
+    expect(
+      getData<{ documentStorage: unknown }>(opRes).documentStorage,
+    ).toBeDefined();
+
+    await request(app.getHttpServer())
+      .get(
+        `/${API_PREFIX}/analytics/sales?preset=THIS_MONTH&groupBy=week&paymentMethod=CASH`,
+      )
+      .set(authHeaders(tenantA))
+      .expect(200);
+
+    // Module 20 XLSX, PDF, JSON exports + binary download
+    const xlsxExp = await request(app.getHttpServer())
+      .post(`/${API_PREFIX}/analytics/exports`)
+      .set(authHeaders(tenantA))
+      .send({
+        category: 'EMPLOYEE_PERFORMANCE',
+        format: 'XLSX',
+        title: 'Employee Perf XLSX',
+        filters: { preset: 'THIS_MONTH' },
+      })
+      .expect(201);
+    const xlsxId = getData<{ id: string }>(xlsxExp).id;
+    const xlsxDl = await request(app.getHttpServer())
+      .get(`/${API_PREFIX}/analytics/exports/${xlsxId}/download`)
+      .set(authHeaders(tenantA))
+      .buffer(true)
+      .parse((res, cb) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (c: Buffer) => chunks.push(c));
+        res.on('end', () => cb(null, Buffer.concat(chunks)));
+      })
+      .expect(200);
+    const xlsxBuf = xlsxDl.body as Buffer;
+    expect(Buffer.isBuffer(xlsxBuf)).toBe(true);
+    expect(xlsxBuf.subarray(0, 2).toString('utf8')).toBe('PK');
+
+    const pdfExp = await request(app.getHttpServer())
+      .post(`/${API_PREFIX}/analytics/exports`)
+      .set(authHeaders(tenantA))
+      .send({
+        category: 'SALES',
+        format: 'PDF',
+        title: 'Sales PDF',
+        filters: { preset: 'THIS_MONTH' },
+      })
+      .expect(201);
+    const pdfId = getData<{ id: string }>(pdfExp).id;
+    const pdfDl = await request(app.getHttpServer())
+      .get(`/${API_PREFIX}/analytics/exports/${pdfId}/download`)
+      .set(authHeaders(tenantA))
+      .buffer(true)
+      .parse((res, cb) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (c: Buffer) => chunks.push(c));
+        res.on('end', () => cb(null, Buffer.concat(chunks)));
+      })
+      .expect(200);
+    const pdfBuf = pdfDl.body as Buffer;
+    expect(pdfBuf.subarray(0, 8).toString('utf8')).toBe('%PDF-1.4');
+
+    const jsonExp = await request(app.getHttpServer())
+      .post(`/${API_PREFIX}/analytics/exports`)
+      .set(authHeaders(tenantA))
+      .send({
+        category: 'LOYALTY',
+        format: 'JSON',
+        title: 'Loyalty JSON',
+        filters: { preset: 'THIS_MONTH' },
+      })
+      .expect(201);
+    const jsonId = getData<{ id: string }>(jsonExp).id;
+    const jsonJob = await request(app.getHttpServer())
+      .get(`/${API_PREFIX}/analytics/exports/${jsonId}`)
+      .set(authHeaders(tenantA))
+      .expect(200);
+    const parsedJson = JSON.parse(
+      getData<{ content: string }>(jsonJob).content,
+    ) as { category: string; filters: unknown };
+    expect(parsedJson.category).toBe('LOYALTY');
+    expect(parsedJson.filters).toEqual({ preset: 'THIS_MONTH' });
   });
 });

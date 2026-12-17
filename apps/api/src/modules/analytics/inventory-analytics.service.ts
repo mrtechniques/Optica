@@ -1,6 +1,11 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../../database/prisma.service';
-import { ResolvedDateRange, toNum } from './analytics-helpers';
+import {
+  applySortSearchPaginate,
+  ResolvedDateRange,
+  toNum,
+} from './analytics-helpers';
+import type { AnalyticsQueryDto } from './dto/analytics.dto';
 
 @Injectable()
 export class InventoryAnalyticsService {
@@ -10,63 +15,91 @@ export class InventoryAnalyticsService {
     organizationId: string,
     branchIds: string[] | null,
     range: ResolvedDateRange,
+    query?: AnalyticsQueryDto,
   ) {
     const branchFilter = branchIds ? { branchId: { in: branchIds } } : {};
 
-    const [stockRows, movements, expiringBatches] = await Promise.all([
-      this.prisma.branchInventory.findMany({
-        where: {
-          organizationId,
-          ...branchFilter,
-          isActive: true,
-        },
-        include: {
-          branch: { select: { id: true, name: true, code: true } },
-          variant: {
-            select: {
-              id: true,
-              sku: true,
-              product: {
-                select: {
-                  id: true,
-                  name: true,
-                  productType: true,
-                  brand: { select: { name: true } },
+    const [stockRows, movements, expiringBatches, soldVelocity] =
+      await Promise.all([
+        this.prisma.branchInventory.findMany({
+          where: {
+            organizationId,
+            ...branchFilter,
+            isActive: true,
+            ...(query?.productId || query?.categoryId
+              ? {
+                  variant: {
+                    product: {
+                      ...(query.productId ? { id: query.productId } : {}),
+                      ...(query.categoryId
+                        ? { categoryId: query.categoryId }
+                        : {}),
+                    },
+                  },
+                }
+              : {}),
+          },
+          include: {
+            branch: { select: { id: true, name: true, code: true } },
+            variant: {
+              select: {
+                id: true,
+                sku: true,
+                product: {
+                  select: {
+                    id: true,
+                    name: true,
+                    productType: true,
+                    brand: { select: { name: true } },
+                    category: { select: { name: true } },
+                  },
                 },
               },
             },
           },
-        },
-      }),
-      this.prisma.inventoryMovement.groupBy({
-        by: ['movementType'],
-        where: {
-          organizationId,
-          ...branchFilter,
-          createdAt: { gte: range.from, lte: range.to },
-        },
-        _count: { _all: true },
-        _sum: { quantityChange: true, totalCost: true },
-      }),
-      this.prisma.inventoryBatch.findMany({
-        where: {
-          organizationId,
-          ...branchFilter,
-          expiryDate: { not: null },
-          quantityAvailable: { gt: 0 },
-        },
-        select: {
-          id: true,
-          batchNumber: true,
-          expiryDate: true,
-          quantityAvailable: true,
-          variant: {
-            select: { sku: true, product: { select: { name: true } } },
+        }),
+        this.prisma.inventoryMovement.groupBy({
+          by: ['movementType'],
+          where: {
+            organizationId,
+            ...branchFilter,
+            createdAt: { gte: range.from, lte: range.to },
           },
-        },
-        take: 100,
-      }),
-    ]);
+          _count: { _all: true },
+          _sum: { quantityChange: true, totalCost: true },
+        }),
+        this.prisma.inventoryBatch.findMany({
+          where: {
+            organizationId,
+            ...branchFilter,
+            expiryDate: { not: null },
+            quantityAvailable: { gt: 0 },
+          },
+          select: {
+            id: true,
+            batchNumber: true,
+            expiryDate: true,
+            quantityAvailable: true,
+            variant: {
+              select: { sku: true, product: { select: { name: true } } },
+            },
+          },
+          take: 100,
+        }),
+        this.prisma.saleItem.groupBy({
+          by: ['productId'],
+          where: {
+            organizationId,
+            sale: {
+              organizationId,
+              ...branchFilter,
+              status: { in: ['CONFIRMED', 'COMPLETED'] },
+              createdAt: { gte: range.from, lte: range.to },
+            },
+          },
+          _sum: { quantity: true, lineTotal: true },
+        }),
+      ]);
 
     const nowMs = Date.now();
     const thirtyDaysMs = 30 * 86_400_000;
@@ -176,6 +209,70 @@ export class InventoryAnalyticsService {
       else if (diff <= thirtyDaysMs) expiringCount += 1;
     }
 
+    const velocityMap = new Map<
+      string,
+      { soldQty: number; soldRevenue: number }
+    >();
+    for (const v of soldVelocity) {
+      velocityMap.set(v.productId, {
+        soldQty: toNum(v._sum.quantity),
+        soldRevenue: toNum(v._sum.lineTotal),
+      });
+    }
+
+    const stockItemRows: Array<Record<string, unknown>> = stockRows.map(
+      (row) => {
+        const vel = velocityMap.get(row.variant.product.id);
+        return {
+          sku: row.variant.sku,
+          productId: row.variant.product.id,
+          productName: row.variant.product.name,
+          productType: row.variant.product.productType,
+          categoryName: row.variant.product.category?.name ?? 'Uncategorized',
+          branchName: row.branch.name,
+          quantityOnHand: toNum(row.quantityOnHand),
+          availableQuantity: toNum(row.availableQuantity),
+          reorderLevel: toNum(row.reorderLevel),
+          valuation: toNum(row.totalValuation),
+          soldQtyInPeriod: vel?.soldQty ?? 0,
+          soldRevenueInPeriod: vel?.soldRevenue ?? 0,
+        };
+      },
+    );
+
+    const fastMovingItems = [...stockItemRows]
+      .filter((r) => Number(r.soldQtyInPeriod) > 0)
+      .sort((a, b) => Number(b.soldQtyInPeriod) - Number(a.soldQtyInPeriod))
+      .slice(0, 15);
+    const slowMovingItems = [...stockItemRows]
+      .filter(
+        (r) =>
+          Number(r.availableQuantity) > 0 && Number(r.soldQtyInPeriod) === 0,
+      )
+      .sort((a, b) => Number(b.valuation) - Number(a.valuation))
+      .slice(0, 15);
+
+    const stockItemsPaginated = applySortSearchPaginate(stockItemRows, {
+      search: query?.search,
+      searchFields: ['sku', 'productName', 'branchName', 'categoryName'],
+      sortBy: query?.sortBy,
+      sortOrder: query?.sortOrder,
+      page: query?.page,
+      limit: query?.limit,
+      defaultSortBy: 'valuation',
+      defaultSortOrder: 'desc',
+    });
+
+    const movementSummary = movements.map((m) => ({
+      movementType: m.movementType,
+      count: m._count._all,
+      quantityChange: toNum(m._sum.quantityChange),
+      totalCost: toNum(m._sum.totalCost),
+    }));
+    const netMovementQuantity = Number(
+      movementSummary.reduce((acc, m) => acc + m.quantityChange, 0).toFixed(2),
+    );
+
     return {
       summary: {
         skuLocationsCount: stockRows.length,
@@ -185,19 +282,18 @@ export class InventoryAnalyticsService {
         outOfStockCount,
         expiringCount,
         expiredCount,
+        netMovementQuantity,
         valuationMethod: 'WEIGHTED_AVERAGE_COST',
         ageingBasis: 'LAST_MOVEMENT_OR_CREATED_AT',
       },
       ageingBuckets,
       byBranch: Array.from(branchValMap.values()),
       byProductType: Array.from(typeValMap.values()),
-      movementSummary: movements.map((m) => ({
-        movementType: m.movementType,
-        count: m._count._all,
-        quantityChange: toNum(m._sum.quantityChange),
-        totalCost: toNum(m._sum.totalCost),
-      })),
+      movementSummary,
       lowStockItems: lowStockItems.slice(0, 25),
+      fastMovingItems,
+      slowMovingItems,
+      stockItemsPaginated,
     };
   }
 }

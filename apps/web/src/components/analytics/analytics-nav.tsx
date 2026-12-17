@@ -65,24 +65,52 @@ export function formatInr(amount: number | null | undefined) {
 export function DatePresetBar({
   preset,
   onPresetChange,
+  fromDate,
+  toDate,
+  onCustomDatesChange,
+  search,
+  onSearchChange,
   exportCategory,
   exportTitle,
+  exportFilters,
 }: {
   preset: string;
   onPresetChange: (next: string) => void;
+  fromDate?: string;
+  toDate?: string;
+  onCustomDatesChange?: (from: string, to: string) => void;
+  search?: string;
+  onSearchChange?: (next: string) => void;
   exportCategory?: string;
   exportTitle?: string;
+  exportFilters?: Record<string, unknown>;
 }) {
-  const handleExport = async (format: 'CSV' | 'XLSX' | 'PDF') => {
+  const handleExport = async (format: 'CSV' | 'XLSX' | 'PDF' | 'JSON') => {
     if (!exportCategory) return;
     const job = await analyticsApi.createExport({
       category: exportCategory,
       format,
       title: exportTitle ?? `${exportCategory} Report`,
-      filters: { preset },
+      filters: {
+        preset,
+        ...(fromDate ? { fromDate } : {}),
+        ...(toDate ? { toDate } : {}),
+        ...(search ? { search } : {}),
+        ...(exportFilters ?? {}),
+      },
     });
     const full = await analyticsApi.getExport(job.id);
-    const blob = new Blob([full.content], { type: full.mimeType });
+    let blob: Blob;
+    if (full.encoding === 'base64') {
+      const bin = atob(full.content);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i += 1) {
+        bytes[i] = bin.charCodeAt(i);
+      }
+      blob = new Blob([bytes], { type: full.mimeType });
+    } else {
+      blob = new Blob([full.content], { type: full.mimeType });
+    }
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
@@ -93,19 +121,45 @@ export function DatePresetBar({
 
   return (
     <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white px-4 py-2.5">
-      <div className="flex items-center gap-2 text-xs">
+      <div className="flex flex-wrap items-center gap-2 text-xs">
         <span className="font-medium text-slate-600">Date Range:</span>
         <Select
           value={preset}
           onChange={(e) => onPresetChange(e.target.value)}
           className="w-44"
         >
-          {ANALYTICS_DATE_PRESETS.filter((p) => p !== 'CUSTOM').map((p) => (
+          {ANALYTICS_DATE_PRESETS.map((p) => (
             <option key={p} value={p}>
               {p.replace(/_/g, ' ')}
             </option>
           ))}
         </Select>
+        {preset === 'CUSTOM' && onCustomDatesChange ? (
+          <>
+            <Input
+              type="date"
+              value={fromDate ?? ''}
+              onChange={(e) => onCustomDatesChange(e.target.value, toDate ?? '')}
+              className="w-36"
+            />
+            <span className="text-slate-400">to</span>
+            <Input
+              type="date"
+              value={toDate ?? ''}
+              onChange={(e) => onCustomDatesChange(fromDate ?? '', e.target.value)}
+              className="w-36"
+            />
+          </>
+        ) : null}
+        {onSearchChange ? (
+          <Input
+            type="search"
+            placeholder="Search..."
+            value={search ?? ''}
+            onChange={(e) => onSearchChange(e.target.value)}
+            className="w-44"
+          />
+        ) : null}
       </div>
       {exportCategory ? (
         <div className="flex items-center gap-1.5">
@@ -117,6 +171,9 @@ export function DatePresetBar({
           </Button>
           <Button size="sm" variant="outline" onClick={() => void handleExport('PDF')}>
             Export PDF
+          </Button>
+          <Button size="sm" variant="outline" onClick={() => void handleExport('JSON')}>
+            Export JSON
           </Button>
         </div>
       ) : null}

@@ -5,6 +5,7 @@ import { useState } from 'react';
 import {
   AnalyticsNav,
   DatePresetBar,
+  Select,
   SimpleBarChart,
   formatInr,
 } from '@/components/analytics/analytics-nav';
@@ -13,20 +14,90 @@ import { analyticsApi } from '@/lib/analytics-api';
 
 export default function SalesAnalyticsPage() {
   const [preset, setPreset] = useState('LAST_30_DAYS');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
+  const [groupBy, setGroupBy] = useState<'day' | 'week' | 'month'>('day');
+  const [paymentMethod, setPaymentMethod] = useState('');
+  const [search, setSearch] = useState('');
+
   const query = useQuery({
-    queryKey: ['analytics', 'sales', preset],
-    queryFn: () => analyticsApi.getSales({ preset }),
+    queryKey: [
+      'analytics',
+      'sales',
+      preset,
+      fromDate,
+      toDate,
+      groupBy,
+      paymentMethod,
+      search,
+    ],
+    queryFn: () =>
+      analyticsApi.getSales({
+        preset,
+        ...(preset === 'CUSTOM' && fromDate && toDate
+          ? { fromDate, toDate }
+          : {}),
+        groupBy,
+        ...(paymentMethod ? { paymentMethod } : {}),
+        ...(search ? { search } : {}),
+      }),
+    enabled: preset !== 'CUSTOM' || Boolean(fromDate && toDate),
   });
   const d = query.data;
 
   return (
     <WorkspaceShell
       title="Sales Analytics"
-      subtitle="Revenue, product performance, payment methods & returns"
+      subtitle="Revenue, product performance, payment methods, credit exposure & returns"
       breadcrumbs={[{ label: 'Analytics', href: '/organization/analytics' }, { label: 'Sales' }]}
     >
       <AnalyticsNav />
-      <DatePresetBar preset={preset} onPresetChange={setPreset} exportCategory="SALES" exportTitle="Sales Analytics" />
+      <DatePresetBar
+        preset={preset}
+        onPresetChange={setPreset}
+        fromDate={fromDate}
+        toDate={toDate}
+        onCustomDatesChange={(f, t) => {
+          setFromDate(f);
+          setToDate(t);
+        }}
+        search={search}
+        onSearchChange={setSearch}
+        exportCategory="SALES"
+        exportTitle="Sales Analytics"
+        exportFilters={{ groupBy, ...(paymentMethod ? { paymentMethod } : {}) }}
+      />
+
+      <div className="mb-4 flex flex-wrap items-center gap-3 text-xs">
+        <div className="flex items-center gap-2">
+          <span className="font-medium text-slate-600">Trend Grouping:</span>
+          <Select
+            value={groupBy}
+            onChange={(e) => setGroupBy(e.target.value as 'day' | 'week' | 'month')}
+            className="w-32"
+          >
+            <option value="day">Daily</option>
+            <option value="week">Weekly</option>
+            <option value="month">Monthly</option>
+          </Select>
+        </div>
+        <div className="flex items-center gap-2">
+          <span className="font-medium text-slate-600">Payment Method:</span>
+          <Select
+            value={paymentMethod}
+            onChange={(e) => setPaymentMethod(e.target.value)}
+            className="w-40"
+          >
+            <option value="">All Methods</option>
+            <option value="CASH">Cash</option>
+            <option value="UPI">UPI</option>
+            <option value="CARD">Card</option>
+            <option value="BANK_TRANSFER">Bank Transfer</option>
+            <option value="CHEQUE">Cheque</option>
+            <option value="STORE_CREDIT">Store Credit</option>
+          </Select>
+        </div>
+      </div>
 
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mb-6">
         <div className="rounded-lg border border-slate-200 bg-white p-4">
@@ -42,8 +113,10 @@ export default function SalesAnalyticsPage() {
           <div className="text-lg font-semibold mt-1">{formatInr(d?.summary.averageOrderValue ?? 0)}</div>
         </div>
         <div className="rounded-lg border border-slate-200 bg-white p-4">
-          <div className="text-xs text-slate-500">Discounts / Returns</div>
-          <div className="text-lg font-semibold mt-1">{formatInr(d?.summary.totalDiscount ?? 0)}</div>
+          <div className="text-xs text-slate-500">Credit Outstanding</div>
+          <div className="text-lg font-semibold mt-1 text-amber-700">
+            {formatInr(d?.summary.totalBalanceDue ?? 0)}
+          </div>
         </div>
       </div>
 

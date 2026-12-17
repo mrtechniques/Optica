@@ -1,7 +1,37 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../database/prisma.service';
-import { ResolvedDateRange, toNum } from './analytics-helpers';
+import {
+  applySortSearchPaginate,
+  ResolvedDateRange,
+  toNum,
+} from './analytics-helpers';
+import type { AnalyticsQueryDto } from './dto/analytics.dto';
+
+function formatPeriodBucket(
+  date: Date,
+  timezone: string,
+  groupBy: 'day' | 'week' | 'month',
+): string {
+  const fmt = new Intl.DateTimeFormat('en-CA', {
+    timeZone: timezone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  });
+  const ymd = fmt.format(date); // YYYY-MM-DD
+  if (groupBy === 'month') {
+    return ymd.slice(0, 7); // YYYY-MM
+  }
+  if (groupBy === 'week') {
+    const [y, m, d] = ymd.split('-').map(Number);
+    const utc = new Date(Date.UTC(y, m - 1, d));
+    const daysSinceMon = (utc.getUTCDay() + 6) % 7;
+    utc.setUTCDate(utc.getUTCDate() - daysSinceMon);
+    return utc.toISOString().slice(0, 10);
+  }
+  return ymd;
+}
 
 @Injectable()
 export class SalesAnalyticsService {
@@ -11,20 +41,68 @@ export class SalesAnalyticsService {
     organizationId: string,
     branchIds: string[] | null,
     range: ResolvedDateRange,
+    query?: AnalyticsQueryDto,
   ) {
+    const statusList = query?.transactionStatus
+      ? [query.transactionStatus]
+      : ['CONFIRMED', 'COMPLETED'];
+
+    const itemFilter: Prisma.SaleItemWhereInput | undefined =
+      query?.productId || query?.categoryId
+        ? {
+            ...(query.productId ? { productId: query.productId } : {}),
+            ...(query.categoryId
+              ? { product: { categoryId: query.categoryId } }
+              : {}),
+          }
+        : undefined;
+
     const baseWhere: Prisma.SaleWhereInput = {
       organizationId,
       ...(branchIds ? { branchId: { in: branchIds } } : {}),
-      status: { in: ['CONFIRMED', 'COMPLETED'] },
+      status: { in: statusList as never[] },
       createdAt: { gte: range.from, lte: range.to },
+      ...(query?.employeeId
+        ? query.employeeId === 'UNASSIGNED'
+          ? { createdById: null }
+          : { createdById: query.employeeId }
+        : {}),
+      ...(query?.customerId ? { customerId: query.customerId } : {}),
+      ...(query?.paymentMethod
+        ? {
+            paymentAllocations: {
+              some: {
+                payment: {
+                  status: 'RECORDED',
+                  paymentMethod: query.paymentMethod as never,
+                },
+              },
+            },
+          }
+        : {}),
+      ...(itemFilter ? { items: { some: itemFilter } } : {}),
     };
 
     const prevWhere: Prisma.SaleWhereInput = {
       organizationId,
       ...(branchIds ? { branchId: { in: branchIds } } : {}),
-      status: { in: ['CONFIRMED', 'COMPLETED'] },
+      status: { in: statusList as never[] },
       createdAt: { gte: range.prevFrom, lte: range.prevTo },
+      ...(query?.employeeId
+        ? query.employeeId === 'UNASSIGNED'
+          ? { createdById: null }
+          : { createdById: query.employeeId }
+        : {}),
+      ...(query?.customerId ? { customerId: query.customerId } : {}),
     };
+
+    const hasSaleLevelSubFilters = Boolean(
+      query?.employeeId ||
+      query?.customerId ||
+      query?.productId ||
+      query?.categoryId ||
+      query?.transactionStatus,
+    );
 
     const [sales, prevAgg, returnsAgg, payments, items] = await Promise.all([
       this.prisma.sale.findMany({
@@ -55,25 +133,87 @@ export class SalesAnalyticsService {
           ...(branchIds ? { branchId: { in: branchIds } } : {}),
           status: 'COMPLETED',
           createdAt: { gte: range.from, lte: range.to },
+          ...(query?.employeeId || query?.customerId
+            ? {
+                sale: {
+                  ...(query.employeeId
+                    ? query.employeeId === 'UNASSIGNED'
+                      ? { createdById: null }
+                      : { createdById: query.employeeId }
+                    : {}),
+                  ...(query.customerId ? { customerId: query.customerId } : {}),
+                },
+              }
+            : {}),
         },
         _count: { _all: true },
         _sum: { totalReturnAmount: true, refundedAmount: true },
       }),
-      this.prisma.salePayment.groupBy({
-        by: ['paymentMethod'],
-        where: {
-          organizationId,
-          ...(branchIds ? { branchId: { in: branchIds } } : {}),
-          status: 'RECORDED',
-          paidAt: { gte: range.from, lte: range.to },
-        },
-        _count: { _all: true },
-        _sum: { amount: true },
-      }),
+      hasSaleLevelSubFilters
+        ? this.prisma.paymentAllocation
+            .findMany({
+              where: {
+                organizationId,
+                sale: baseWhere,
+                payment: {
+                  status: 'RECORDED',
+                  ...(query?.paymentMethod
+                    ? { paymentMethod: query.paymentMethod as never }
+                    : {}),
+                },
+              },
+              select: {
+                allocatedAmount: true,
+                payment: { select: { paymentMethod: true } },
+              },
+            })
+            .then((allocs) => {
+              const map = new Map<
+                string,
+                { paymentMethod: string; count: number; amount: number }
+              >();
+              for (const a of allocs) {
+                const m = a.payment.paymentMethod;
+                const e = map.get(m) ?? {
+                  paymentMethod: m,
+                  count: 0,
+                  amount: 0,
+                };
+                e.count += 1;
+                e.amount = Number(
+                  (e.amount + toNum(a.allocatedAmount)).toFixed(2),
+                );
+                map.set(m, e);
+              }
+              return Array.from(map.values());
+            })
+        : this.prisma.salePayment
+            .groupBy({
+              by: ['paymentMethod'],
+              where: {
+                organizationId,
+                ...(branchIds ? { branchId: { in: branchIds } } : {}),
+                status: 'RECORDED',
+                paidAt: { gte: range.from, lte: range.to },
+                ...(query?.paymentMethod
+                  ? { paymentMethod: query.paymentMethod as never }
+                  : {}),
+              },
+              _count: { _all: true },
+              _sum: { amount: true },
+            })
+            .then((rows) =>
+              rows.map((p) => ({
+                paymentMethod: p.paymentMethod,
+                count: p._count._all,
+                amount: toNum(p._sum.amount),
+              })),
+            ),
       this.prisma.saleItem.findMany({
         where: {
           organizationId,
           sale: baseWhere,
+          ...(itemFilter ?? {}),
         },
         select: {
           productId: true,
@@ -86,7 +226,7 @@ export class SalesAnalyticsService {
             select: {
               productType: true,
               brand: { select: { name: true } },
-              category: { select: { name: true } },
+              category: { select: { id: true, name: true } },
             },
           },
         },
@@ -136,7 +276,11 @@ export class SalesAnalyticsService {
       else if (s.paymentStatus === 'PARTIAL') partialCount += 1;
       else unpaidCount += 1;
 
-      const day = s.createdAt.toISOString().slice(0, 10);
+      const day = formatPeriodBucket(
+        s.createdAt,
+        range.timezone,
+        query?.groupBy ?? 'day',
+      );
       const dayEntry = dailyMap.get(day) ?? {
         date: day,
         salesCount: 0,
@@ -215,7 +359,30 @@ export class SalesAnalyticsService {
     const prevGrossSales = toNum(prevAgg._sum.grandTotal);
     const totalReturns = toNum(returnsAgg._sum.totalReturnAmount);
 
+    const allProducts = Array.from(topProductMap.values());
+    const productsPaginated = applySortSearchPaginate(allProducts, {
+      search: query?.search,
+      searchFields: ['name', 'sku'],
+      sortBy: query?.sortBy,
+      sortOrder: query?.sortOrder,
+      page: query?.page,
+      limit: query?.limit,
+      defaultSortBy: 'revenue',
+      defaultSortOrder: 'desc',
+    });
+
+    const totalCollectedPayments = Number(
+      payments.reduce((acc, p) => acc + p.amount, 0).toFixed(2),
+    );
+
     return {
+      period: {
+        preset: range.preset,
+        fromDate: range.fromIso,
+        toDate: range.toIso,
+        timezone: range.timezone,
+        groupBy: query?.groupBy ?? 'day',
+      },
       summary: {
         salesCount,
         grossSales,
@@ -224,6 +391,7 @@ export class SalesAnalyticsService {
         totalTax,
         totalDiscount,
         totalPaid,
+        totalCollectedPayments,
         totalBalanceDue,
         averageOrderValue:
           salesCount > 0 ? Number((grossSales / salesCount).toFixed(2)) : 0,
@@ -237,16 +405,13 @@ export class SalesAnalyticsService {
       },
       dailyTrend: Array.from(dailyMap.values()),
       byBranch: Array.from(branchMap.values()),
-      byPaymentMethod: payments.map((p) => ({
-        paymentMethod: p.paymentMethod,
-        count: p._count._all,
-        amount: toNum(p._sum.amount),
-      })),
+      byPaymentMethod: payments,
       byProductType: Array.from(byProductTypeMap.values()),
       byCategory: Array.from(byCategoryMap.values()),
-      topProducts: Array.from(topProductMap.values())
+      topProducts: allProducts
         .sort((a, b) => b.revenue - a.revenue)
         .slice(0, 20),
+      productsPaginated,
     };
   }
 }

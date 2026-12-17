@@ -5,6 +5,19 @@ export interface AnalyticsFilterParams {
   fromDate?: string;
   toDate?: string;
   branchId?: string;
+  employeeId?: string;
+  customerId?: string;
+  supplierId?: string;
+  productId?: string;
+  categoryId?: string;
+  paymentMethod?: string;
+  transactionStatus?: string;
+  groupBy?: 'day' | 'week' | 'month';
+  search?: string;
+  sortBy?: string;
+  sortOrder?: 'asc' | 'desc';
+  page?: number;
+  limit?: number;
 }
 
 function qs(params?: AnalyticsFilterParams) {
@@ -13,6 +26,19 @@ function qs(params?: AnalyticsFilterParams) {
   if (params?.fromDate) sp.set('fromDate', params.fromDate);
   if (params?.toDate) sp.set('toDate', params.toDate);
   if (params?.branchId) sp.set('branchId', params.branchId);
+  if (params?.employeeId) sp.set('employeeId', params.employeeId);
+  if (params?.customerId) sp.set('customerId', params.customerId);
+  if (params?.supplierId) sp.set('supplierId', params.supplierId);
+  if (params?.productId) sp.set('productId', params.productId);
+  if (params?.categoryId) sp.set('categoryId', params.categoryId);
+  if (params?.paymentMethod) sp.set('paymentMethod', params.paymentMethod);
+  if (params?.transactionStatus) sp.set('transactionStatus', params.transactionStatus);
+  if (params?.groupBy) sp.set('groupBy', params.groupBy);
+  if (params?.search) sp.set('search', params.search);
+  if (params?.sortBy) sp.set('sortBy', params.sortBy);
+  if (params?.sortOrder) sp.set('sortOrder', params.sortOrder);
+  if (params?.page !== undefined) sp.set('page', String(params.page));
+  if (params?.limit !== undefined) sp.set('limit', String(params.limit));
   const str = sp.toString();
   return str ? `?${str}` : '';
 }
@@ -106,6 +132,7 @@ export const analyticsApi = {
         totalDiscount: number;
         averageOrderValue: number;
         totalReturns: number;
+        totalBalanceDue?: number;
       };
       dailyTrend: Array<{ date: string; salesCount: number; amount: number }>;
       byProductType: Array<{ productType: string; quantity: number; revenue: number }>;
@@ -250,6 +277,101 @@ export const analyticsApi = {
       }>;
     }>(`/analytics/staff${qs(params)}`),
 
+  getEmployeePerformance: (params?: AnalyticsFilterParams) =>
+    apiRequest<{
+      period: { preset: string; fromDate: string; toDate: string; timezone: string };
+      includePerformanceMetrics: boolean;
+      totals: {
+        employeeCount: number;
+        totalSalesCount: number;
+        totalGrossSales: number | null;
+        totalReturns: number | null;
+        totalNetSales: number | null;
+        totalCollections: number | null;
+        totalCreditDue: number | null;
+      };
+      items: Array<{
+        employeeId: string;
+        employeeName: string;
+        email: string | null;
+        salesCount: number;
+        grossSales: number;
+        discountTotal: number;
+        taxTotal: number;
+        returnsCount: number;
+        returnsAmount: number;
+        netSales: number;
+        collectionsTotal: number;
+        cashCollected: number;
+        upiCollected: number;
+        cardCollected: number;
+        bankTransferCollected: number;
+        chequeCollected: number;
+        otherCollected: number;
+        creditBalanceDue: number;
+        averageBillValue: number;
+        contributionPct: number;
+        appointmentsHandled: number;
+      }>;
+      total: number;
+      page: number;
+      limit: number;
+      totalPages: number;
+    }>(`/analytics/staff/performance${qs(params)}`),
+
+  getEmployeeTransactions: (employeeId: string, params?: AnalyticsFilterParams) =>
+    apiRequest<{
+      employeeId: string;
+      total: number;
+      page: number;
+      limit: number;
+      totalPages: number;
+      items: Array<{
+        id: string;
+        saleNumber: string;
+        status: string;
+        paymentStatus: string;
+        branchName: string;
+        customerName: string;
+        createdAt: string;
+        grandTotal?: number;
+        discountAmount?: number;
+        paidAmount?: number;
+        balanceDue?: number;
+      }>;
+    }>(`/analytics/staff/${encodeURIComponent(employeeId)}/transactions${qs(params)}`),
+
+  getLoyalty: (params?: AnalyticsFilterParams) =>
+    apiRequest<{
+      summary: {
+        totalAccounts: number;
+        activeAccountsCount: number;
+        currentPointsBalance: number;
+        lifetimePointsEarned: number;
+        lifetimePointsRedeemed: number;
+      };
+      periodMovements: Array<{
+        entryType: string;
+        count: number;
+        pointsDelta: number;
+      }>;
+    }>(`/analytics/loyalty${qs(params)}`),
+
+  getOperational: (params?: AnalyticsFilterParams) =>
+    apiRequest<{
+      notifications: { total: number; byStatus: Record<string, number> };
+      dataManagementJobs: {
+        importsByStatus: Array<{ status: string; count: number }>;
+        exportsByStatus: Array<{ status: string; count: number }>;
+      };
+      documentStorage: {
+        usedBytes: number;
+        reservedBytes: number;
+        archivedBytes: number;
+        fileCount: number;
+      };
+    }>(`/analytics/operational${qs(params)}`),
+
   getReportSchema: () =>
     apiRequest<Record<string, string[]>>('/analytics/custom-reports/schema'),
 
@@ -283,7 +405,7 @@ export const analyticsApi = {
 
   createExport: (payload: {
     category: string;
-    format: 'CSV' | 'XLSX' | 'PDF';
+    format: 'CSV' | 'XLSX' | 'PDF' | 'JSON';
     title: string;
     filters?: Record<string, unknown>;
   }) =>
@@ -293,9 +415,13 @@ export const analyticsApi = {
     ),
 
   getExport: (exportId: string) =>
-    apiRequest<{ id: string; fileName: string; mimeType: string; content: string }>(
-      `/analytics/exports/${exportId}`,
-    ),
+    apiRequest<{
+      id: string;
+      fileName: string;
+      mimeType: string;
+      content: string;
+      encoding?: 'utf8' | 'base64';
+    }>(`/analytics/exports/${exportId}`),
 
   listScheduledReports: () =>
     apiRequest<

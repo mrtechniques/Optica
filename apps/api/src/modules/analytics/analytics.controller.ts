@@ -8,9 +8,12 @@ import {
   Patch,
   Post,
   Query,
+  Res,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { OPTICA_MODULE_KEYS, OPTICA_PERMISSIONS } from '@optica/shared';
+import { PrismaService } from '../../database/prisma.service';
 import {
   type FullTenantContext,
   RequireModule,
@@ -32,9 +35,11 @@ import {
   CreateScheduledReportDto,
   UpdateScheduledReportDto,
 } from './dto/analytics.dto';
+import { EmployeePerformanceService } from './employee-performance.service';
 import { ExecutiveDashboardService } from './executive-dashboard.service';
 import { FinancialAnalyticsService } from './financial-analytics.service';
 import { InventoryAnalyticsService } from './inventory-analytics.service';
+import { OperationalLoyaltyAnalyticsService } from './operational-loyalty-analytics.service';
 import { ProcurementAnalyticsService } from './procurement-analytics.service';
 import { ReportBuilderService } from './report-builder.service';
 import { SalesAnalyticsService } from './sales-analytics.service';
@@ -46,9 +51,11 @@ import { SpectacleAnalyticsService } from './spectacle-analytics.service';
 @Controller('analytics')
 export class AnalyticsController {
   constructor(
+    private readonly prisma: PrismaService,
     private readonly cache: AnalyticsCacheService,
     private readonly executiveService: ExecutiveDashboardService,
     private readonly salesService: SalesAnalyticsService,
+    private readonly employeePerformanceService: EmployeePerformanceService,
     private readonly inventoryService: InventoryAnalyticsService,
     private readonly procurementService: ProcurementAnalyticsService,
     private readonly clinicService: ClinicAnalyticsService,
@@ -56,8 +63,26 @@ export class AnalyticsController {
     private readonly customerService: CustomerAnalyticsService,
     private readonly financialService: FinancialAnalyticsService,
     private readonly branchStaffService: BranchStaffAnalyticsService,
+    private readonly operationalLoyaltyService: OperationalLoyaltyAnalyticsService,
     private readonly reportBuilderService: ReportBuilderService,
   ) {}
+
+  private async resolveOrgDateRange(
+    organizationId: string,
+    query: AnalyticsQueryDto,
+  ) {
+    const org = await this.prisma.organization.findUnique({
+      where: { id: organizationId },
+      select: { timezone: true, financialYearStartMonth: true },
+    });
+    return resolveDateRange({
+      preset: query.preset,
+      fromDate: query.fromDate,
+      toDate: query.toDate,
+      timezone: org?.timezone ?? 'Asia/Kolkata',
+      financialYearStartMonth: org?.financialYearStartMonth ?? 4,
+    });
+  }
 
   private hasPermission(ctx: FullTenantContext, perm: string): boolean {
     return ctx.isOwner || ctx.isSuperAdmin || ctx.permissions.includes(perm);
@@ -128,16 +153,17 @@ export class AnalyticsController {
   @ApiOperation({
     summary: 'Get sales analytics, trends, payment & product breakdowns',
   })
-  getSales(
+  async getSales(
     @TenantContext() ctx: FullTenantContext,
     @Query() query: AnalyticsQueryDto,
   ) {
-    const range = resolveDateRange(query);
+    const range = await this.resolveOrgDateRange(ctx.organizationId, query);
     const { branchIds } = resolveAuthorizedBranchIds(ctx, query.branchId);
     return this.salesService.getSalesAnalytics(
       ctx.organizationId,
       branchIds,
       range,
+      query,
     );
   }
 
@@ -146,16 +172,17 @@ export class AnalyticsController {
   @ApiOperation({
     summary: 'Get inventory valuation, ageing, movement & expiry analytics',
   })
-  getInventory(
+  async getInventory(
     @TenantContext() ctx: FullTenantContext,
     @Query() query: AnalyticsQueryDto,
   ) {
-    const range = resolveDateRange(query);
+    const range = await this.resolveOrgDateRange(ctx.organizationId, query);
     const { branchIds } = resolveAuthorizedBranchIds(ctx, query.branchId);
     return this.inventoryService.getInventoryAnalytics(
       ctx.organizationId,
       branchIds,
       range,
+      query,
     );
   }
 
@@ -289,6 +316,92 @@ export class AnalyticsController {
     );
   }
 
+  @Get('staff/performance')
+  @RequirePermissions(OPTICA_PERMISSIONS.ANALYTICS_VIEW_STAFF)
+  @ApiOperation({
+    summary:
+      'Get detailed employee sales & collections performance report with returns & contribution %',
+  })
+  async getEmployeePerformance(
+    @TenantContext() ctx: FullTenantContext,
+    @Query() query: AnalyticsQueryDto,
+  ) {
+    const range = await this.resolveOrgDateRange(ctx.organizationId, query);
+    const { branchIds } = resolveAuthorizedBranchIds(ctx, query.branchId);
+    const includePerformance = this.hasPermission(
+      ctx,
+      OPTICA_PERMISSIONS.ANALYTICS_VIEW_STAFF_PERFORMANCE,
+    );
+    return this.employeePerformanceService.getEmployeePerformanceReport(
+      ctx.organizationId,
+      branchIds,
+      range,
+      query,
+      includePerformance,
+    );
+  }
+
+  @Get('staff/:employeeId/transactions')
+  @RequirePermissions(OPTICA_PERMISSIONS.ANALYTICS_VIEW_STAFF)
+  @ApiOperation({
+    summary: 'Drill down into attributed sales transactions for an employee',
+  })
+  async getEmployeeTransactions(
+    @TenantContext() ctx: FullTenantContext,
+    @Param('employeeId') employeeId: string,
+    @Query() query: AnalyticsQueryDto,
+  ) {
+    const range = await this.resolveOrgDateRange(ctx.organizationId, query);
+    const { branchIds } = resolveAuthorizedBranchIds(ctx, query.branchId);
+    const includePerformance = this.hasPermission(
+      ctx,
+      OPTICA_PERMISSIONS.ANALYTICS_VIEW_STAFF_PERFORMANCE,
+    );
+    return this.employeePerformanceService.getEmployeeTransactions(
+      ctx.organizationId,
+      branchIds,
+      employeeId,
+      range,
+      query,
+      includePerformance,
+    );
+  }
+
+  @Get('loyalty')
+  @RequirePermissions(OPTICA_PERMISSIONS.ANALYTICS_VIEW_CUSTOMERS)
+  @ApiOperation({ summary: 'Get ledger-backed loyalty program analytics' })
+  async getLoyalty(
+    @TenantContext() ctx: FullTenantContext,
+    @Query() query: AnalyticsQueryDto,
+  ) {
+    const range = await this.resolveOrgDateRange(ctx.organizationId, query);
+    const { branchIds } = resolveAuthorizedBranchIds(ctx, query.branchId);
+    return this.operationalLoyaltyService.getLoyaltyAnalytics(
+      ctx.organizationId,
+      branchIds,
+      range,
+    );
+  }
+
+  @Get('operational')
+  @RequirePermissions(OPTICA_PERMISSIONS.ANALYTICS_VIEW_DASHBOARD)
+  @ApiOperation({
+    summary:
+      'Get operational analytics (notifications, data import/export jobs & document storage)',
+  })
+  async getOperational(
+    @TenantContext() ctx: FullTenantContext,
+    @Query() query: AnalyticsQueryDto,
+  ) {
+    const range = await this.resolveOrgDateRange(ctx.organizationId, query);
+    const { branchIds } = resolveAuthorizedBranchIds(ctx, query.branchId);
+    return this.operationalLoyaltyService.getOperationalAnalytics(
+      ctx.organizationId,
+      branchIds,
+      range,
+    );
+  }
+
   // ---------------------------------------------------------------------------
   // Custom Report Builder, Exports & Scheduled Reports
   // ---------------------------------------------------------------------------
@@ -410,6 +523,30 @@ export class AnalyticsController {
       ctx.userId,
       exportId,
     );
+  }
+
+  @Get('exports/:exportId/download')
+  @RequirePermissions(OPTICA_PERMISSIONS.ANALYTICS_EXPORT_REPORTS)
+  @ApiOperation({
+    summary: 'Download binary/text generated report export file',
+  })
+  async downloadExportJob(
+    @TenantContext() ctx: FullTenantContext,
+    @Param('exportId', ParseUUIDPipe) exportId: string,
+    @Res() res: Response,
+  ) {
+    const { buffer, fileName, mimeType } =
+      await this.reportBuilderService.getExportDownloadBuffer(
+        ctx.organizationId,
+        ctx.userId,
+        exportId,
+      );
+    res.setHeader('Content-Type', mimeType);
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="${fileName.replace(/"/g, '')}"`,
+    );
+    res.send(buffer);
   }
 
   @Post('scheduled-reports')

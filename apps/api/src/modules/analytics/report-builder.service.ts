@@ -7,25 +7,49 @@ import type { AnalyticsDatePreset, ReportCategory } from '@optica/validators';
 import { Prisma } from '@prisma/client';
 import { AuditService } from '../../core/audit/audit.service';
 import { PrismaService } from '../../database/prisma.service';
+import {
+  generateCsvBuffer,
+  generateJsonBuffer,
+  generatePdfBuffer,
+  generateXlsxBuffer,
+  type ExportColumn,
+} from '../data-management/formatters/export-formatter.util';
 import { NotificationDispatcherService } from '../notifications/notification-dispatcher.service';
 import { resolveDateRange } from './analytics-helpers';
 import { BranchStaffAnalyticsService } from './branch-staff-analytics.service';
 import { ClinicAnalyticsService } from './clinic-analytics.service';
 import { CustomerAnalyticsService } from './customer-analytics.service';
 import {
+  AnalyticsQueryDto,
   CreateExportJobDto,
   CreateSavedReportDto,
   CreateScheduledReportDto,
   UpdateScheduledReportDto,
 } from './dto/analytics.dto';
+import { EmployeePerformanceService } from './employee-performance.service';
 import { FinancialAnalyticsService } from './financial-analytics.service';
 import { InventoryAnalyticsService } from './inventory-analytics.service';
+import { OperationalLoyaltyAnalyticsService } from './operational-loyalty-analytics.service';
 import { ProcurementAnalyticsService } from './procurement-analytics.service';
 import { SalesAnalyticsService } from './sales-analytics.service';
 import { SpectacleAnalyticsService } from './spectacle-analytics.service';
 
 const ALLOWED_COLUMNS_BY_CATEGORY: Record<ReportCategory, readonly string[]> = {
   SALES: ['date', 'salesCount', 'amount', 'branchName', 'totalAmount'],
+  EMPLOYEE_PERFORMANCE: [
+    'employeeName',
+    'salesCount',
+    'grossSales',
+    'returnsAmount',
+    'netSales',
+    'collectionsTotal',
+    'cashCollected',
+    'upiCollected',
+    'cardCollected',
+    'creditBalanceDue',
+    'averageBillValue',
+    'contributionPct',
+  ],
   INVENTORY: [
     'sku',
     'productName',
@@ -43,6 +67,7 @@ const ALLOWED_COLUMNS_BY_CATEGORY: Record<ReportCategory, readonly string[]> = {
     'avgTurnaroundDays',
   ],
   CUSTOMERS: ['metric', 'value'],
+  LOYALTY: ['entryType', 'count', 'pointsDelta'],
   FINANCE: ['metric', 'value'],
   BRANCHES: [
     'code',
@@ -59,28 +84,8 @@ const ALLOWED_COLUMNS_BY_CATEGORY: Record<ReportCategory, readonly string[]> = {
     'appointmentsHandled',
     'salesTotal',
   ],
+  OPERATIONAL: ['section', 'metric', 'value'],
 };
-
-function stringifyCell(val: unknown): string {
-  if (val === null || val === undefined) return '';
-  if (
-    typeof val === 'string' ||
-    typeof val === 'number' ||
-    typeof val === 'boolean'
-  ) {
-    return String(val);
-  }
-  return JSON.stringify(val);
-}
-
-function escapeCsvCell(val: unknown): string {
-  const str = stringifyCell(val);
-  const formulaSafe = /^[=+\-@]/.test(str) ? `'${str}` : str;
-  if (/[",\n\r]/.test(formulaSafe)) {
-    return `"${formulaSafe.replace(/"/g, '""')}"`;
-  }
-  return formulaSafe;
-}
 
 @Injectable()
 export class ReportBuilderService {
@@ -88,6 +93,7 @@ export class ReportBuilderService {
     private readonly prisma: PrismaService,
     private readonly auditService: AuditService,
     private readonly salesAnalytics: SalesAnalyticsService,
+    private readonly employeePerformance: EmployeePerformanceService,
     private readonly inventoryAnalytics: InventoryAnalyticsService,
     private readonly procurementAnalytics: ProcurementAnalyticsService,
     private readonly clinicAnalytics: ClinicAnalyticsService,
@@ -95,6 +101,7 @@ export class ReportBuilderService {
     private readonly customerAnalytics: CustomerAnalyticsService,
     private readonly financialAnalytics: FinancialAnalyticsService,
     private readonly branchStaffAnalytics: BranchStaffAnalyticsService,
+    private readonly operationalLoyaltyAnalytics: OperationalLoyaltyAnalyticsService,
     private readonly notificationDispatcher: NotificationDispatcherService,
   ) {}
 
@@ -131,12 +138,52 @@ export class ReportBuilderService {
       toDate: typeof filters.toDate === 'string' ? filters.toDate : undefined,
     });
 
+    const queryFilters: AnalyticsQueryDto = {
+      preset: range.preset,
+      fromDate:
+        typeof filters.fromDate === 'string' ? filters.fromDate : undefined,
+      toDate: typeof filters.toDate === 'string' ? filters.toDate : undefined,
+      employeeId:
+        typeof filters.employeeId === 'string' ? filters.employeeId : undefined,
+      customerId:
+        typeof filters.customerId === 'string' ? filters.customerId : undefined,
+      supplierId:
+        typeof filters.supplierId === 'string' ? filters.supplierId : undefined,
+      productId:
+        typeof filters.productId === 'string' ? filters.productId : undefined,
+      categoryId:
+        typeof filters.categoryId === 'string' ? filters.categoryId : undefined,
+      paymentMethod:
+        typeof filters.paymentMethod === 'string'
+          ? filters.paymentMethod
+          : undefined,
+      transactionStatus:
+        typeof filters.transactionStatus === 'string'
+          ? filters.transactionStatus
+          : undefined,
+      groupBy:
+        filters.groupBy === 'day' ||
+        filters.groupBy === 'week' ||
+        filters.groupBy === 'month'
+          ? filters.groupBy
+          : undefined,
+      search: typeof filters.search === 'string' ? filters.search : undefined,
+      sortBy: typeof filters.sortBy === 'string' ? filters.sortBy : undefined,
+      sortOrder:
+        filters.sortOrder === 'asc' || filters.sortOrder === 'desc'
+          ? filters.sortOrder
+          : undefined,
+      page: 1,
+      limit: 200,
+    };
+
     switch (category) {
       case 'SALES': {
         const res = await this.salesAnalytics.getSalesAnalytics(
           organizationId,
           branchIds,
           range,
+          queryFilters,
         );
         return res.dailyTrend.map((d) => ({
           date: d.date,
@@ -144,17 +191,24 @@ export class ReportBuilderService {
           amount: d.amount,
         }));
       }
+      case 'EMPLOYEE_PERFORMANCE': {
+        const res = await this.employeePerformance.getEmployeePerformanceReport(
+          organizationId,
+          branchIds,
+          range,
+          queryFilters,
+          includeStaffPerformance,
+        );
+        return res.items;
+      }
       case 'INVENTORY': {
         const res = await this.inventoryAnalytics.getInventoryAnalytics(
           organizationId,
           branchIds,
           range,
+          queryFilters,
         );
-        return res.byBranch.map((b) => ({
-          branchName: b.branchName,
-          units: b.units,
-          valuation: b.valuation,
-        }));
+        return res.stockItemsPaginated.items;
       }
       case 'PROCUREMENT': {
         const res = await this.procurementAnalytics.getProcurementAnalytics(
@@ -232,6 +286,43 @@ export class ReportBuilderService {
         );
         return res.staff;
       }
+      case 'LOYALTY': {
+        const res = await this.operationalLoyaltyAnalytics.getLoyaltyAnalytics(
+          organizationId,
+          branchIds,
+          range,
+        );
+        return res.periodMovements.map((m) => ({
+          entryType: m.entryType,
+          count: m.count,
+          pointsDelta: m.pointsDelta,
+        }));
+      }
+      case 'OPERATIONAL': {
+        const res =
+          await this.operationalLoyaltyAnalytics.getOperationalAnalytics(
+            organizationId,
+            branchIds,
+            range,
+          );
+        return [
+          ...Object.entries(res.notifications.byStatus).map(([k, v]) => ({
+            section: 'NOTIFICATIONS',
+            metric: k,
+            value: v,
+          })),
+          {
+            section: 'STORAGE',
+            metric: 'usedBytes',
+            value: res.documentStorage.usedBytes,
+          },
+          {
+            section: 'STORAGE',
+            metric: 'fileCount',
+            value: res.documentStorage.fileCount,
+          },
+        ];
+      }
     }
   }
 
@@ -242,13 +333,20 @@ export class ReportBuilderService {
   ) {
     this.validateColumns(dto.category, dto.configuration.columns);
 
+    const dbCategoryMap: Record<string, string> = {
+      EMPLOYEE_PERFORMANCE: 'STAFF',
+      LOYALTY: 'CUSTOMERS',
+      OPERATIONAL: 'BRANCHES',
+    };
+    const dbCategory = (dbCategoryMap[dto.category] ?? dto.category) as never;
+
     const report = await this.prisma.savedReport.create({
       data: {
         organizationId,
         branchId: dto.branchId ?? null,
         name: dto.name.trim(),
         description: dto.description?.trim() ?? null,
-        category: dto.category,
+        category: dbCategory,
         configuration: dto.configuration,
         isShared: dto.isShared ?? false,
         createdById: actorUserId,
@@ -376,49 +474,66 @@ export class ReportBuilderService {
 
     const headers = rows.length > 0 ? Object.keys(rows[0]) : ['message'];
     const safeRows = rows.length > 0 ? rows : [{ message: 'No records found' }];
+    const columns: ExportColumn[] = headers.map((h) => ({
+      key: h,
+      label: h,
+    }));
 
     let content = '';
     let mimeType = 'text/csv; charset=utf-8';
     let ext = 'csv';
+    let encoding: 'utf8' | 'base64' = 'utf8';
 
     if (dto.format === 'CSV') {
-      const lines = [
-        `# ${dto.title}`,
-        headers.map(escapeCsvCell).join(','),
-        ...safeRows.map((r) =>
-          headers.map((h) => escapeCsvCell(r[h])).join(','),
-        ),
-      ];
-      content = lines.join('\n');
+      const buf = generateCsvBuffer(columns, safeRows);
+      content = buf.toString('utf8');
+    } else if (dto.format === 'JSON') {
+      mimeType = 'application/json; charset=utf-8';
+      ext = 'json';
+      const buf = generateJsonBuffer(
+        {
+          title: dto.title.trim(),
+          category: dto.category,
+          filters,
+        },
+        safeRows,
+      );
+      content = buf.toString('utf8');
     } else if (dto.format === 'XLSX') {
       mimeType =
         'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
       ext = 'xlsx';
-      const lines = [
-        headers.join('\t'),
-        ...safeRows.map((r) =>
-          headers.map((h) => stringifyCell(r[h])).join('\t'),
-        ),
-      ];
-      content = lines.join('\n');
+      encoding = 'base64';
+      const buf = await generateXlsxBuffer(dto.title.trim(), columns, safeRows);
+      content = buf.toString('base64');
     } else {
       mimeType = 'application/pdf';
       ext = 'pdf';
-      const textBody = safeRows
-        .slice(0, 50)
-        .map((r) =>
-          headers.map((h) => `${h}: ${stringifyCell(r[h])}`).join(' | '),
-        )
-        .join('\n');
-      content = `%PDF-1.4\n% OPTICA Analytics Report: ${dto.title}\n${textBody}\n%%EOF`;
+      encoding = 'base64';
+      const filterSubtitle = `Category: ${dto.category} | Filters: ${JSON.stringify(filters)}`;
+      const buf = await generatePdfBuffer(
+        dto.title.trim(),
+        filterSubtitle.slice(0, 120),
+        columns,
+        safeRows,
+      );
+      content = buf.toString('base64');
     }
+
+    const dbCategoryMap: Record<string, string> = {
+      EMPLOYEE_PERFORMANCE: 'STAFF',
+      LOYALTY: 'CUSTOMERS',
+      OPERATIONAL: 'BRANCHES',
+    };
+    const dbCategory = (dbCategoryMap[dto.category] ?? dto.category) as never;
+    const dbFormat = (dto.format === 'JSON' ? 'CSV' : dto.format) as never;
 
     const fileName = `${dto.category.toLowerCase()}-${Date.now()}.${ext}`;
     const job = await this.prisma.reportExportJob.create({
       data: {
         organizationId,
-        category: dto.category,
-        format: dto.format,
+        category: dbCategory,
+        format: dbFormat,
         title: dto.title.trim(),
         filters: filters as Prisma.InputJsonValue,
         status: 'COMPLETED',
@@ -453,6 +568,7 @@ export class ReportBuilderService {
       rowCount: job.rowCount,
       fileName: job.fileName,
       mimeType: job.mimeType,
+      encoding,
       completedAt: job.completedAt,
     };
   }
@@ -468,7 +584,27 @@ export class ReportBuilderService {
     if (!job) {
       throw new NotFoundException('Export job not found.');
     }
-    return job;
+    const encoding =
+      job.format === 'XLSX' || job.format === 'PDF' ? 'base64' : 'utf8';
+    return { ...job, encoding };
+  }
+
+  async getExportDownloadBuffer(
+    organizationId: string,
+    actorUserId: string,
+    exportId: string,
+  ): Promise<{ buffer: Buffer; fileName: string; mimeType: string }> {
+    const job = await this.getExportJob(organizationId, actorUserId, exportId);
+    const raw = job.content ?? '';
+    const buffer =
+      job.encoding === 'base64'
+        ? Buffer.from(raw, 'base64')
+        : Buffer.from(raw, 'utf8');
+    return {
+      buffer,
+      fileName: job.fileName ?? `${job.category.toLowerCase()}.bin`,
+      mimeType: job.mimeType ?? 'application/octet-stream',
+    };
   }
 
   private computeNextRun(frequency: 'DAILY' | 'WEEKLY' | 'MONTHLY'): Date {
@@ -483,14 +619,24 @@ export class ReportBuilderService {
     actorUserId: string,
     dto: CreateScheduledReportDto,
   ) {
+    const dbCategoryMap: Record<string, string> = {
+      EMPLOYEE_PERFORMANCE: 'STAFF',
+      LOYALTY: 'CUSTOMERS',
+      OPERATIONAL: 'BRANCHES',
+    };
+    const dbCategory = (dbCategoryMap[dto.category] ?? dto.category) as never;
+    const dbFormat = (
+      dto.format === 'JSON' ? 'CSV' : (dto.format ?? 'CSV')
+    ) as never;
+
     const scheduled = await this.prisma.scheduledReport.create({
       data: {
         organizationId,
         branchId: dto.branchId ?? null,
         savedReportId: dto.savedReportId ?? null,
         name: dto.name.trim(),
-        category: dto.category,
-        format: dto.format ?? 'CSV',
+        category: dbCategory,
+        format: dbFormat,
         frequency: dto.frequency,
         deliveryChannel: dto.deliveryChannel ?? 'EMAIL',
         recipientEmails: dto.recipientEmails ?? [],
