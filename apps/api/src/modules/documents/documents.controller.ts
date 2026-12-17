@@ -101,6 +101,17 @@ export class DocumentsController {
     prepared.stream.pipe(res);
   }
 
+  @Get('overview')
+  @ApiOperation({ summary: 'Get tenant-scoped document & storage overview' })
+  @RequirePermissions(OPTICA_PERMISSIONS.DOCUMENTS_VIEW)
+  getOverview(
+    @TenantContext() context: FullTenantContext,
+    @CurrentUser() user: AuthenticatedUser,
+    @Req() req: Request,
+  ) {
+    return this.retrievalService.getOverview(this.buildCtx(context, user, req));
+  }
+
   @Get()
   @ApiOperation({ summary: 'List authorized documents in organization' })
   @RequirePermissions(OPTICA_PERMISSIONS.DOCUMENTS_VIEW)
@@ -110,8 +121,16 @@ export class DocumentsController {
     @Req() req: Request,
     @Query('categoryCode') categoryCode?: string,
     @Query('status') status?: string,
+    @Query('retentionStatus') retentionStatus?: string,
+    @Query('mimeType') mimeType?: string,
+    @Query('uploadedById') uploadedById?: string,
+    @Query('customerId') customerId?: string,
     @Query('branchId') branchId?: string,
+    @Query('dateFrom') dateFrom?: string,
+    @Query('dateTo') dateTo?: string,
     @Query('search') search?: string,
+    @Query('sortBy') sortBy?: string,
+    @Query('sortOrder') sortOrder?: string,
     @Query('page') page?: string,
     @Query('limit') limit?: string,
   ) {
@@ -120,8 +139,16 @@ export class DocumentsController {
       {
         categoryCode,
         status,
+        retentionStatus,
+        mimeType,
+        uploadedById,
+        customerId,
         branchId,
+        dateFrom,
+        dateTo,
         search,
+        sortBy,
+        sortOrder,
         page: page ? Number(page) : undefined,
         limit: limit ? Number(limit) : undefined,
       },

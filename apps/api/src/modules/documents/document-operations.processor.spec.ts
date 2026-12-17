@@ -38,6 +38,7 @@ import { ReconciliationEngineService } from './reconciliation/reconciliation-eng
 import { ReconciliationProcessor } from './reconciliation/reconciliation.processor';
 import { MalwareScanProcessor } from './scanning/malware-scan.processor';
 import { MalwareScanService } from './scanning/malware-scan.service';
+import { DocumentPurgeProcessor } from './purge/document-purge.processor';
 import { DOCUMENT_STORAGE_RECONCILIATION_JOB } from './reconciliation/reconciliation.types';
 
 describe('DocumentOperationsProcessor (Phase 6.4.4.2.3.1 Single Router Worker)', () => {
@@ -89,6 +90,9 @@ describe('DocumentOperationsProcessor (Phase 6.4.4.2.3.1 Single Router Worker)',
     const malwareScanHandler = new MalwareScanProcessor(
       {} as unknown as MalwareScanService,
     );
+    const purgeHandler = {
+      handleJob: jest.fn(),
+    } as unknown as DocumentPurgeProcessor;
 
     const router = new DocumentOperationsProcessor(
       queueConfig,
@@ -97,6 +101,7 @@ describe('DocumentOperationsProcessor (Phase 6.4.4.2.3.1 Single Router Worker)',
       uploadCleanupHandler,
       reconciliationHandler,
       malwareScanHandler,
+      purgeHandler,
     );
 
     return {

@@ -23,9 +23,18 @@ import {
   MalwareScanJobPayload,
   MalwareScanJobResult,
 } from './scanning/malware-scan.types';
+import { DocumentPurgeProcessor } from './purge/document-purge.processor';
+import {
+  DOCUMENT_PURGE_JOB,
+  DocumentPurgeJobPayload,
+} from './purge/document-purge.types';
+import type { PurgeExecutionBatchResult } from './purge/purge-task.service';
 
 export type DocumentOperationsJobPayload =
-  UploadCleanupJobPayload | ReconciliationRunOptions | MalwareScanJobPayload;
+  | UploadCleanupJobPayload
+  | ReconciliationRunOptions
+  | MalwareScanJobPayload
+  | DocumentPurgeJobPayload;
 
 /**
  * Single router worker for QUEUE_NAMES.DOCUMENT_OPERATIONS.
@@ -44,6 +53,7 @@ export class DocumentOperationsProcessor extends BaseQueueProcessor<
     private readonly uploadCleanupHandler: UploadCleanupProcessor,
     private readonly reconciliationHandler: ReconciliationProcessor,
     private readonly malwareScanHandler: MalwareScanProcessor,
+    private readonly purgeHandler: DocumentPurgeProcessor,
   ) {
     super(
       QUEUE_NAMES.DOCUMENT_OPERATIONS,
@@ -71,6 +81,11 @@ export class DocumentOperationsProcessor extends BaseQueueProcessor<
       case DOCUMENT_MALWARE_SCAN_JOB:
         return this.malwareScanHandler.handleJob(
           job as Job<MalwareScanJobPayload, MalwareScanJobResult>,
+          signal,
+        );
+      case DOCUMENT_PURGE_JOB:
+        return this.purgeHandler.handleJob(
+          job as Job<DocumentPurgeJobPayload, PurgeExecutionBatchResult>,
           signal,
         );
       default:

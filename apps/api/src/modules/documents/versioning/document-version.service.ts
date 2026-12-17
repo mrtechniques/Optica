@@ -30,6 +30,7 @@ import {
 import { FileValidationService } from '../validation/file-validation.service';
 import { OoxmlValidationSemaphore } from '../validation/ooxml-validation-semaphore';
 import { validateZipOoxmlStream } from '../validation/zip-ooxml.validator';
+import { LegalHoldService } from '../legal-hold/legal-hold.service';
 import { RetentionPolicyService } from '../retention/retention-policy.service';
 import { MalwareScanService } from '../scanning/malware-scan.service';
 
@@ -52,6 +53,7 @@ export class DocumentVersionService {
     private readonly documentAudit: DocumentAuditService,
     @Optional() private readonly malwareScanService?: MalwareScanService,
     @Optional() private readonly retentionService?: RetentionPolicyService,
+    @Optional() private readonly legalHoldService?: LegalHoldService,
   ) {}
 
   async listVersions(ctx: StaffAccessContext, documentId: string) {
@@ -369,6 +371,14 @@ export class DocumentVersionService {
               )
             : nextDoc;
 
+          if (this.legalHoldService) {
+            await this.legalHoldService.syncDocumentLegacyCacheForDocInTx(
+              tx,
+              docWithRetention,
+              ctx.userId,
+            );
+          }
+
           return { nextDoc: docWithRetention, createdVersion };
         },
       );
@@ -606,6 +616,14 @@ export class DocumentVersionService {
                 },
               )
             : nextDoc;
+
+          if (this.legalHoldService) {
+            await this.legalHoldService.syncDocumentLegacyCacheForDocInTx(
+              tx,
+              docWithRetention,
+              ctx.userId,
+            );
+          }
 
           return {
             nextDoc: docWithRetention,

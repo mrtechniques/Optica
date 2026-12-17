@@ -10,6 +10,7 @@ import {
   StaffAccessContext,
 } from '../access/document-access.service';
 import { DocumentAuditService } from '../audit/document-audit.service';
+import { LegalHoldService } from '../legal-hold/legal-hold.service';
 import { RetentionLinkGuardService } from '../retention/retention-link-guard.service';
 import { StorageQuotaService } from '../upload/storage-quota.service';
 
@@ -21,6 +22,7 @@ export class DocumentLifecycleService {
     private readonly documentAudit: DocumentAuditService,
     private readonly quotaService: StorageQuotaService,
     @Optional() private readonly linkGuard?: RetentionLinkGuardService,
+    @Optional() private readonly legalHoldService?: LegalHoldService,
   ) {}
 
   async archiveDocument(
@@ -195,6 +197,16 @@ export class DocumentLifecycleService {
     const updated = await this.quotaService.withOrganizationQuotaLock(
       ctx.organizationId,
       async (tx) => {
+        if (this.legalHoldService) {
+          await this.legalHoldService.acquireDocumentScopeLocksInTx(tx, {
+            id: doc.id,
+            organizationId: ctx.organizationId,
+            customerId: doc.customerId,
+            patientId: doc.patientId,
+            salesInvoiceId: doc.salesInvoiceId,
+          });
+        }
+
         await tx.$queryRaw`
           SELECT id FROM documents
           WHERE id = ${doc.id}::uuid AND organization_id = ${ctx.organizationId}::uuid
@@ -205,11 +217,14 @@ export class DocumentLifecycleService {
           where: { id: doc.id, organizationId: ctx.organizationId },
           select: {
             id: true,
+            organizationId: true,
             status: true,
             legalHold: true,
             legalHoldReason: true,
             retentionStatus: true,
             retentionUntil: true,
+            customerId: true,
+            patientId: true,
             salesInvoiceId: true,
             purchaseOrderId: true,
             grnId: true,
@@ -221,10 +236,23 @@ export class DocumentLifecycleService {
           throw new ConflictException('Document is already deleted');
         }
 
-        if (current.legalHold) {
+        const activeHolds = this.legalHoldService
+          ? await this.legalHoldService.findActiveHoldsForDocumentInTx(tx, {
+              id: current.id,
+              organizationId: current.organizationId,
+              customerId: current.customerId,
+              patientId: current.patientId,
+              salesInvoiceId: current.salesInvoiceId,
+            })
+          : [];
+
+        if (activeHolds.length > 0 || current.legalHold) {
           blockedAudit = {
             action: 'DELETE_BLOCKED_LEGAL_HOLD',
-            reason: current.legalHoldReason ?? 'Active legal hold',
+            reason:
+              activeHolds[0]?.reason ??
+              current.legalHoldReason ??
+              'Active legal hold',
           };
           return null;
         }

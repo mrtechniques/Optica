@@ -13,6 +13,8 @@ import {
 } from '../access/document-access.service';
 import { DocumentAuditService } from '../audit/document-audit.service';
 import { DocumentStorageService } from '../storage/storage.service';
+import { StorageConfigService } from '../storage/storage-config.service';
+import { StorageQuotaService } from '../upload/storage-quota.service';
 import { normalizeSafeFileName } from '../validation/file-type-policy';
 
 const SAFE_PREVIEW_MIMES = new Set<string>([
@@ -39,21 +41,13 @@ export class DocumentRetrievalService {
     private readonly accessService: DocumentAccessService,
     private readonly storageService: DocumentStorageService,
     private readonly documentAudit: DocumentAuditService,
+    private readonly quotaService: StorageQuotaService,
+    private readonly storageConfig: StorageConfigService,
   ) {}
 
-  async listDocuments(
+  private buildSecurityFilters(
     ctx: StaffAccessContext,
-    query?: {
-      categoryCode?: string;
-      status?: string;
-      branchId?: string;
-      search?: string;
-      page?: number;
-      limit?: number;
-    },
-  ) {
-    const page = Math.max(1, query?.page ?? 1);
-    const limit = Math.min(100, Math.max(1, query?.limit ?? 20));
+  ): Prisma.DocumentWhereInput[] {
     const hasClinicalPerm = ctx.permissions.includes(
       OPTICA_PERMISSIONS.CLINIC_VIEW_PATIENT_CLINICAL,
     );
@@ -99,15 +93,181 @@ export class DocumentRetrievalService {
           },
     );
 
+    return securityFilters;
+  }
+
+  async getOverview(ctx: StaffAccessContext) {
+    const securityFilters = this.buildSecurityFilters(ctx);
+    const baseWhere: Prisma.DocumentWhereInput = {
+      organizationId: ctx.organizationId,
+      AND: securityFilters,
+    };
+
+    const [
+      statusGroups,
+      pendingUploadSessionsCount,
+      usage,
+      effectiveQuota,
+      purgeRequestsPendingCount,
+      purgeTasksActiveCount,
+    ] = await Promise.all([
+      this.prisma.document.groupBy({
+        by: ['status'],
+        where: baseWhere,
+        _count: { _all: true },
+      }),
+      this.prisma.documentUploadSession.count({
+        where: {
+          organizationId: ctx.organizationId,
+          status: { in: ['RESERVED', 'UPLOADING'] },
+        },
+      }),
+      this.prisma.documentStorageUsage.findUnique({
+        where: { organizationId: ctx.organizationId },
+      }),
+      this.quotaService.resolveEffectiveQuota(ctx.organizationId),
+      this.prisma.documentPurgeRequest.count({
+        where: { organizationId: ctx.organizationId, status: 'REQUESTED' },
+      }),
+      this.prisma.documentPurgeTask.count({
+        where: {
+          organizationId: ctx.organizationId,
+          status: {
+            in: [
+              'PENDING',
+              'CLAIMED',
+              'IN_PROGRESS',
+              'PARTIALLY_COMPLETED',
+              'FAILED_RETRYABLE',
+              'UNCERTAIN_STORAGE',
+            ],
+          },
+        },
+      }),
+    ]);
+
+    const counts: Record<string, number> = {};
+    let totalDocuments = 0;
+    for (const row of statusGroups) {
+      counts[row.status] = row._count._all;
+      totalDocuments += row._count._all;
+    }
+
+    const usedBytes = BigInt(usage?.usedBytes ?? 0);
+    const reservedBytes = BigInt(usage?.reservedBytes ?? 0);
+    const archivedBytes = BigInt(usage?.archivedBytes ?? 0);
+    const maxBytes = effectiveQuota.maxBytes;
+    const availableBytes =
+      maxBytes !== null
+        ? maxBytes > usedBytes + reservedBytes
+          ? maxBytes - usedBytes - reservedBytes
+          : BigInt(0)
+        : null;
+
+    return {
+      counts: {
+        totalDocuments,
+        available:
+          (counts['AVAILABLE'] ?? 0) + (counts['SCAN_NOT_CONFIGURED'] ?? 0),
+        archived: counts['ARCHIVED'] ?? 0,
+        deleted: counts['DELETED'] ?? 0,
+        deletionPending: counts['DELETION_PENDING'] ?? 0,
+        purged: counts['PURGED'] ?? 0,
+        quarantined: counts['QUARANTINED'] ?? 0,
+        pendingScan: counts['PENDING_SCAN'] ?? 0,
+        failed: counts['FAILED'] ?? 0,
+        pendingUploadSessions: pendingUploadSessionsCount,
+        purgeRequestsPending: purgeRequestsPendingCount,
+        purgeTasksActive: purgeTasksActiveCount,
+      },
+      storage: {
+        usedBytes: usedBytes.toString(),
+        reservedBytes: reservedBytes.toString(),
+        archivedBytes: archivedBytes.toString(),
+        fileCount: usage?.fileCount ?? 0,
+        isUnlimited: effectiveQuota.isUnlimited,
+        maxStorageMb: effectiveQuota.maxStorageMb,
+        maxBytes: maxBytes?.toString() ?? null,
+        availableBytes: availableBytes?.toString() ?? null,
+        quotaSource: effectiveQuota.source,
+      },
+      health: {
+        storageProvider: this.storageConfig.getProviderType(),
+        scannerProvider: this.storageConfig.getScannerProvider(),
+        purgeExecutionEnabled: this.storageConfig.isPurgeExecutionEnabled(),
+        purgeSchedulerEnabled: this.storageConfig.isPurgeSchedulerEnabled(),
+      },
+    };
+  }
+
+  async listDocuments(
+    ctx: StaffAccessContext,
+    query?: {
+      categoryCode?: string;
+      status?: string;
+      retentionStatus?: string;
+      mimeType?: string;
+      uploadedById?: string;
+      customerId?: string;
+      branchId?: string;
+      dateFrom?: string;
+      dateTo?: string;
+      search?: string;
+      sortBy?: string;
+      sortOrder?: string;
+      page?: number;
+      limit?: number;
+    },
+  ) {
+    const page = Math.max(1, query?.page ?? 1);
+    const limit = Math.min(100, Math.max(1, query?.limit ?? 20));
+    const securityFilters = this.buildSecurityFilters(ctx);
+
+    const createdAtFilter: Prisma.DateTimeFilter<'Document'> = {};
+    if (query?.dateFrom) {
+      const from = new Date(query.dateFrom);
+      if (!Number.isNaN(from.getTime())) createdAtFilter.gte = from;
+    }
+    if (query?.dateTo) {
+      const to = new Date(query.dateTo);
+      if (!Number.isNaN(to.getTime())) createdAtFilter.lte = to;
+    }
+
+    const allowedSortFields = new Set([
+      'createdAt',
+      'title',
+      'fileSizeBytes',
+      'status',
+    ]);
+    const sortField = allowedSortFields.has(query?.sortBy ?? '')
+      ? (query!.sortBy as 'createdAt' | 'title' | 'fileSizeBytes' | 'status')
+      : 'createdAt';
+    const sortDir: Prisma.SortOrder =
+      query?.sortOrder === 'asc' ? 'asc' : 'desc';
+
     const where: Prisma.DocumentWhereInput = {
       organizationId: ctx.organizationId,
       status: query?.status
         ? (query.status as Prisma.EnumDocumentStatusFilter<'Document'>)
-        : { notIn: ['DELETED', 'DELETION_PENDING', 'UPLOADING'] },
+        : { notIn: ['DELETED', 'DELETION_PENDING', 'PURGED', 'UPLOADING'] },
       ...(query?.categoryCode
         ? { categoryCode: query.categoryCode.trim().toUpperCase() }
         : {}),
+      ...(query?.retentionStatus
+        ? {
+            retentionStatus:
+              query.retentionStatus as Prisma.EnumDocumentRetentionStatusFilter<'Document'>,
+          }
+        : {}),
+      ...(query?.mimeType
+        ? { mimeType: { contains: query.mimeType.trim(), mode: 'insensitive' } }
+        : {}),
+      ...(query?.uploadedById ? { uploadedById: query.uploadedById } : {}),
+      ...(query?.customerId ? { customerId: query.customerId } : {}),
       ...(query?.branchId ? { branchId: query.branchId } : {}),
+      ...(Object.keys(createdAtFilter).length > 0
+        ? { createdAt: createdAtFilter }
+        : {}),
       ...(query?.search
         ? {
             OR: [
@@ -130,7 +290,7 @@ export class DocumentRetrievalService {
     const [items, total] = await Promise.all([
       this.prisma.document.findMany({
         where,
-        orderBy: { createdAt: 'desc' },
+        orderBy: { [sortField]: sortDir },
         skip: (page - 1) * limit,
         take: limit,
       }),

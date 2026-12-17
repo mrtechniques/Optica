@@ -161,4 +161,51 @@ export class StorageConfigService {
           : 104_857_600,
     };
   }
+
+  isPurgeExecutionEnabled(): boolean {
+    const raw = this.configService.get<boolean | string>(
+      'DOCUMENT_PURGE_EXECUTION_ENABLED',
+    );
+    return raw === true || raw === 'true';
+  }
+
+  isPurgeSchedulerEnabled(): boolean {
+    const raw = this.configService.get<boolean | string>(
+      'DOCUMENT_PURGE_SCHEDULER_ENABLED',
+    );
+    return raw === true || raw === 'true';
+  }
+
+  getPurgeGracePeriodMs(): number {
+    const raw = this.configService.get<number | string>(
+      'DOCUMENT_PURGE_GRACE_PERIOD_MS',
+    );
+    if (raw === undefined || raw === null || raw === '') {
+      return 86_400_000; // 24h default operational grace period
+    }
+    const parsed = Number(raw);
+    return Number.isInteger(parsed) && parsed >= 0 ? parsed : 86_400_000;
+  }
+
+  getPurgeClaimLeaseMs(): number {
+    const raw = this.configService.get<number | string>(
+      'DOCUMENT_PURGE_CLAIM_LEASE_MS',
+    );
+    if (raw === undefined || raw === null || raw === '') {
+      return 120_000;
+    }
+    const parsed = Number(raw);
+    return Number.isInteger(parsed) && parsed >= 5_000 ? parsed : 120_000;
+  }
+
+  getPurgeIntervalMinutes(): number {
+    const raw = this.configService.get<number | string>(
+      'DOCUMENT_PURGE_INTERVAL_MINUTES',
+    );
+    if (raw === undefined || raw === null || raw === '') {
+      return 15;
+    }
+    const parsed = Number(raw);
+    return Number.isInteger(parsed) && parsed >= 1 ? parsed : 15;
+  }
 }

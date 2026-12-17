@@ -29,6 +29,14 @@ import { MalwareScanProcessor } from './scanning/malware-scan.processor';
 import { MalwareScanService } from './scanning/malware-scan.service';
 import { PlatformScanBackfillController } from './scanning/platform-scan-backfill.controller';
 import { ScanBackfillService } from './scanning/scan-backfill.service';
+import { LegalHoldController } from './legal-hold/legal-hold.controller';
+import { LegalHoldService } from './legal-hold/legal-hold.service';
+import { PurgeEligibilityService } from './purge/purge-eligibility.service';
+import { PurgeRequestController } from './purge/purge-request.controller';
+import { PurgeRequestService } from './purge/purge-request.service';
+import { PurgeTaskService } from './purge/purge-task.service';
+import { DocumentPurgeProcessor } from './purge/document-purge.processor';
+import { DocumentPurgeScheduler } from './purge/document-purge.scheduler';
 import { PlatformRetentionController } from './retention/platform-retention.controller';
 import { RetentionController } from './retention/retention.controller';
 import { RetentionLinkGuardService } from './retention/retention-link-guard.service';
@@ -49,6 +57,7 @@ import { OoxmlValidationSemaphore } from './validation/ooxml-validation-semaphor
   controllers: [
     DocumentsUploadController,
     ReconciliationController,
+    PurgeRequestController,
     DocumentsController,
     UploadCleanupController,
     PlatformReconciliationController,
@@ -56,6 +65,7 @@ import { OoxmlValidationSemaphore } from './validation/ooxml-validation-semaphor
     PlatformScanBackfillController,
     RetentionController,
     PlatformRetentionController,
+    LegalHoldController,
   ],
   providers: [
     DocumentAuditService,
@@ -89,6 +99,12 @@ import { OoxmlValidationSemaphore } from './validation/ooxml-validation-semaphor
     ScanBackfillService,
     RetentionLinkGuardService,
     RetentionPolicyService,
+    LegalHoldService,
+    PurgeEligibilityService,
+    PurgeRequestService,
+    PurgeTaskService,
+    DocumentPurgeProcessor,
+    DocumentPurgeScheduler,
     DocumentOperationsProcessor,
   ],
   exports: [
@@ -117,6 +133,10 @@ import { OoxmlValidationSemaphore } from './validation/ooxml-validation-semaphor
     ScanBackfillService,
     RetentionLinkGuardService,
     RetentionPolicyService,
+    LegalHoldService,
+    PurgeEligibilityService,
+    PurgeRequestService,
+    PurgeTaskService,
   ],
 })
 export class DocumentsModule {}

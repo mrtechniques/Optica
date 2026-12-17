@@ -788,6 +788,9 @@ model User {
   placedLegalHoldCases          LegalHoldCase[]                @relation("LegalHoldPlacedBy")
   releasedLegalHoldCases        LegalHoldCase[]                @relation("LegalHoldReleasedBy")
   legalHoldEvents               LegalHoldEvent[]               @relation("LegalHoldEventActor")
+  requestedPurges               DocumentPurgeRequest[]         @relation("PurgeRequester")
+  decidedPurges                 DocumentPurgeRequest[]         @relation("PurgeDecisionBy")
+  cancelledPurges               DocumentPurgeRequest[]         @relation("PurgeCancelledBy")
   deletionAuthorizedDocuments   Document[]                     @relation("DocumentDeletionAuthorizedBy")
   deletedDocuments              Document[]                     @relation("DocumentDeletedBy")
   uploadedDocumentVersions      DocumentVersion[]              @relation("DocumentVersionUploadedBy")
@@ -978,6 +981,8 @@ model Organization {
   documentRetentionPolicies DocumentRetentionPolicy[]
   legalHoldCases            LegalHoldCase[]
   legalHoldEvents           LegalHoldEvent[]
+  purgeRequests             DocumentPurgeRequest[]
+  purgeTasks                DocumentPurgeTask[]
   documents                 Document[]
   documentShares            DocumentShare[]
   documentAccessLogs        DocumentAccessLog[]
@@ -5997,6 +6002,7 @@ enum DocumentStatus {
   ARCHIVED
   DELETION_PENDING
   DELETED
+  PURGED
 }
 
 enum DocumentScanStatus {
@@ -6167,6 +6173,9 @@ model Document {
   deletionReason         String?                 @map("deletion_reason") @db.VarChar(500)
   deletedById            String?                 @map("deleted_by_id") @db.Uuid
   deletedAt              DateTime?               @map("deleted_at") @db.Timestamptz(6)
+  purgedAt               DateTime?               @map("purged_at") @db.Timestamptz(6)
+  purgedByTaskId         String?                 @map("purged_by_task_id") @db.Uuid
+  purgeReceiptSummary    Json?                   @map("purge_receipt_summary")
 
   customerId             String?                 @map("customer_id") @db.Uuid
   patientId              String?                 @map("patient_id") @db.Uuid
@@ -6213,6 +6222,8 @@ model Document {
   accessLogs           DocumentAccessLog[]
   uploadSessions       DocumentUploadSession[]
   storageReservations  DocumentStorageReservation[]
+  purgeRequests        DocumentPurgeRequest[]
+  purgeTasks           DocumentPurgeTask[]
 
   @@unique([organizationId, documentNumber])
   @@index([organizationId, status, createdAt])
@@ -6248,6 +6259,9 @@ model DocumentVersion {
   scanAttemptCount      Int                @default(0) @map("scan_attempt_count")
   lastScanError         String?            @map("last_scan_error") @db.VarChar(500)
   scanJobId             String?            @map("scan_job_id") @db.VarChar(120)
+  purgedAt              DateTime?          @map("purged_at") @db.Timestamptz(6)
+  purgeOutcome          String?            @map("purge_outcome") @db.VarChar(40)
+  purgeTaskId           String?            @map("purge_task_id") @db.Uuid
   createdAt             DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
 
   document   Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
@@ -6631,4 +6645,139 @@ model LegalHoldEvent {
 
   @@index([organizationId, legalHoldCaseId, createdAt])
   @@map("legal_hold_events")
+}
+
+enum DocumentPurgeRequestStatus {
+  REQUESTED
+  APPROVED
+  REJECTED
+  CANCELLED
+  EXPIRED
+}
+
+model DocumentPurgeRequest {
+  id                       String                     @id @default(uuid()) @db.Uuid
+  organizationId           String                     @map("organization_id") @db.Uuid
+  documentId               String                     @map("document_id") @db.Uuid
+  status                   DocumentPurgeRequestStatus @default(REQUESTED)
+  requesterUserId          String                     @map("requester_user_id") @db.Uuid
+  requestReason            String                     @map("request_reason") @db.VarChar(500)
+  requestedAt              DateTime                   @default(now()) @map("requested_at") @db.Timestamptz(6)
+  expiresAt                DateTime                   @map("expires_at") @db.Timestamptz(6)
+  retentionPolicyId        String?                    @map("retention_policy_id") @db.Uuid
+  retentionPolicyVersion   Int?                       @map("retention_policy_version")
+  retentionUntilSnapshot   DateTime?                  @map("retention_until_snapshot") @db.Timestamptz(6)
+  requiresLegalReview      Boolean                    @default(false) @map("requires_legal_review")
+  requiresSeparateApprover Boolean                    @default(true) @map("requires_separate_approver")
+  eligibilitySummary       Json                       @map("eligibility_summary")
+  lastEligibilityCheckedAt DateTime                   @map("last_eligibility_checked_at") @db.Timestamptz(6)
+  decisionByUserId         String?                    @map("decision_by_user_id") @db.Uuid
+  decidedAt                DateTime?                  @map("decided_at") @db.Timestamptz(6)
+  decisionReason           String?                    @map("decision_reason") @db.VarChar(500)
+  cancelledByUserId        String?                    @map("cancelled_by_user_id") @db.Uuid
+  cancelledAt              DateTime?                  @map("cancelled_at") @db.Timestamptz(6)
+  cancellationReason       String?                    @map("cancellation_reason") @db.VarChar(500)
+  createdAt                DateTime                   @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                DateTime                   @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  document     Document     @relation(fields: [documentId], references: [id], onDelete: Restrict)
+  requester    User         @relation("PurgeRequester", fields: [requesterUserId], references: [id], onDelete: Restrict)
+  decisionBy   User?        @relation("PurgeDecisionBy", fields: [decisionByUserId], references: [id], onDelete: SetNull)
+  cancelledBy  User?        @relation("PurgeCancelledBy", fields: [cancelledByUserId], references: [id], onDelete: SetNull)
+  purgeTask    DocumentPurgeTask?
+
+  @@index([organizationId, status, requestedAt])
+  @@index([organizationId, documentId, createdAt])
+  @@map("document_purge_requests")
+}
+
+enum DocumentPurgeTaskStatus {
+  PENDING
+  CLAIMED
+  IN_PROGRESS
+  PARTIALLY_COMPLETED
+  FAILED_RETRYABLE
+  UNCERTAIN_STORAGE
+  COMPLETED
+  CANCELLED
+  BLOCKED
+}
+
+enum DocumentPurgeVersionOutcome {
+  PENDING
+  DELETED
+  ALREADY_MISSING
+  SKIPPED_SHARED_REFERENCE
+  FAILED_RETRYABLE
+  UNCERTAIN_OUTCOME
+}
+
+model DocumentPurgeTask {
+  id                         String                  @id @default(uuid()) @db.Uuid
+  organizationId             String                  @map("organization_id") @db.Uuid
+  documentId                 String                  @map("document_id") @db.Uuid
+  purgeRequestId             String                  @unique @map("purge_request_id") @db.Uuid
+  status                     DocumentPurgeTaskStatus @default(PENDING)
+  gracePeriodEndsAt          DateTime                @map("grace_period_ends_at") @db.Timestamptz(6)
+  claimToken                 String?                 @map("claim_token") @db.VarChar(120)
+  claimedByWorker            String?                 @map("claimed_by_worker") @db.VarChar(120)
+  claimedAt                  DateTime?               @map("claimed_at") @db.Timestamptz(6)
+  leaseExpiresAt             DateTime?               @map("lease_expires_at") @db.Timestamptz(6)
+  attemptCount               Int                     @default(0) @map("attempt_count")
+  maxAttempts                Int                     @default(5) @map("max_attempts")
+  nextRetryAt                DateTime?               @map("next_retry_at") @db.Timestamptz(6)
+  lastErrorCode              String?                 @map("last_error_code") @db.VarChar(80)
+  lastErrorMessage           String?                 @map("last_error_message") @db.VarChar(500)
+  blockedReason              String?                 @map("blocked_reason") @db.VarChar(500)
+  quotaReleased              Boolean                 @default(false) @map("quota_released")
+  quotaReleasedBytes         BigInt                  @default(0) @map("quota_released_bytes")
+  quotaReleasedArchivedBytes BigInt                  @default(0) @map("quota_released_archived_bytes")
+  quotaReleasedFileCount     Int                     @default(0) @map("quota_released_file_count")
+  quotaReleasedAt            DateTime?               @map("quota_released_at") @db.Timestamptz(6)
+  totalVersions              Int                     @default(0) @map("total_versions")
+  completedVersions          Int                     @default(0) @map("completed_versions")
+  completedAt                DateTime?               @map("completed_at") @db.Timestamptz(6)
+  cancelledAt                DateTime?               @map("cancelled_at") @db.Timestamptz(6)
+  bullmqJobId                String?                 @map("bullmq_job_id") @db.VarChar(120)
+  createdAt                  DateTime                @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                  DateTime                @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization               @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  document     Document                   @relation(fields: [documentId], references: [id], onDelete: Restrict)
+  purgeRequest DocumentPurgeRequest       @relation(fields: [purgeRequestId], references: [id], onDelete: Restrict)
+  versions     DocumentPurgeTaskVersion[]
+
+  @@index([organizationId, status, gracePeriodEndsAt])
+  @@index([status, leaseExpiresAt])
+  @@index([status, nextRetryAt])
+  @@map("document_purge_tasks")
+}
+
+model DocumentPurgeTaskVersion {
+  id                      String                      @id @default(uuid()) @db.Uuid
+  purgeTaskId             String                      @map("purge_task_id") @db.Uuid
+  organizationId          String                      @map("organization_id") @db.Uuid
+  documentId              String                      @map("document_id") @db.Uuid
+  documentVersionId       String                      @map("document_version_id") @db.Uuid
+  versionNumber           Int                         @map("version_number")
+  storageProvider         String                      @map("storage_provider") @db.VarChar(40)
+  storageKey              String                      @map("storage_key") @db.VarChar(500)
+  fileSizeBytes           BigInt                      @map("file_size_bytes")
+  attemptKey              String                      @map("attempt_key") @db.VarChar(120)
+  outcome                 DocumentPurgeVersionOutcome @default(PENDING)
+  providerVerifiedAbsent  Boolean                     @default(false) @map("provider_verified_absent")
+  sharedReferenceDetected Boolean                     @default(false) @map("shared_reference_detected")
+  lastAttemptAt           DateTime?                   @map("last_attempt_at") @db.Timestamptz(6)
+  completedAt             DateTime?                   @map("completed_at") @db.Timestamptz(6)
+  errorMessage            String?                     @map("error_message") @db.VarChar(500)
+  createdAt               DateTime                    @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt               DateTime                    @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  purgeTask DocumentPurgeTask @relation(fields: [purgeTaskId], references: [id], onDelete: Restrict)
+
+  @@unique([purgeTaskId, documentVersionId])
+  @@index([organizationId, storageKey])
+  @@index([purgeTaskId, outcome])
+  @@map("document_purge_task_versions")
 }

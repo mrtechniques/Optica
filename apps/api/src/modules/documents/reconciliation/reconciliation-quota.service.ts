@@ -61,17 +61,24 @@ export class ReconciliationQuotaService {
         where: {
           organizationId,
           OR: [
-            { status: { notIn: ['UPLOADING', 'FAILED', 'DELETED'] } },
-            { status: 'DELETED', versions: { some: {} } },
-            { status: 'FAILED', versions: { some: {} } },
+            { status: { notIn: ['UPLOADING', 'FAILED', 'DELETED', 'PURGED'] } },
+            {
+              status: 'DELETED',
+              versions: { some: { purgedAt: null } },
+            },
+            {
+              status: 'FAILED',
+              versions: { some: { purgedAt: null } },
+            },
           ],
         },
       }),
       client.documentVersion.aggregate({
         where: {
+          purgedAt: null,
           document: {
             organizationId,
-            status: { not: 'UPLOADING' },
+            status: { notIn: ['UPLOADING', 'PURGED'] },
           },
         },
         _sum: { fileSizeBytes: true },

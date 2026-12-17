@@ -8,6 +8,7 @@ import {
   Boxes,
   Building2,
   ChevronRight,
+  FileText,
   FlaskConical,
   GitBranch,
   Glasses,
@@ -230,6 +231,10 @@ export function WorkspaceShell({
     ctx?.isSuperAdmin ||
     permissions.has(OPTICA_PERMISSIONS.ANALYTICS_VIEW_DASHBOARD) ||
     permissions.has(OPTICA_PERMISSIONS.REPORTS_READ);
+  const canViewDocuments =
+    ctx?.isOwner ||
+    ctx?.isSuperAdmin ||
+    permissions.has(OPTICA_PERMISSIONS.DOCUMENTS_VIEW);
 
   const navItems = [
     ...(canViewOrg
@@ -374,6 +379,16 @@ export function WorkspaceShell({
             label: 'Analytics',
             href: '/organization/analytics',
             icon: BarChart3,
+            exact: false,
+          },
+        ]
+      : []),
+    ...(canViewDocuments
+      ? [
+          {
+            label: 'Documents',
+            href: '/organization/documents',
+            icon: FileText,
             exact: false,
           },
         ]

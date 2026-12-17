@@ -129,6 +129,16 @@ export class CustomerPortalDocumentsService {
           'Document storage object is not yet available for download',
         );
       }
+      if (
+        clinicalDoc.document &&
+        (clinicalDoc.document.status === 'DELETED' ||
+          clinicalDoc.document.status === 'DELETION_PENDING' ||
+          clinicalDoc.document.status === 'PURGED')
+      ) {
+        throw new ForbiddenException(
+          'Document is not available for portal access',
+        );
+      }
 
       const versionNumber = clinicalDoc.document?.currentVersionNumber ?? 1;
       const token = this.signAccessToken({
@@ -248,6 +258,7 @@ export class CustomerPortalDocumentsService {
     if (
       doc.status === 'DELETED' ||
       doc.status === 'DELETION_PENDING' ||
+      doc.status === 'PURGED' ||
       doc.status === 'QUARANTINED' ||
       doc.status === 'FAILED' ||
       doc.status === 'UPLOADING' ||

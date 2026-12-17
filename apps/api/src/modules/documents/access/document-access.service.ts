@@ -40,7 +40,11 @@ export class DocumentAccessService {
       throw new NotFoundException('Document not found');
     }
 
-    if (doc.status === 'DELETED' || doc.status === 'DELETION_PENDING') {
+    if (
+      doc.status === 'DELETED' ||
+      doc.status === 'DELETION_PENDING' ||
+      doc.status === 'PURGED'
+    ) {
       await this.documentAudit.recordAccess({
         organizationId: ctx.organizationId,
         documentId: doc.id,
@@ -272,7 +276,11 @@ export class DocumentAccessService {
       userAgent?: string;
     },
   ): Promise<void> {
-    if (doc.status === 'DELETED' || doc.status === 'DELETION_PENDING') {
+    if (
+      doc.status === 'DELETED' ||
+      doc.status === 'DELETION_PENDING' ||
+      doc.status === 'PURGED'
+    ) {
       await this.documentAudit.recordAccess({
         organizationId: doc.organizationId,
         documentId: doc.id,
