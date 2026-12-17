@@ -748,6 +748,15 @@ export class DataImportService {
         if (!variantId) rowErrors.push(`SKU not found: ${sku || '(empty)'}`);
         if (!resolvedBranchId) {
           rowErrors.push(`Branch code not found: ${branchCode || '(empty)'}`);
+        } else if (
+          !context.isOwner &&
+          !context.isSuperAdmin &&
+          context.authorizedBranches.length > 0 &&
+          !context.authorizedBranches.some((b) => b.id === resolvedBranchId)
+        ) {
+          rowErrors.push(
+            `Unauthorized branch code for opening stock: ${branchCode || resolvedBranchId}`,
+          );
         }
         if (!Number.isInteger(qty) || qty <= 0) {
           rowErrors.push('opening_quantity must be a positive integer');
@@ -901,8 +910,12 @@ export class DataImportService {
 
     const duplicatePolicy = dto.duplicatePolicy ?? job.duplicatePolicy;
     const now = new Date();
-    await this.prisma.dataImportJob.update({
-      where: { id: job.id },
+    const claimed = await this.prisma.dataImportJob.updateMany({
+      where: {
+        id: job.id,
+        organizationId: context.organizationId,
+        status: { in: ['VALIDATED', 'COMPLETED_WITH_ERRORS', 'FAILED'] },
+      },
       data: {
         status: 'PROCESSING',
         duplicatePolicy,
@@ -910,6 +923,11 @@ export class DataImportService {
         startedAt: job.startedAt ?? now,
       },
     });
+    if (claimed.count === 0) {
+      throw new ConflictException(
+        'Import job is already being processed or not in a validatable/retryable state',
+      );
+    }
 
     const pendingRows = await this.prisma.dataImportRow.findMany({
       where: {
@@ -944,6 +962,7 @@ export class DataImportService {
       const batch = pendingRows.slice(i, i + IMPORT_BATCH_SIZE);
       for (const row of batch) {
         const d = row.normalizedData as Record<string, unknown>;
+        const wasFresh = row.status === 'VALID';
         try {
           if (row.action === 'UPDATE' && duplicatePolicy === 'SKIP') {
             await this.prisma.dataImportRow.update({
@@ -951,7 +970,7 @@ export class DataImportService {
               data: { status: 'SKIPPED' },
             });
             skippedCount++;
-            processedRows++;
+            if (wasFresh) processedRows++;
             continue;
           }
 
@@ -1089,10 +1108,13 @@ export class DataImportService {
             });
             createdCount++;
           }
-          processedRows++;
+          if (row.status === 'VALID') {
+            processedRows++;
+          }
         } catch (err) {
-          failedCount++;
-          processedRows++;
+          if (row.status === 'VALID') {
+            processedRows++;
+          }
           const msg = err instanceof Error ? err.message : String(err);
           await this.prisma.dataImportRow.update({
             where: { id: row.id },
@@ -1112,6 +1134,10 @@ export class DataImportService {
         }
       }
     }
+
+    failedCount = await this.prisma.dataImportRow.count({
+      where: { jobId: job.id, status: 'FAILED' },
+    });
 
     const finalStatus =
       failedCount > 0 || job.rejectedRows > 0

@@ -70,11 +70,45 @@ Integrated into `WorkspaceShell` (`Data Management` nav item guarded by `DATA_MA
 
 ---
 
-## 6. Verification Results
+## 6. Test Coverage Matrix
 
-- **Module 20 Unit Tests (`data-management.spec.ts`):** **6/6 passed** (formula-injection sanitization, XLSX/PDF/JSON/CSV generation, invalid signature/JSON rejection, column mapping suggestions, `CLINIC` export permission guard, historical migration financial guard).
-- **Module 20 PostgreSQL E2E (`data-management.e2e-spec.ts`):** **4/4 passed** (XLSX/JSON template downloads, guided XLSX customer import + duplicate/error handling + error report download + cross-tenant `404`, JSON product + opening stock import into authorized branch, XLSX/PDF/JSON exports + `403` permission check + cross-tenant `404`).
+| Scenario | Status | Evidence |
+|---|---|---|
+| Customer XLSX import | Implemented & Tested | `data-management.e2e-spec.ts` |
+| Customer JSON import | Implemented & Tested | `data-management.e2e-spec.ts` |
+| Product import with optical attributes | Implemented & Tested | `data-management.e2e-spec.ts` |
+| Inventory opening import | Implemented & Tested | `data-management.e2e-spec.ts` |
+| Column mapping & saved profiles | Implemented & Tested | `data-management.spec.ts`, `data-management.e2e-spec.ts` |
+| Required-field & signature validation | Implemented & Tested | `data-management.spec.ts`, `data-management.e2e-spec.ts` |
+| Duplicate `SKIP` behavior | Implemented & Tested | `data-management.e2e-spec.ts` |
+| Authorized `UPDATE_PERMITTED` behavior | Implemented & Tested | `data-management.e2e-spec.ts` |
+| Partial batch failures & error report | Implemented & Tested | `data-management.e2e-spec.ts` |
+| Retry without duplicate records | Implemented & Tested | `data-management.e2e-spec.ts` |
+| Cross-tenant & cross-branch isolation | Implemented & Tested | `data-management.e2e-spec.ts` |
+| Export filtering & category permissions | Implemented & Tested | `data-management.spec.ts`, `data-management.e2e-spec.ts` |
+| PDF, XLSX, JSON & CSV formatting | Implemented & Tested | `data-management.spec.ts`, `data-management.e2e-spec.ts` |
+| Spreadsheet formula-injection protection | Implemented & Tested | `data-management.spec.ts` |
+| Export expiration & access control | Implemented & Tested | `data-management.e2e-spec.ts` |
+| Historical financial migration safeguards | Implemented & Tested | `data-management.spec.ts`, `data-management.e2e-spec.ts` |
+| Job cancellation & recovery | Implemented & Tested | `data-management.e2e-spec.ts` |
+| Audit history (`AuditLog`) | Implemented & Tested | `data-management.e2e-spec.ts` |
+| Live Browser UAT | Deferred | Reserved for final system-wide website acceptance stage |
+
+---
+
+## 7. Technical Review Fixes & Verification Results
+
+### Fixes Applied
+1. **Web Lint (`eslint-plugin-import`):** Added `eslint-plugin-import` to `apps/web/package.json` `devDependencies` so `eslint-config-next` resolves cleanly under pnpm; `pnpm --filter web lint` now passes with 0 errors.
+2. **Concurrent Batch Claim Guard:** Added atomic `updateMany` claim in `DataImportService.confirmAndExecuteImportJob` (`status IN ('VALIDATED', 'COMPLETED_WITH_ERRORS', 'FAILED')`) so concurrent confirmations cannot execute the same batch simultaneously.
+3. **Retry Counter Accuracy:** Fixed `processedRows` and `failedCount` calculation during retries so retried rows are not double-counted.
+4. **Opening Stock Branch Authorization:** Enforced `authorizedBranches` check on `INVENTORY_OPENING` rows during validation so branch-restricted users cannot import stock into unauthorized branches.
+
+### Final Verification Results
+- **Module 20 Unit Tests (`data-management.spec.ts`):** **6/6 passed**.
+- **Module 20 PostgreSQL E2E (`data-management.e2e-spec.ts`):** **6/6 passed**.
+- **Domain Regression E2E (`customers-crm`, `catalog-inventory`, `documents-lifecycle-accounting`, `accounting`):** **4/4 suites passed (6/6 tests)**.
 - **API Lint / Typecheck / Build / Prisma Validate:** `api lint` (**0 errors**, 1 pre-existing warning), `api typecheck` (**passed**), `api build` (**passed**), `api prisma:validate` (**passed**).
-- **Web Typecheck & Build:** `web typecheck` (**passed**), `pnpm --filter web exec next build --webpack` (**passed, 245/245 routes**). `web lint` failed on `Cannot find module 'eslint-plugin-import'` (ESLint 10 peer resolution in `eslint-config-next`).
+- **Web Lint / Typecheck / Build:** `web lint` (**0 errors**, 2 unused-setter warnings), `web typecheck` (**passed**), `pnpm --filter web exec next build --webpack` (**passed, 245/245 routes**).
 - **Databases:** `prisma migrate status` confirmed **37 migrations up to date** on both `Optica` and `Optica_test`.
-- **Browser UAT:** Deferred per user instruction (`test the website can be done at last`).
+- **Remaining Limitations:** Live Browser UAT is reserved for the final OPTICA system-wide website acceptance stage, and historical invoice/opening-balance accounting posting remains intentionally guarded pending dedicated accounting-period migration tooling.
