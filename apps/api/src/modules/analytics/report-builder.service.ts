@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  GoneException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -130,12 +131,18 @@ export class ReportBuilderService {
     includeSensitiveFinance: boolean,
     includeStaffPerformance: boolean,
   ): Promise<Array<Record<string, unknown>>> {
+    const org = await this.prisma.organization.findUnique({
+      where: { id: organizationId },
+      select: { timezone: true, financialYearStartMonth: true },
+    });
     const range = resolveDateRange({
       preset:
         (filters.preset as AnalyticsDatePreset | undefined) ?? 'LAST_30_DAYS',
       fromDate:
         typeof filters.fromDate === 'string' ? filters.fromDate : undefined,
       toDate: typeof filters.toDate === 'string' ? filters.toDate : undefined,
+      timezone: org?.timezone ?? 'Asia/Kolkata',
+      financialYearStartMonth: org?.financialYearStartMonth ?? 4,
     });
 
     const queryFilters: AnalyticsQueryDto = {
@@ -570,6 +577,9 @@ export class ReportBuilderService {
       mimeType: job.mimeType,
       encoding,
       completedAt: job.completedAt,
+      expiresAt: job.completedAt
+        ? new Date(job.completedAt.getTime() + 24 * 60 * 60 * 1000)
+        : null,
     };
   }
 
@@ -584,9 +594,17 @@ export class ReportBuilderService {
     if (!job) {
       throw new NotFoundException('Export job not found.');
     }
+    const expiresAt = job.completedAt
+      ? new Date(job.completedAt.getTime() + 24 * 60 * 60 * 1000)
+      : null;
+    if (expiresAt && Date.now() > expiresAt.getTime()) {
+      throw new GoneException(
+        'Report export has expired. Please generate a new export.',
+      );
+    }
     const encoding =
       job.format === 'XLSX' || job.format === 'PDF' ? 'base64' : 'utf8';
-    return { ...job, encoding };
+    return { ...job, encoding, expiresAt };
   }
 
   async getExportDownloadBuffer(

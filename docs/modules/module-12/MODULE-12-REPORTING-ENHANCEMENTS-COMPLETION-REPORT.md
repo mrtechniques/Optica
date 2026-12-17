@@ -1,66 +1,92 @@
 # OPTICA Module 12 — Reporting, Analytics, Filtering & Export Enhancements Completion Report
 
 **Date:** 2026-12-17  
-**Status:** Implemented & Verified  
+**Final Classification:** **COMPLETE — ALL TECHNICAL ACCEPTANCE CHECKS PASSED**  
 **Scope:** Module 12 (`apps/api/src/modules/analytics/`, `apps/web/src/app/organization/analytics/`, `packages/validators/src/analytics.ts`) integrated with Module 20 (`apps/api/src/modules/data-management/formatters/export-formatter.util.ts`)
 
 ---
 
-## 1. Summary of Enhancements
+## 1. Original Scope Coverage Matrix
 
-### 1.1 Unified Filtering, Organization Timezone & Financial Year Support
-- **`packages/validators/src/analytics.ts`**:
-  - Added date presets: `THIS_WEEK`, `LAST_WEEK`, `LAST_MONTH`, `THIS_YEAR`, `LAST_YEAR`, `FINANCIAL_YEAR` (preserving existing `TODAY`, `YESTERDAY`, `LAST_7_DAYS`, `LAST_30_DAYS`, `THIS_MONTH`, `PREVIOUS_MONTH`, `THIS_QUARTER`, `THIS_FY`, `PREVIOUS_FY`, `CUSTOM`).
-  - Added `EMPLOYEE_PERFORMANCE`, `LOYALTY`, and `OPERATIONAL` to `REPORT_CATEGORIES`.
-  - Added `JSON` to `REPORT_EXPORT_FORMATS`.
-- **`apps/api/src/modules/analytics/analytics-helpers.ts`**:
-  - Upgraded `resolveDateRange` to compute exact day boundaries using the organization's `timezone` (e.g., `Asia/Kolkata`) via `Intl.DateTimeFormat` and `financialYearStartMonth` (default `4` = April).
-  - Added `applySortSearchPaginate` for consistent server-side search, sorting, and pagination.
-- **`apps/api/src/modules/analytics/dto/analytics.dto.ts`**:
-  - Extended `AnalyticsQueryDto` with `employeeId`, `customerId`, `supplierId`, `productId`, `categoryId`, `paymentMethod`, `invoiceStatus`, `transactionStatus`, `groupBy` (`day` | `week` | `month`), `search`, `sortBy`, `sortOrder`, `page`, and `limit`.
-
-### 1.2 Employee Sales & Performance Report (High Priority)
-- **`apps/api/src/modules/analytics/employee-performance.service.ts`**:
-  - Added `GET /analytics/staff/performance` and `GET /analytics/staff/:employeeId/transactions`.
-  - Computes per-employee `salesCount`, `grossSales`, `discountTotal`, `taxTotal`, `returnsCount`, `returnsAmount`, `netSales`, `averageBillValue`, `contributionPct`, `appointmentsHandled`, and `creditBalanceDue`.
-  - Computes split-payment-safe payment collections (`collectionsTotal`, `cashCollected`, `upiCollected`, `cardCollected`, `bankTransferCollected`, `chequeCollected`, `otherCollected`) from `PaymentAllocation` -> `SalePayment` (`status = 'RECORDED'`), never treating unpaid `balanceDue` credit as collected cash.
-  - Attributes `createdById = null` sales/returns cleanly to the `UNASSIGNED` bucket without misattribution.
-  - Enforces `ANALYTICS_VIEW_STAFF_PERFORMANCE` permission gating on sensitive financial columns.
-
-### 1.3 Enhanced Sales, Inventory, Loyalty & Operational Analytics
-- **`apps/api/src/modules/analytics/sales-analytics.service.ts`**:
-  - Added `groupBy` (`day` / `week` / `month`) timezone-aware trend bucketing, `employeeId` / `customerId` / `productId` / `categoryId` / `paymentMethod` / `transactionStatus` filtering, split-payment-safe collection aggregation, and `productsPaginated`.
-- **`apps/api/src/modules/analytics/inventory-analytics.service.ts`**:
-  - Added `productId` / `categoryId` filtering, `fastMovingItems` and `slowMovingItems` velocity analysis, `netMovementQuantity` reconciliation, and `stockItemsPaginated`.
-- **`apps/api/src/modules/analytics/operational-loyalty-analytics.service.ts`**:
-  - Added `GET /analytics/loyalty` (ledger-backed `LoyaltyAccount` & `LoyaltyLedgerEntry` metrics) and `GET /analytics/operational` (`Notification`, `DataImportJob`, `DataExportJob`, and Module 19 `DocumentStorageUsage`).
-
-### 1.4 Module 20 Filtered Export Integration
-- **`apps/api/src/modules/analytics/report-builder.service.ts` & `analytics.controller.ts`**:
-  - Integrated Module 20's `generateXlsxBuffer`, `generatePdfBuffer`, `generateCsvBuffer`, and `generateJsonBuffer` from `export-formatter.util.ts` (replacing the previous tab-delimited XLSX and stub PDF output).
-  - Added `GET /analytics/exports/:exportId/download` to stream raw binary/text export files with `Content-Type` and `Content-Disposition` headers.
-  - Preserved backward compatibility with existing PostgreSQL `AnalyticsReportCategory` and `ReportExportFormat` enums without requiring a database migration.
-
-### 1.5 Frontend Enhancements
-- **`apps/web/src/lib/analytics-api.ts`**: Added typed API methods for `getEmployeePerformance`, `getEmployeeTransactions`, `getLoyalty`, `getOperational`, and base64-aware export handling.
-- **`apps/web/src/components/analytics/analytics-nav.tsx`**: Upgraded `DatePresetBar` with `CUSTOM` date pickers, search input, and `CSV` / `XLSX` / `PDF` / `JSON` export buttons.
-- **`apps/web/src/app/organization/analytics/staff/page.tsx`**: Upgraded to full Employee Sales & Performance dashboard with KPI summary cards, table/chart view toggle, sortable columns, pagination, and interactive Transaction Drill-Down.
-- **`apps/web/src/app/organization/analytics/sales/page.tsx`**: Added `groupBy` (`day` / `week` / `month`), `paymentMethod` filter, custom date range, search, and credit outstanding KPI card.
+| Report / Capability | Backend Service & Endpoint | Frontend Page / Component | Status |
+|---|---|---|---|
+| **Sales Reports** (daily/weekly/monthly/custom, branch, payment method, credit vs collected, returns) | `SalesAnalyticsService` (`GET /analytics/sales`) | `apps/web/src/app/organization/analytics/sales/page.tsx` | **IMPLEMENTED AND VERIFIED** |
+| **Employee Sales & Performance** (gross, returns, net, split collections vs credit, ABV, contribution %, unassigned, drill-down) | `EmployeePerformanceService` (`GET /analytics/staff/performance`, `GET /analytics/staff/:employeeId/transactions`) | `apps/web/src/app/organization/analytics/staff/page.tsx` | **IMPLEMENTED AND VERIFIED** |
+| **Branch Performance** (multi-branch comparison & consolidated totals) | `BranchStaffAnalyticsService.getBranchComparison` (`GET /analytics/branches`) | `apps/web/src/app/organization/analytics/branches/page.tsx` | **EXISTING FUNCTIONALITY REUSED** (org-timezone aligned & verified) |
+| **Customer Analytics** (retention, CLV, repeat buyers, consents, receivables) | `CustomerAnalyticsService` (`GET /analytics/customers`) | `apps/web/src/app/organization/analytics/customers/page.tsx` | **EXISTING FUNCTIONALITY REUSED** (org-timezone aligned & verified) |
+| **Product Analytics** (top products, product type, category, fast/slow-moving, paginated catalog performance) | `SalesAnalyticsService` & `InventoryAnalyticsService` | `sales/page.tsx` & `inventory/page.tsx` | **IMPLEMENTED AND VERIFIED** |
+| **Inventory & Stock Movement** (WAC valuation, ageing, low/out-of-stock, expiry, ledger movement reconciliation) | `InventoryAnalyticsService` (`GET /analytics/inventory`) | `apps/web/src/app/organization/analytics/inventory/page.tsx` | **IMPLEMENTED AND VERIFIED** |
+| **Procurement & Supplier Reports** (POs, GRNs, supplier invoices, input tax, purchase returns) | `ProcurementAnalyticsService` (`GET /analytics/procurement`) | `apps/web/src/app/organization/analytics/procurement/page.tsx` | **EXISTING FUNCTIONALITY REUSED** (org-timezone aligned & verified) |
+| **Accounting & Financial Reports** (Module 10 P&L, Balance Sheet, Cash Flow, GST, AR/AP aging) | `FinancialAnalyticsService` (`GET /analytics/finance` -> Module 10 `AccountingReportsService` & `GstService`) | `apps/web/src/app/organization/analytics/finance/page.tsx` | **EXISTING FUNCTIONALITY REUSED** (reconciled against Module 10) |
+| **Clinic Reports** (privacy-safe aggregate appointments, walk-ins, encounters, no-show/completion rates) | `ClinicAnalyticsService` (`GET /analytics/clinic`) | `apps/web/src/app/organization/analytics/clinic/page.tsx` | **EXISTING FUNCTIONALITY REUSED** (org-timezone aligned & verified) |
+| **Spectacle-Order & Lab Reports** (pipeline, turnaround, QC failures, remakes, warranties) | `SpectacleAnalyticsService` (`GET /analytics/spectacle-orders`) | `apps/web/src/app/organization/analytics/spectacle-orders/page.tsx` | **EXISTING FUNCTIONALITY REUSED** (org-timezone aligned & verified) |
+| **Loyalty Reports** (ledger-backed `LoyaltyAccount` & `LoyaltyLedgerEntry` earn/redeem/adjust/expire) | `OperationalLoyaltyAnalyticsService.getLoyaltyAnalytics` (`GET /analytics/loyalty`) | API & JSON/CSV/XLSX/PDF export (`LOYALTY` category) | **IMPLEMENTED AND VERIFIED** |
+| **Operational Reports** (pilot daily ops, Module 11 notifications, Module 20 import/export jobs, Module 19 storage usage) | `ExecutiveDashboardService.getPilotOperations` & `OperationalLoyaltyAnalyticsService.getOperationalAnalytics` (`GET /analytics/operational`) | `pilot/page.tsx` + API & export (`OPERATIONAL` category) | **IMPLEMENTED AND VERIFIED** |
+| **Custom Report Builder & Scheduled Reports** | `ReportBuilderService` (`/analytics/custom-reports`, `/analytics/scheduled-reports`) | `custom-reports/page.tsx`, `scheduled-reports/page.tsx` | **EXISTING FUNCTIONALITY REUSED** |
+| **Module 20 Filtered Exports** (CSV, XLSX, PDF, JSON + binary download + 24h expiry + formula-injection protection) | `ReportBuilderService` -> `export-formatter.util.ts` (`POST /analytics/exports`, `GET /analytics/exports/:exportId/download`) | `DatePresetBar` in `analytics-nav.tsx` | **IMPLEMENTED AND VERIFIED** |
 
 ---
 
-## 2. Verification Results
+## 2. Calculation Methodology & Financial Reconciliation
 
-| Check | Result | Notes |
+### 2.1 Sales, Split Payments, Credit & Employee Attribution
+- **Authoritative Status Filter:** Sales metrics include `CONFIRMED` and `COMPLETED` sales only (excluding `DRAFT`, `CANCELLED`, and `VOIDED` unless explicitly filtered via `transactionStatus`).
+- **Returns & Net Sales:** `netSalesAfterReturns = grossSales - totalReturns`, where `totalReturns` aggregates `COMPLETED` `SalesReturn` records. For employees, returns are attributed to the original sale's `createdById` (or `UNASSIGNED`).
+- **Split-Payment-Safe Collections vs Credit Exposure:**
+  - Collections are computed from `PaymentAllocation` joined to `SalePayment` where `status = 'RECORDED'`, ensuring multi-tender split payments (e.g., Cash + UPI on one invoice) are summed accurately per method without double-counting.
+  - Unpaid credit (`Sale.balanceDue`) is tracked separately as `totalBalanceDue` / `creditBalanceDue` and is **never** counted as collected cash.
+  - Sales with `createdById = null` are grouped into `employeeId = 'UNASSIGNED'` (`Unassigned`) and never misattributed.
+- **Module 10 Accounting Reconciliation:** `GET /analytics/finance` delegates directly to Module 10 `AccountingReportsService` (`getProfitAndLoss`, `getBalanceSheet`, `getCashFlow`, `getReceivablesAging`, `getPayablesAging`) and `GstService.getSummary`, ensuring zero drift from posted accounting vouchers.
+
+### 2.2 PostgreSQL E2E Reconciliation Proof (`test/analytics-reconciliation.e2e-spec.ts`)
+- Seeded 4 active sales (`1000` split `600 CASH + 400 UPI`, `500` partial `200 CARD + 300 credit`, `800` pure credit, `400` unassigned `BANK_TRANSFER`), 1 `CANCELLED` sale (`999`, excluded), and 1 `COMPLETED` return (`150`):
+  - `GET /analytics/sales`: `grossSales = 2700`, `totalReturns = 150`, `netSalesAfterReturns = 2550`, `totalBalanceDue = 1100`, `totalCollectedPayments = 1600`, `CASH = 600`, `UPI = 400`, `CARD = 200`, `BANK_TRANSFER = 400`.
+  - `GET /analytics/staff/performance`: Employee 1 (`grossSales = 1500`, `returnsAmount = 150`, `netSales = 1350`, `collectionsTotal = 1200`, `creditBalanceDue = 300`, `contributionPct = 52.94%`), Employee 2 (`grossSales = 800`, `collectionsTotal = 0`, `creditBalanceDue = 800`), `UNASSIGNED` (`grossSales = 400`, `bankTransferCollected = 400`).
+  - `GET /analytics/branches`: Branch 1 (`1900`), Branch 2 (`800`), Consolidated (`2700`).
+  - `GET /analytics/finance`: Exact match with `AccountingReportsService.getProfitAndLoss`.
+- **Inventory Ledger Reconciliation:** Seeded `OPENING_STOCK (+10)`, `PURCHASE_RECEIPT (+5)`, `SALE (-3)`, `SALE_RETURN (+1)`, `PURCHASE_RETURN (-1)`, `STOCK_ADJUSTMENT (-2)`, `TRANSFER_OUT (-1)`, `TRANSFER_IN (+1)` against `BranchInventory` (`quantityOnHand = 10`, `averageUnitCost = 1200`, `totalValuation = 12000`):
+  - `GET /analytics/inventory`: Verified `totalUnits = 10`, `totalValuation = 12000`, `netMovementQuantity = 10`.
+
+---
+
+## 3. Filters, Organization Timezone & Module 20 Exports
+
+- **Consistent Org-Timezone Filtering:** Every analytics endpoint in `AnalyticsController` and `ReportBuilderService.computeDataset` uses `resolveDateRange` with `Organization.timezone` (e.g. `Asia/Kolkata`) and `Organization.financialYearStartMonth`.
+- **Module 20 Export Engine Reuse:** `ReportBuilderService.createExportJob` calls `generateCsvBuffer`, `generateXlsxBuffer`, `generatePdfBuffer`, and `generateJsonBuffer` from `apps/api/src/modules/data-management/formatters/export-formatter.util.ts`.
+  - Verified valid `PK` ZIP header for `XLSX`, valid `%PDF-1.4` header for `PDF`, structured metadata + filters for `JSON`, and formula-injection neutralization (`'=CMD|calc Advisor`) for `CSV`.
+  - Verified filtered exports include only matching records (e.g. `employeeId` filter excludes other employees).
+  - Enforced 24-hour export expiration (`410 Gone` after expiry) and creator/tenant ownership (`createdById` + `organizationId`).
+
+---
+
+## 4. Authorization & Isolation Verification
+
+- **Cross-Tenant Isolation:** Tenant B receives `404` on Tenant A's saved reports and export jobs, and `0` sales on Tenant A's transactions.
+- **Branch Isolation:** Branch-restricted user requesting an unauthorized branch receives `403 Forbidden`.
+- **Sensitive Financial & Staff Performance Gating:** Users lacking `ANALYTICS_VIEW_SENSITIVE_FINANCIAL_METRICS` / `ANALYTICS_VIEW_STAFF_PERFORMANCE` receive masked (`null` / `0`) sensitive financial metrics.
+- **Domain Export Permission Gating:** `POST /analytics/exports` enforces both `ANALYTICS_EXPORT_REPORTS` and the category's view permission (e.g. exporting `CLINIC` without `ANALYTICS_VIEW_CLINIC` returns `403 Forbidden`).
+- **Module Activation Gating:** Disabling `OPTICA_MODULE_KEYS.REPORTS` returns `403 Forbidden` on `/analytics/*`.
+
+---
+
+## 5. Verification Command Results
+
+| Check | Result | Scope / Notes |
 |---|---|---|
-| `@optica/validators` build | PASS | `tsc -p tsconfig.json` exited 0 |
-| API Lint (`pnpm --filter api lint`) | PASS | 0 errors (1 pre-existing warning in `clamav-scanner.adapter.ts`) |
-| Web Lint (`pnpm --filter web lint`) | PASS | 0 errors (2 pre-existing warnings in `documents/page.tsx`) |
-| API Typecheck (`pnpm --filter api typecheck`) | PASS | Exited 0 |
-| Web Typecheck (`pnpm --filter web typecheck`) | PASS | Exited 0 |
-| Prisma Validate (`pnpm --filter api prisma:validate`) | PASS | Schema valid |
-| API Production Build (`pnpm --filter api build`) | PASS | `nest build` exited 0 |
-| Web Production Build (`pnpm --filter web exec next build --webpack`) | PASS | Verified on re-run |
-| Module 12 Unit Tests (`analytics-engine.spec.ts`) | PASS | 1 suite, 6/6 tests passed |
-| Module 12 E2E Tests (`test/analytics.e2e-spec.ts`) | PASS | 1 suite, 1/1 comprehensive E2E test passed against `Optica_test` |
-| Prisma Migration Status | PASS | `Optica` / `Optica_test` clean (37 migrations, no unapplied changes) |
+| `@optica/validators` build | **PASS** | `tsc -p tsconfig.json` exited 0 |
+| Analytics, Accounting, Sales & Inventory Unit Tests | **PASS** | 5 suites, 23/23 tests passed (`analytics-engine.spec.ts`, `accounting-engine.spec.ts`, `tax-calculation.service.spec.ts`, `inventory-movement.service.spec.ts`, `stock-transfer.service.spec.ts`) |
+| Module 12 PostgreSQL E2E Tests | **PASS** | 2 suites, 2/2 comprehensive E2E suites passed (`test/analytics.e2e-spec.ts`, `test/analytics-reconciliation.e2e-spec.ts`) against `Optica_test` |
+| API Lint (`pnpm --filter api lint`) | **PASS** | 0 errors (1 pre-existing warning in `clamav-scanner.adapter.ts`) |
+| Web Lint (`pnpm --filter web lint`) | **PASS** | 0 errors (2 pre-existing warnings in `documents/page.tsx`) |
+| API Typecheck (`pnpm --filter api typecheck`) | **PASS** | Exited 0 |
+| Web Typecheck (`pnpm --filter web typecheck`) | **PASS** | Exited 0 |
+| Prisma Validate & Migrate Status | **PASS** | Schema valid; 37 migrations up to date |
+| API Production Build (`pnpm --filter api build`) | **PASS** | `nest build` exited 0 |
+| Web Production Build (`pnpm --filter web exec next build --webpack`) | **PASS** | 245/245 static pages built cleanly |
+
+---
+
+## 6. Known Limitations (Non-Blocking)
+
+1. Dedicated standalone frontend pages were not added for `loyalty` or `operational` beyond `pilot/page.tsx` and `customers/page.tsx`; both are exposed via REST (`GET /analytics/loyalty`, `GET /analytics/operational`) and supported in Module 20 exports (`LOYALTY`, `OPERATIONAL`).
+2. Full Browser UAT was intentionally deferred per instructions to final OPTICA system-wide website acceptance.

@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Delete,
+  ForbiddenException,
   Get,
   Param,
   ParseUUIDPipe,
@@ -115,11 +116,11 @@ export class AnalyticsController {
   @Get('executive')
   @RequirePermissions(OPTICA_PERMISSIONS.ANALYTICS_VIEW_DASHBOARD)
   @ApiOperation({ summary: 'Get executive KPIs, trends & recent activity' })
-  getExecutive(
+  async getExecutive(
     @TenantContext() ctx: FullTenantContext,
     @Query() query: AnalyticsQueryDto,
   ) {
-    const range = resolveDateRange(query);
+    const range = await this.resolveOrgDateRange(ctx.organizationId, query);
     const { branchIds, singleBranchId } = resolveAuthorizedBranchIds(
       ctx,
       query.branchId,
@@ -189,11 +190,11 @@ export class AnalyticsController {
   @Get('procurement')
   @RequirePermissions(OPTICA_PERMISSIONS.ANALYTICS_VIEW_PROCUREMENT)
   @ApiOperation({ summary: 'Get procurement, PO, GRN & supplier analytics' })
-  getProcurement(
+  async getProcurement(
     @TenantContext() ctx: FullTenantContext,
     @Query() query: AnalyticsQueryDto,
   ) {
-    const range = resolveDateRange(query);
+    const range = await this.resolveOrgDateRange(ctx.organizationId, query);
     const { branchIds } = resolveAuthorizedBranchIds(ctx, query.branchId);
     return this.procurementService.getProcurementAnalytics(
       ctx.organizationId,
@@ -207,11 +208,11 @@ export class AnalyticsController {
   @ApiOperation({
     summary: 'Get aggregate clinic & appointment analytics (privacy-safe)',
   })
-  getClinic(
+  async getClinic(
     @TenantContext() ctx: FullTenantContext,
     @Query() query: AnalyticsQueryDto,
   ) {
-    const range = resolveDateRange(query);
+    const range = await this.resolveOrgDateRange(ctx.organizationId, query);
     const { branchIds } = resolveAuthorizedBranchIds(ctx, query.branchId);
     return this.clinicService.getClinicAnalytics(
       ctx.organizationId,
@@ -225,11 +226,11 @@ export class AnalyticsController {
   @ApiOperation({
     summary: 'Get spectacle order pipeline, lab turnaround & QC analytics',
   })
-  getSpectacleOrders(
+  async getSpectacleOrders(
     @TenantContext() ctx: FullTenantContext,
     @Query() query: AnalyticsQueryDto,
   ) {
-    const range = resolveDateRange(query);
+    const range = await this.resolveOrgDateRange(ctx.organizationId, query);
     const { branchIds } = resolveAuthorizedBranchIds(ctx, query.branchId);
     return this.spectacleService.getSpectacleAnalytics(
       ctx.organizationId,
@@ -241,11 +242,11 @@ export class AnalyticsController {
   @Get('customers')
   @RequirePermissions(OPTICA_PERMISSIONS.ANALYTICS_VIEW_CUSTOMERS)
   @ApiOperation({ summary: 'Get customer retention, CLV & consent analytics' })
-  getCustomers(
+  async getCustomers(
     @TenantContext() ctx: FullTenantContext,
     @Query() query: AnalyticsQueryDto,
   ) {
-    const range = resolveDateRange(query);
+    const range = await this.resolveOrgDateRange(ctx.organizationId, query);
     const { branchIds } = resolveAuthorizedBranchIds(ctx, query.branchId);
     return this.customerService.getCustomerAnalytics(
       ctx.organizationId,
@@ -259,11 +260,11 @@ export class AnalyticsController {
   @ApiOperation({
     summary: 'Get accounting-sourced financial analytics (Module 10 truth)',
   })
-  getFinance(
+  async getFinance(
     @TenantContext() ctx: FullTenantContext,
     @Query() query: AnalyticsQueryDto,
   ) {
-    const range = resolveDateRange(query);
+    const range = await this.resolveOrgDateRange(ctx.organizationId, query);
     const { singleBranchId } = resolveAuthorizedBranchIds(ctx, query.branchId);
     const includeSensitive = this.hasPermission(
       ctx,
@@ -282,11 +283,11 @@ export class AnalyticsController {
   @ApiOperation({
     summary: 'Get multi-branch comparison & consolidated analytics',
   })
-  getBranches(
+  async getBranches(
     @TenantContext() ctx: FullTenantContext,
     @Query() query: AnalyticsQueryDto,
   ) {
-    const range = resolveDateRange(query);
+    const range = await this.resolveOrgDateRange(ctx.organizationId, query);
     const { branchIds } = resolveAuthorizedBranchIds(ctx, query.branchId);
     return this.branchStaffService.getBranchComparison(
       ctx.organizationId,
@@ -298,11 +299,11 @@ export class AnalyticsController {
   @Get('staff')
   @RequirePermissions(OPTICA_PERMISSIONS.ANALYTICS_VIEW_STAFF)
   @ApiOperation({ summary: 'Get recorded staff activity analytics' })
-  getStaff(
+  async getStaff(
     @TenantContext() ctx: FullTenantContext,
     @Query() query: AnalyticsQueryDto,
   ) {
-    const range = resolveDateRange(query);
+    const range = await this.resolveOrgDateRange(ctx.organizationId, query);
     const { branchIds } = resolveAuthorizedBranchIds(ctx, query.branchId);
     const includePerformance = this.hasPermission(
       ctx,
@@ -479,13 +480,37 @@ export class AnalyticsController {
     );
   }
 
+  private assertCategoryPermission(ctx: FullTenantContext, category: string) {
+    const categoryPermMap: Record<string, string> = {
+      SALES: OPTICA_PERMISSIONS.ANALYTICS_VIEW_SALES,
+      EMPLOYEE_PERFORMANCE: OPTICA_PERMISSIONS.ANALYTICS_VIEW_STAFF,
+      INVENTORY: OPTICA_PERMISSIONS.ANALYTICS_VIEW_INVENTORY,
+      PROCUREMENT: OPTICA_PERMISSIONS.ANALYTICS_VIEW_PROCUREMENT,
+      CLINIC: OPTICA_PERMISSIONS.ANALYTICS_VIEW_CLINIC,
+      SPECTACLE_ORDERS: OPTICA_PERMISSIONS.ANALYTICS_VIEW_SPECTACLE_ORDERS,
+      CUSTOMERS: OPTICA_PERMISSIONS.ANALYTICS_VIEW_CUSTOMERS,
+      LOYALTY: OPTICA_PERMISSIONS.ANALYTICS_VIEW_CUSTOMERS,
+      FINANCE: OPTICA_PERMISSIONS.ANALYTICS_VIEW_FINANCE,
+      BRANCHES: OPTICA_PERMISSIONS.ANALYTICS_VIEW_BRANCHES,
+      STAFF: OPTICA_PERMISSIONS.ANALYTICS_VIEW_STAFF,
+      OPERATIONAL: OPTICA_PERMISSIONS.ANALYTICS_VIEW_DASHBOARD,
+    };
+    const required = categoryPermMap[category];
+    if (required && !this.hasPermission(ctx, required)) {
+      throw new ForbiddenException(
+        `Missing required permission (${required}) to export ${category} reports.`,
+      );
+    }
+  }
+
   @Post('exports')
   @RequirePermissions(OPTICA_PERMISSIONS.ANALYTICS_EXPORT_REPORTS)
-  @ApiOperation({ summary: 'Generate a CSV, XLSX or PDF report export' })
+  @ApiOperation({ summary: 'Generate a CSV, XLSX, PDF or JSON report export' })
   createExportJob(
     @TenantContext() ctx: FullTenantContext,
     @Body() dto: CreateExportJobDto,
   ) {
+    this.assertCategoryPermission(ctx, dto.category);
     const reqBranch =
       typeof dto.filters?.branchId === 'string'
         ? dto.filters.branchId
