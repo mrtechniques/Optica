@@ -33,6 +33,7 @@ import { MarketingModule } from './modules/marketing/marketing.module';
 import { OpticalToolsModule } from './modules/optical-tools/optical-tools.module';
 import { DocumentStorageModule } from './modules/documents/storage/storage.module';
 import { DocumentsModule } from './modules/documents/documents.module';
+import { DataManagementModule } from './modules/data-management/data-management.module';
 import { CatalogModule } from './modules/catalog/catalog.module';
 import { CustomersModule } from './modules/customers/customers.module';
 import { InventoryModule } from './modules/inventory/inventory.module';
@@ -80,6 +81,7 @@ import { SuppliersModule } from './modules/suppliers/suppliers.module';
     OpticalToolsModule,
     DocumentStorageModule,
     DocumentsModule,
+    DataManagementModule,
     HealthModule,
   ],
   providers: [

@@ -8,6 +8,7 @@ import {
   Boxes,
   Building2,
   ChevronRight,
+  Database,
   FileText,
   FlaskConical,
   GitBranch,
@@ -235,6 +236,10 @@ export function WorkspaceShell({
     ctx?.isOwner ||
     ctx?.isSuperAdmin ||
     permissions.has(OPTICA_PERMISSIONS.DOCUMENTS_VIEW);
+  const canViewDataManagement =
+    ctx?.isOwner ||
+    ctx?.isSuperAdmin ||
+    permissions.has(OPTICA_PERMISSIONS.DATA_MANAGEMENT_VIEW);
 
   const navItems = [
     ...(canViewOrg
@@ -389,6 +394,16 @@ export function WorkspaceShell({
             label: 'Documents',
             href: '/organization/documents',
             icon: FileText,
+            exact: false,
+          },
+        ]
+      : []),
+    ...(canViewDataManagement
+      ? [
+          {
+            label: 'Data Management',
+            href: '/organization/data-management',
+            icon: Database,
             exact: false,
           },
         ]

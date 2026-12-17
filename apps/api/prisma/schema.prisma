@@ -796,6 +796,9 @@ model User {
   uploadedDocumentVersions      DocumentVersion[]              @relation("DocumentVersionUploadedBy")
   createdDocumentShares         DocumentShare[]                @relation("DocumentShareCreatedBy")
   documentUploadSessions        DocumentUploadSession[]        @relation("DocumentUploadSessionCreatedBy")
+  requestedDataImports          DataImportJob[]                @relation("DataImportRequestedBy")
+  confirmedDataImports          DataImportJob[]                @relation("DataImportConfirmedBy")
+  requestedDataExports          DataExportJob[]                @relation("DataExportRequestedBy")
 
   @@index([status])
   @@map("users")
@@ -983,6 +986,9 @@ model Organization {
   legalHoldEvents           LegalHoldEvent[]
   purgeRequests             DocumentPurgeRequest[]
   purgeTasks                DocumentPurgeTask[]
+  dataImportJobs            DataImportJob[]
+  dataImportMappingProfiles DataImportMappingProfile[]
+  dataExportJobs            DataExportJob[]
   documents                 Document[]
   documentShares            DocumentShare[]
   documentAccessLogs        DocumentAccessLog[]
@@ -1115,6 +1121,8 @@ model Branch {
   scheduledReports        ScheduledReport[]
   documents               Document[]
   documentUploadSessions  DocumentUploadSession[]
+  dataImportJobs          DataImportJob[]
+  dataExportJobs          DataExportJob[]
 
   @@unique([organizationId, code])
   @@index([organizationId, isActive])
@@ -6780,4 +6788,200 @@ model DocumentPurgeTaskVersion {
   @@index([organizationId, storageKey])
   @@index([purgeTaskId, outcome])
   @@map("document_purge_task_versions")
+}
+
+// ============================================================================
+// MODULE 20 — DATA IMPORT, EXPORT & MIGRATION SYSTEM
+// ============================================================================
+
+enum DataJobStatus {
+  PENDING
+  UPLOADED
+  VALIDATING
+  VALIDATED
+  PROCESSING
+  COMPLETED
+  COMPLETED_WITH_ERRORS
+  FAILED
+  CANCELLED
+  EXPIRED
+}
+
+enum DataImportEntityType {
+  CUSTOMERS
+  PRODUCTS
+  INVENTORY_OPENING
+  HISTORICAL_MIGRATION
+}
+
+enum DataImportDuplicatePolicy {
+  SKIP
+  UPDATE_PERMITTED
+  CREATE_NEW
+}
+
+enum DataImportFormat {
+  XLSX
+  JSON
+}
+
+enum DataExportCategory {
+  CUSTOMERS
+  PRODUCTS_INVENTORY
+  SUPPLIERS
+  SALES
+  PROCUREMENT
+  ACCOUNTING
+  CLINIC
+  SPECTACLE_ORDERS
+  REPORTS_ANALYTICS
+  LOYALTY
+  DOCUMENTS_METADATA
+}
+
+enum DataExportFormat {
+  PDF
+  XLSX
+  JSON
+  CSV
+}
+
+model DataImportJob {
+  id                    String                    @id @default(uuid()) @db.Uuid
+  organizationId        String                    @map("organization_id") @db.Uuid
+  branchId              String?                   @map("branch_id") @db.Uuid
+  requestedByUserId     String                    @map("requested_by_user_id") @db.Uuid
+  confirmedByUserId     String?                   @map("confirmed_by_user_id") @db.Uuid
+  entityType            DataImportEntityType      @map("entity_type")
+  format                DataImportFormat?
+  status                DataJobStatus             @default(PENDING)
+  duplicatePolicy       DataImportDuplicatePolicy @default(SKIP) @map("duplicate_policy")
+  sourceFileName        String?                   @map("source_file_name") @db.VarChar(255)
+  sourceMimeType        String?                   @map("source_mime_type") @db.VarChar(160)
+  sourceSizeBytes       BigInt?                   @map("source_size_bytes")
+  sourceChecksumSha256  String?                   @map("source_checksum_sha256") @db.VarChar(64)
+  sourceStorageKey      String?                   @map("source_storage_key") @db.VarChar(500)
+  columnMapping         Json?                     @map("column_mapping")
+  validationSummary     Json?                     @map("validation_summary")
+  errorReportStorageKey String?                   @map("error_report_storage_key") @db.VarChar(500)
+  totalRows             Int                       @default(0) @map("total_rows")
+  validRows             Int                       @default(0) @map("valid_rows")
+  warningRows           Int                       @default(0) @map("warning_rows")
+  duplicateRows         Int                       @default(0) @map("duplicate_rows")
+  rejectedRows          Int                       @default(0) @map("rejected_rows")
+  processedRows         Int                       @default(0) @map("processed_rows")
+  createdCount          Int                       @default(0) @map("created_count")
+  updatedCount          Int                       @default(0) @map("updated_count")
+  skippedCount          Int                       @default(0) @map("skipped_count")
+  failedCount           Int                       @default(0) @map("failed_count")
+  idempotencyKey        String?                   @map("idempotency_key") @db.VarChar(120)
+  isHistoricalMigration Boolean                   @default(false) @map("is_historical_migration")
+  migrationScope        String?                   @map("migration_scope") @db.VarChar(80)
+  sourceSystemName      String?                   @map("source_system_name") @db.VarChar(120)
+  bullmqJobId           String?                   @map("bullmq_job_id") @db.VarChar(120)
+  startedAt             DateTime?                 @map("started_at") @db.Timestamptz(6)
+  completedAt           DateTime?                 @map("completed_at") @db.Timestamptz(6)
+  expiresAt             DateTime?                 @map("expires_at") @db.Timestamptz(6)
+  failureReason         String?                   @map("failure_reason") @db.VarChar(500)
+  createdAt             DateTime                  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt             DateTime                  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  branch       Branch?           @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  requestedBy  User              @relation("DataImportRequestedBy", fields: [requestedByUserId], references: [id], onDelete: Restrict)
+  confirmedBy  User?             @relation("DataImportConfirmedBy", fields: [confirmedByUserId], references: [id], onDelete: SetNull)
+  rows         DataImportRow[]
+  errors       DataImportError[]
+
+  @@unique([organizationId, idempotencyKey])
+  @@index([organizationId, status, createdAt])
+  @@index([organizationId, entityType, createdAt])
+  @@map("data_import_jobs")
+}
+
+model DataImportMappingProfile {
+  id             String               @id @default(uuid()) @db.Uuid
+  organizationId String               @map("organization_id") @db.Uuid
+  entityType     DataImportEntityType @map("entity_type")
+  name           String               @db.VarChar(120)
+  columnMapping  Json                 @map("column_mapping")
+  createdById    String?              @map("created_by_id") @db.Uuid
+  createdAt      DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime             @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, entityType, name])
+  @@map("data_import_mapping_profiles")
+}
+
+model DataImportRow {
+  id             String   @id @default(uuid()) @db.Uuid
+  jobId          String   @map("job_id") @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  rowNumber      Int      @map("row_number")
+  action         String   @db.VarChar(20)
+  status         String   @db.VarChar(20)
+  naturalKey     String?  @map("natural_key") @db.VarChar(200)
+  normalizedData Json     @map("normalized_data")
+  targetEntityId String?  @map("target_entity_id") @db.Uuid
+  errorMessage   String?  @map("error_message") @db.VarChar(500)
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  job DataImportJob @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  @@unique([jobId, rowNumber])
+  @@index([jobId, status])
+  @@index([organizationId, jobId])
+  @@map("data_import_rows")
+}
+
+model DataImportError {
+  id             String   @id @default(uuid()) @db.Uuid
+  jobId          String   @map("job_id") @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  rowNumber      Int      @map("row_number")
+  severity       String   @db.VarChar(20)
+  field          String?  @db.VarChar(80)
+  code           String   @db.VarChar(80)
+  message        String   @db.VarChar(500)
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  job DataImportJob @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  @@index([jobId, severity, rowNumber])
+  @@map("data_import_errors")
+}
+
+model DataExportJob {
+  id                String             @id @default(uuid()) @db.Uuid
+  organizationId    String             @map("organization_id") @db.Uuid
+  branchId          String?            @map("branch_id") @db.Uuid
+  requestedByUserId String             @map("requested_by_user_id") @db.Uuid
+  category          DataExportCategory
+  format            DataExportFormat
+  status            DataJobStatus      @default(PENDING)
+  filters           Json?
+  selectedFields    Json?              @map("selected_fields")
+  rowCount          Int                @default(0) @map("row_count")
+  fileSizeBytes     BigInt?            @map("file_size_bytes")
+  checksumSha256    String?            @map("checksum_sha256") @db.VarChar(64)
+  outputFileName    String?            @map("output_file_name") @db.VarChar(255)
+  outputStorageKey  String?            @map("output_storage_key") @db.VarChar(500)
+  bullmqJobId       String?            @map("bullmq_job_id") @db.VarChar(120)
+  startedAt         DateTime?          @map("started_at") @db.Timestamptz(6)
+  completedAt       DateTime?          @map("completed_at") @db.Timestamptz(6)
+  expiresAt         DateTime?          @map("expires_at") @db.Timestamptz(6)
+  failureReason     String?            @map("failure_reason") @db.VarChar(500)
+  createdAt         DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  branch       Branch?      @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  requestedBy  User         @relation("DataExportRequestedBy", fields: [requestedByUserId], references: [id], onDelete: Restrict)
+
+  @@index([organizationId, status, createdAt])
+  @@index([organizationId, category, createdAt])
+  @@map("data_export_jobs")
 }

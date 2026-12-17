@@ -331,6 +331,20 @@ export const OPTICA_PERMISSIONS = {
   DOCUMENTS_RECONCILIATION_VIEW: 'documents.reconciliation.view',
   DOCUMENTS_RECONCILIATION_MANAGE: 'documents.reconciliation.manage',
   DOCUMENTS_RECONCILIATION_CANCEL: 'documents.reconciliation.cancel',
+
+  // Data Management (Import, Export & Migration - Module 20)
+  DATA_MANAGEMENT_VIEW: 'data_management.view',
+  DATA_MANAGEMENT_IMPORT_VIEW: 'data_management.import.view',
+  DATA_MANAGEMENT_IMPORT_CREATE: 'data_management.import.create',
+  DATA_MANAGEMENT_IMPORT_VALIDATE: 'data_management.import.validate',
+  DATA_MANAGEMENT_IMPORT_EXECUTE: 'data_management.import.execute',
+  DATA_MANAGEMENT_IMPORT_CANCEL: 'data_management.import.cancel',
+  DATA_MANAGEMENT_EXPORT_VIEW: 'data_management.export.view',
+  DATA_MANAGEMENT_EXPORT_CREATE: 'data_management.export.create',
+  DATA_MANAGEMENT_EXPORT_DOWNLOAD: 'data_management.export.download',
+  DATA_MANAGEMENT_MIGRATION_VIEW: 'data_management.migration.view',
+  DATA_MANAGEMENT_MIGRATION_EXECUTE: 'data_management.migration.execute',
+  DATA_MANAGEMENT_HISTORY_VIEW: 'data_management.history.view',
 } as const;
 
 export type OpticaPermission =

@@ -1,0 +1,19 @@
+{
+  "exportedAt": "2026-12-17T06:22:10.589Z",
+  "category": "CUSTOMERS",
+  "branchId": null,
+  "filters": {},
+  "rowCount": 1,
+  "records": [
+    {
+      "id": "dc2e809b-77d2-4467-b9a4-a66ea9d6bc66",
+      "customerNumber": "CUS-000001",
+      "displayName": "Rohan Mehta",
+      "primaryPhone": "9811122233",
+      "email": "rohan@example.in",
+      "category": "REGULAR",
+      "status": "ACTIVE",
+      "createdAt": "2026-12-17T06:22:10.100Z"
+    }
+  ]
+}
