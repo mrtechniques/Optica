@@ -24,6 +24,7 @@ import { normalizeSafeFileName } from '../validation/file-type-policy';
 import { FileValidationService } from '../validation/file-validation.service';
 import { OoxmlValidationSemaphore } from '../validation/ooxml-validation-semaphore';
 import { validateZipOoxmlStream } from '../validation/zip-ooxml.validator';
+import { RetentionPolicyService } from '../retention/retention-policy.service';
 import { MalwareScanService } from '../scanning/malware-scan.service';
 import { StorageQuotaService } from './storage-quota.service';
 
@@ -47,6 +48,7 @@ export class DocumentUploadService {
     private readonly ooxmlSemaphore: OoxmlValidationSemaphore,
     private readonly auditService: AuditService,
     @Optional() private readonly malwareScanService?: MalwareScanService,
+    @Optional() private readonly retentionService?: RetentionPolicyService,
   ) {}
 
   async renewUploadLease(
@@ -613,7 +615,20 @@ export class DocumentUploadService {
               tx,
             );
 
-            return { created, createdVersion };
+            const docWithRetention = this.retentionService
+              ? await this.retentionService.assignRetentionInTx(
+                  tx,
+                  params.organizationId,
+                  created.id,
+                  {
+                    operation: 'INITIAL_UPLOAD',
+                    actorType: 'STAFF',
+                    actorId: params.actorUserId,
+                  },
+                )
+              : created;
+
+            return { created: docWithRetention, createdVersion };
           },
         );
 

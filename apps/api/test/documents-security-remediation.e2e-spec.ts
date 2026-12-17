@@ -266,9 +266,9 @@ describe('Module 19 Phase 6.4.3.1 Authorization, Tenant Isolation & Disclosure R
       '';
 
     await prisma.platformSettings.upsert({
-      where: { settingKey: 'default' },
+      where: { settingKey: 'GLOBAL' },
       create: {
-        settingKey: 'default',
+        settingKey: 'GLOBAL',
         featureFlags: { documentsAllowUnscannedRetrieval: true },
       },
       update: {
@@ -434,7 +434,7 @@ describe('Module 19 Phase 6.4.3.1 Authorization, Tenant Isolation & Disclosure R
   afterAll(async () => {
     await prisma.platformSettings
       .updateMany({
-        where: { settingKey: 'default' },
+        where: { settingKey: 'GLOBAL' },
         data: { featureFlags: {} },
       })
       .catch(() => undefined);

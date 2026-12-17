@@ -19,8 +19,12 @@ export interface DocumentAuditInput {
 export class DocumentAuditService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async recordAccess(input: DocumentAuditInput): Promise<void> {
-    await this.prisma.documentAccessLog.create({
+  async recordAccess(
+    input: DocumentAuditInput,
+    tx?: Prisma.TransactionClient,
+  ): Promise<void> {
+    const client = tx ?? this.prisma;
+    await client.documentAccessLog.create({
       data: {
         organizationId: input.organizationId,
         documentId: input.documentId,

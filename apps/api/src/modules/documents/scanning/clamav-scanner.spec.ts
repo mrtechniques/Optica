@@ -470,6 +470,32 @@ describe('ClamavScannerAdapter & MalwareScanService (Module 19 Phase 6.4.5.1)', 
       );
       expect(eicarRes.verdict).toBe('INFECTED');
       expect(eicarRes.signature).toBeTruthy();
+
+      // Multi-chunk streamed file (256 KB) succeeds against live clamd
+      const largeClean = Buffer.alloc(256 * 1024, 0x41);
+      const largeRes = await adapter.scanStreamDetailed(
+        Readable.from([
+          largeClean.subarray(0, 128 * 1024),
+          largeClean.subarray(128 * 1024),
+        ]),
+      );
+      expect(largeRes.verdict).toBe('CLEAN');
+
+      // Exceeding configured maxStreamBytes returns SCAN_ERROR (never CLEAN)
+      const boundedAdapter = new ClamavScannerAdapter(
+        makeClamConfig({
+          DOCUMENT_CLAMAV_HOST: process.env.DOCUMENT_CLAMAV_HOST ?? '127.0.0.1',
+          DOCUMENT_CLAMAV_PORT: Number(
+            process.env.DOCUMENT_CLAMAV_PORT ?? 3310,
+          ),
+          DOCUMENT_CLAMAV_MAX_STREAM_BYTES: 4096,
+        }),
+      );
+      const oversizedRes = await boundedAdapter.scanStreamDetailed(
+        Readable.from([Buffer.alloc(8192, 0x42)]),
+      );
+      expect(oversizedRes.verdict).toBe('SCAN_ERROR');
+      expect(oversizedRes.message).toMatch(/max stream size/i);
     },
   );
 });

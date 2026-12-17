@@ -328,12 +328,19 @@ describe('Lifecycle Accounting Alignment & Quota Writer Consistency (Module 19 P
     cmp = await expectZeroDrift(orgId);
     expect(cmp.recorded.archivedBytes).toBe(BigInt(0));
 
-    // Re-archive then soft-delete -> usedBytes & fileCount preserved, archivedBytes drops to 0!
+    // Re-archive then assign expired retention and soft-delete -> usedBytes & fileCount preserved, archivedBytes drops to 0!
     await request(httpServer)
       .post(`/api/v1/documents/${docId}/archive`)
       .set('Authorization', `Bearer ${tenantToken}`)
       .send({ reason: 'Archive before delete' })
       .expect(201);
+    await prisma.document.update({
+      where: { id: docId },
+      data: {
+        retentionStatus: 'ASSIGNED',
+        retentionUntil: new Date(Date.now() - 86_400_000),
+      },
+    });
     await request(httpServer)
       .delete(`/api/v1/documents/${docId}`)
       .set('Authorization', `Bearer ${tenantToken}`)

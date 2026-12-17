@@ -85,19 +85,20 @@ export abstract class BaseQueueProcessor<
 
   async onModuleDestroy(): Promise<void> {
     if (!this.worker) return;
-    if (!this.connectionService.isReady()) {
-      await Promise.race([
-        this.worker.close(true),
-        new Promise<void>((resolve) => setTimeout(resolve, 500)),
-      ]);
-      this.worker = null;
-      return;
-    }
-    const graceMs = this.queueConfig.getShutdownGraceMs();
-    await Promise.race([
-      this.worker.close(),
-      new Promise<void>((resolve) => setTimeout(resolve, graceMs)),
-    ]);
+    const worker = this.worker;
     this.worker = null;
+    const force = !this.connectionService.isReady();
+    const timeoutMs = force ? 500 : this.queueConfig.getShutdownGraceMs();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        worker.close(force),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, timeoutMs);
+        }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
   }
 }

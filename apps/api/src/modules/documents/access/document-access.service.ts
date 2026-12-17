@@ -248,7 +248,7 @@ export class DocumentAccessService {
       return true;
     }
     const settings = await this.prisma.platformSettings.findUnique({
-      where: { settingKey: 'default' },
+      where: { settingKey: 'GLOBAL' },
       select: { featureFlags: true },
     });
     const flags = settings?.featureFlags as Record<string, unknown> | null;
@@ -272,6 +272,20 @@ export class DocumentAccessService {
       userAgent?: string;
     },
   ): Promise<void> {
+    if (doc.status === 'DELETED' || doc.status === 'DELETION_PENDING') {
+      await this.documentAudit.recordAccess({
+        organizationId: doc.organizationId,
+        documentId: doc.id,
+        versionNumber: version.versionNumber,
+        actorType: actor.actorType,
+        actorId: actor.actorId,
+        action: 'ACCESS_DENIED_DELETED',
+        ipAddress: actor.ipAddress,
+        userAgent: actor.userAgent,
+      });
+      throw new NotFoundException('Document is deleted or pending deletion');
+    }
+
     if (doc.status === 'QUARANTINED' || version.scanStatus === 'INFECTED') {
       await this.documentAudit.recordAccess({
         organizationId: doc.organizationId,
@@ -412,7 +426,17 @@ export class DocumentAccessService {
       currentVersionNumber: doc.currentVersionNumber,
       legalHold: doc.legalHold,
       legalHoldReason: doc.legalHoldReason,
+      retentionPolicyId: doc.retentionPolicyId,
+      retentionPolicyVersion: doc.retentionPolicyVersion,
+      retentionStatus: doc.retentionStatus,
+      retentionAnchorType: doc.retentionAnchorType,
+      retentionAnchorDate: doc.retentionAnchorDate,
+      retentionBaselineAt: doc.retentionBaselineAt,
       retentionUntil: doc.retentionUntil,
+      retentionLockedMinimumUntil: doc.retentionLockedMinimumUntil,
+      retentionSource: doc.retentionSource,
+      retentionResolutionNote: doc.retentionResolutionNote,
+      retentionProvenance: doc.retentionProvenance ?? null,
       archivedAt: doc.archivedAt,
       customerId: doc.customerId,
       patientId: doc.patientId,

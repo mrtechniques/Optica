@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ConflictException,
   Injectable,
+  Optional,
 } from '@nestjs/common';
 import { PrismaService } from '../../../database/prisma.service';
 import {
@@ -9,6 +10,7 @@ import {
   StaffAccessContext,
 } from '../access/document-access.service';
 import { DocumentAuditService } from '../audit/document-audit.service';
+import { RetentionLinkGuardService } from '../retention/retention-link-guard.service';
 import { StorageQuotaService } from '../upload/storage-quota.service';
 
 @Injectable()
@@ -18,6 +20,7 @@ export class DocumentLifecycleService {
     private readonly accessService: DocumentAccessService,
     private readonly documentAudit: DocumentAuditService,
     private readonly quotaService: StorageQuotaService,
+    @Optional() private readonly linkGuard?: RetentionLinkGuardService,
   ) {}
 
   async archiveDocument(
@@ -184,40 +187,83 @@ export class DocumentLifecycleService {
       },
     );
 
-    if (doc.legalHold) {
-      await this.documentAudit.recordAccess({
-        organizationId: ctx.organizationId,
-        documentId: doc.id,
-        actorType: 'STAFF',
-        actorId: ctx.userId,
-        action: 'DELETE_BLOCKED_LEGAL_HOLD',
-        reason: doc.legalHoldReason ?? 'Active legal hold',
-        ipAddress: ctx.ipAddress,
-        userAgent: ctx.userAgent,
-      });
-      throw new ConflictException(
-        'Document is under legal hold and cannot be deleted',
-      );
-    }
-
-    if (doc.retentionUntil && doc.retentionUntil > new Date()) {
-      throw new ConflictException(
-        `Document is under active retention policy until ${doc.retentionUntil.toISOString()}`,
-      );
-    }
-
     const now = new Date();
     const deletionReason = reason?.trim() || 'Authorized soft deletion';
+
+    let blockedAudit: { action: string; reason: string } | null = null;
 
     const updated = await this.quotaService.withOrganizationQuotaLock(
       ctx.organizationId,
       async (tx) => {
+        await tx.$queryRaw`
+          SELECT id FROM documents
+          WHERE id = ${doc.id}::uuid AND organization_id = ${ctx.organizationId}::uuid
+          FOR UPDATE
+        `;
+
         const current = await tx.document.findFirst({
           where: { id: doc.id, organizationId: ctx.organizationId },
-          select: { id: true, status: true },
+          select: {
+            id: true,
+            status: true,
+            legalHold: true,
+            legalHoldReason: true,
+            retentionStatus: true,
+            retentionUntil: true,
+            salesInvoiceId: true,
+            purchaseOrderId: true,
+            grnId: true,
+            encounterId: true,
+            spectacleOrderId: true,
+          },
         });
         if (!current || current.status === 'DELETED') {
           throw new ConflictException('Document is already deleted');
+        }
+
+        if (current.legalHold) {
+          blockedAudit = {
+            action: 'DELETE_BLOCKED_LEGAL_HOLD',
+            reason: current.legalHoldReason ?? 'Active legal hold',
+          };
+          return null;
+        }
+
+        if (current.retentionStatus !== 'ASSIGNED' || !current.retentionUntil) {
+          blockedAudit = {
+            action: 'DELETE_BLOCKED_UNASSIGNED_RETENTION',
+            reason: `Retention status is ${current.retentionStatus}; deletion requires an assigned, expired retention policy`,
+          };
+          return null;
+        }
+
+        if (current.retentionUntil > now) {
+          blockedAudit = {
+            action: 'DELETE_BLOCKED_RETENTION',
+            reason: `Document is under active retention policy until ${current.retentionUntil.toISOString()}`,
+          };
+          return null;
+        }
+
+        if (this.linkGuard) {
+          const linkCheck =
+            await this.linkGuard.evaluateLinkedRecordEligibility(tx, {
+              organizationId: ctx.organizationId,
+              salesInvoiceId: current.salesInvoiceId,
+              purchaseOrderId: current.purchaseOrderId,
+              grnId: current.grnId,
+              encounterId: current.encounterId,
+              spectacleOrderId: current.spectacleOrderId,
+            });
+          if (!linkCheck.eligible) {
+            blockedAudit = {
+              action: 'DELETE_BLOCKED_ACTIVE_LINK',
+              reason:
+                linkCheck.blockingReason ??
+                'Document is linked to an active business record',
+            };
+            return null;
+          }
         }
 
         const wasArchived = current.status === 'ARCHIVED';
@@ -260,6 +306,28 @@ export class DocumentLifecycleService {
         return tx.document.findUniqueOrThrow({ where: { id: doc.id } });
       },
     );
+
+    if (blockedAudit !== null || !updated) {
+      const auditInfo = blockedAudit as unknown as {
+        action: string;
+        reason: string;
+      } | null;
+      const action = auditInfo?.action ?? 'DELETE_BLOCKED_RETENTION';
+      const auditReason =
+        auditInfo?.reason ?? 'Document is not eligible for deletion';
+      await this.documentAudit.recordAccess({
+        organizationId: ctx.organizationId,
+        documentId: doc.id,
+        versionNumber: doc.currentVersionNumber,
+        actorType: 'STAFF',
+        actorId: ctx.userId,
+        action,
+        reason: auditReason,
+        ipAddress: ctx.ipAddress,
+        userAgent: ctx.userAgent,
+      });
+      throw new ConflictException(auditReason);
+    }
 
     await this.documentAudit.recordAccess({
       organizationId: ctx.organizationId,

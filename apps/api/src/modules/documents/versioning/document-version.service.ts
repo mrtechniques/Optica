@@ -30,6 +30,7 @@ import {
 import { FileValidationService } from '../validation/file-validation.service';
 import { OoxmlValidationSemaphore } from '../validation/ooxml-validation-semaphore';
 import { validateZipOoxmlStream } from '../validation/zip-ooxml.validator';
+import { RetentionPolicyService } from '../retention/retention-policy.service';
 import { MalwareScanService } from '../scanning/malware-scan.service';
 
 const INSPECTION_BUFFER_BYTES = 64 * 1024;
@@ -50,6 +51,7 @@ export class DocumentVersionService {
     private readonly ooxmlSemaphore: OoxmlValidationSemaphore,
     private readonly documentAudit: DocumentAuditService,
     @Optional() private readonly malwareScanService?: MalwareScanService,
+    @Optional() private readonly retentionService?: RetentionPolicyService,
   ) {}
 
   async listVersions(ctx: StaffAccessContext, documentId: string) {
@@ -352,7 +354,22 @@ export class DocumentVersionService {
             tx,
           );
 
-          return { nextDoc, createdVersion };
+          const docWithRetention = this.retentionService
+            ? await this.retentionService.assignRetentionInTx(
+                tx,
+                ctx.organizationId,
+                doc.id,
+                {
+                  operation: 'NEW_VERSION',
+                  actorType: 'STAFF',
+                  actorId: ctx.userId,
+                  ipAddress: ctx.ipAddress,
+                  userAgent: ctx.userAgent,
+                },
+              )
+            : nextDoc;
+
+          return { nextDoc: docWithRetention, createdVersion };
         },
       );
 
@@ -574,8 +591,24 @@ export class DocumentVersionService {
             tx,
           );
 
+          const docWithRetention = this.retentionService
+            ? await this.retentionService.assignRetentionInTx(
+                tx,
+                ctx.organizationId,
+                doc.id,
+                {
+                  operation: 'VERSION_RESTORE',
+                  actorType: 'STAFF',
+                  actorId: ctx.userId,
+                  reason: reason ?? null,
+                  ipAddress: ctx.ipAddress,
+                  userAgent: ctx.userAgent,
+                },
+              )
+            : nextDoc;
+
           return {
-            nextDoc,
+            nextDoc: docWithRetention,
             createdVersion,
             needsScan: !hasVerifiedCleanEvidence,
           };

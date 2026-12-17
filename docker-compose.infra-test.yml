@@ -40,6 +40,21 @@ services:
       timeout: 3s
       retries: 10
 
+  clamav-test:
+    image: clamav/clamav:stable
+    container_name: optica-m19-clamav-test
+    ports:
+      - "127.0.0.1:${M19_TEST_CLAMAV_PORT:-3310}:3310"
+    volumes:
+      - optica_m19_clamav_test_data:/var/lib/clamav
+    healthcheck:
+      test: ["CMD", "clamdcheck.sh"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 120s
+
 volumes:
   optica_m19_redis_test_data:
   optica_m19_minio_test_data:
+  optica_m19_clamav_test_data:

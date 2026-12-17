@@ -16,6 +16,18 @@ import type {
   RedactedFailedJobSummary,
 } from './queue.types';
 
+export type QueueJobState =
+  | 'active'
+  | 'waiting'
+  | 'delayed'
+  | 'prioritized'
+  | 'waiting-children'
+  | 'completed'
+  | 'failed'
+  | 'unknown'
+  | 'NOT_FOUND'
+  | 'QUEUE_UNAVAILABLE';
+
 @Injectable()
 export class QueueRegistryService implements OnModuleDestroy {
   private readonly logger = new Logger(QueueRegistryService.name);
@@ -187,13 +199,71 @@ export class QueueRegistryService implements OnModuleDestroy {
     };
   }
 
+  async getJobState(
+    queueNameInput: QueueName,
+    jobId: string,
+  ): Promise<QueueJobState> {
+    const queueName = this.assertValidQueueName(queueNameInput);
+    if (!this.queueConfig.isQueueEnabled()) {
+      return 'QUEUE_UNAVAILABLE';
+    }
+    const queue = this.queues.get(queueName);
+    if (!queue) {
+      return 'QUEUE_UNAVAILABLE';
+    }
+    try {
+      await this.connectionService.assertAvailable();
+      const job = await queue.getJob(jobId);
+      if (!job) {
+        return 'NOT_FOUND';
+      }
+      return await job.getState();
+    } catch {
+      return 'QUEUE_UNAVAILABLE';
+    }
+  }
+
+  async removeFinishedJob(
+    queueNameInput: QueueName,
+    jobId: string,
+    allowedStates: readonly string[],
+  ): Promise<boolean> {
+    const queueName = this.assertValidQueueName(queueNameInput);
+    const queue = this.queues.get(queueName);
+    if (!queue) {
+      return false;
+    }
+    try {
+      await this.connectionService.assertAvailable();
+      const job = await queue.getJob(jobId);
+      if (!job) {
+        return false;
+      }
+      const state = await job.getState();
+      if (!allowedStates.includes(state)) {
+        return false;
+      }
+      await job.remove();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   async onModuleDestroy(): Promise<void> {
-    await Promise.race([
-      Promise.allSettled(
-        Array.from(this.queues.values()).map((q) => q.close()),
-      ),
-      new Promise<void>((resolve) => setTimeout(resolve, 1_000)),
-    ]);
-    this.queues.clear();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        Promise.allSettled(
+          Array.from(this.queues.values()).map((q) => q.close()),
+        ),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, 1_000);
+        }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+      this.queues.clear();
+    }
   }
 }

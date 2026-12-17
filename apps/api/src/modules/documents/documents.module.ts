@@ -27,6 +27,12 @@ import { ReconciliationScheduler } from './reconciliation/reconciliation.schedul
 import { ClamavScannerAdapter } from './scanning/clamav-scanner.adapter';
 import { MalwareScanProcessor } from './scanning/malware-scan.processor';
 import { MalwareScanService } from './scanning/malware-scan.service';
+import { PlatformScanBackfillController } from './scanning/platform-scan-backfill.controller';
+import { ScanBackfillService } from './scanning/scan-backfill.service';
+import { PlatformRetentionController } from './retention/platform-retention.controller';
+import { RetentionController } from './retention/retention.controller';
+import { RetentionLinkGuardService } from './retention/retention-link-guard.service';
+import { RetentionPolicyService } from './retention/retention-policy.service';
 import { DocumentVersionService } from './versioning/document-version.service';
 import { DocumentUploadService } from './upload/document-upload.service';
 import { DocumentsUploadController } from './upload/documents-upload.controller';
@@ -47,6 +53,9 @@ import { OoxmlValidationSemaphore } from './validation/ooxml-validation-semaphor
     UploadCleanupController,
     PlatformReconciliationController,
     PlatformQuotaCorrectionController,
+    PlatformScanBackfillController,
+    RetentionController,
+    PlatformRetentionController,
   ],
   providers: [
     DocumentAuditService,
@@ -77,6 +86,9 @@ import { OoxmlValidationSemaphore } from './validation/ooxml-validation-semaphor
     ClamavScannerAdapter,
     MalwareScanService,
     MalwareScanProcessor,
+    ScanBackfillService,
+    RetentionLinkGuardService,
+    RetentionPolicyService,
     DocumentOperationsProcessor,
   ],
   exports: [
@@ -102,6 +114,9 @@ import { OoxmlValidationSemaphore } from './validation/ooxml-validation-semaphor
     QuotaCorrectionService,
     ClamavScannerAdapter,
     MalwareScanService,
+    ScanBackfillService,
+    RetentionLinkGuardService,
+    RetentionPolicyService,
   ],
 })
 export class DocumentsModule {}

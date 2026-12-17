@@ -106,6 +106,9 @@ export class StorageConfigService {
   }
 
   isEnvUnscannedRetrievalAllowed(): boolean {
+    if (this.configService.get<string>('NODE_ENV') === 'production') {
+      return false;
+    }
     const raw = this.configService.get<boolean | string>(
       'DOCUMENT_ALLOW_UNSCANNED_RETRIEVAL',
     );

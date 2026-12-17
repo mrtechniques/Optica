@@ -160,11 +160,11 @@ export class DocumentRetrievalService {
     return this.accessService.sanitizeDocumentMetadata(doc);
   }
 
-  async prepareDownload(
+  private async resolveRetrievableVersion(
     ctx: StaffAccessContext,
     documentId: string,
     versionNumber?: number,
-  ): Promise<PreparedDocumentStream> {
+  ) {
     const doc = await this.accessService.getAuthorizedDocument(ctx, documentId);
 
     const targetVersionNumber = versionNumber ?? doc.currentVersionNumber;
@@ -189,6 +189,20 @@ export class DocumentRetrievalService {
       ipAddress: ctx.ipAddress,
       userAgent: ctx.userAgent,
     });
+
+    return { doc, version };
+  }
+
+  async prepareDownload(
+    ctx: StaffAccessContext,
+    documentId: string,
+    versionNumber?: number,
+  ): Promise<PreparedDocumentStream> {
+    const { doc, version } = await this.resolveRetrievableVersion(
+      ctx,
+      documentId,
+      versionNumber,
+    );
 
     const obj = await this.storageService.getObject(version.storageKey);
     const { safeFileName } = normalizeSafeFileName(version.originalFileName);
@@ -222,23 +236,11 @@ export class DocumentRetrievalService {
     documentId: string,
     versionNumber?: number,
   ): Promise<PreparedDocumentStream> {
-    const doc = await this.accessService.getAuthorizedDocument(ctx, documentId);
-
-    const targetVersionNumber = versionNumber ?? doc.currentVersionNumber;
-    const version = await this.prisma.documentVersion.findUnique({
-      where: {
-        documentId_versionNumber: {
-          documentId: doc.id,
-          versionNumber: targetVersionNumber,
-        },
-      },
-    });
-
-    if (!version) {
-      throw new NotFoundException(
-        `Document version ${targetVersionNumber} not found`,
-      );
-    }
+    const { doc, version } = await this.resolveRetrievableVersion(
+      ctx,
+      documentId,
+      versionNumber,
+    );
 
     if (!SAFE_PREVIEW_MIMES.has(version.mimeType.toLowerCase())) {
       throw new UnsupportedMediaTypeException(

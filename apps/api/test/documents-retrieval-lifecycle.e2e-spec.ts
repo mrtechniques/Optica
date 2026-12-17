@@ -143,9 +143,9 @@ describe('Document Retrieval, Access Control, Versioning & Lifecycle (Module 19 
     }
 
     await prisma.platformSettings.upsert({
-      where: { settingKey: 'default' },
+      where: { settingKey: 'GLOBAL' },
       create: {
-        settingKey: 'default',
+        settingKey: 'GLOBAL',
         featureFlags: { documentsAllowUnscannedRetrieval: true },
       },
       update: {
@@ -245,7 +245,7 @@ describe('Document Retrieval, Access Control, Versioning & Lifecycle (Module 19 
   afterAll(async () => {
     await prisma.platformSettings
       .updateMany({
-        where: { settingKey: 'default' },
+        where: { settingKey: 'GLOBAL' },
         data: { featureFlags: {} },
       })
       .catch(() => undefined);
@@ -411,10 +411,14 @@ describe('Document Retrieval, Access Control, Versioning & Lifecycle (Module 19 
       .set('Authorization', `Bearer ${tokenA}`)
       .expect(409);
 
-    // Release hold -> soft delete succeeds -> download denied (404)
+    // Release hold + set expired assigned retention -> soft delete succeeds -> download denied (404)
     await prisma.document.update({
       where: { id: docId },
-      data: { legalHold: false },
+      data: {
+        legalHold: false,
+        retentionStatus: 'ASSIGNED',
+        retentionUntil: new Date(Date.now() - 86_400_000),
+      },
     });
     await request(httpServer)
       .delete(`/api/v1/documents/${docId}`)

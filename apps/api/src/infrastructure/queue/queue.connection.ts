@@ -98,6 +98,7 @@ export class QueueConnectionService implements OnModuleDestroy {
     }
 
     const start = Date.now();
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const pingPromise = (async () => {
         if (this.client!.status === 'wait') {
@@ -108,7 +109,9 @@ export class QueueConnectionService implements OnModuleDestroy {
 
       const res = await Promise.race([
         pingPromise,
-        new Promise<null>((resolve) => setTimeout(() => resolve(null), 1_500)),
+        new Promise<null>((resolve) => {
+          timer = setTimeout(() => resolve(null), 1_500);
+        }),
       ]);
 
       if (res === 'PONG') {
@@ -124,6 +127,8 @@ export class QueueConnectionService implements OnModuleDestroy {
     } catch {
       this.ready = false;
       this.lastErrorAt = new Date();
+    } finally {
+      if (timer) clearTimeout(timer);
     }
 
     this.ready = false;
@@ -159,13 +164,18 @@ export class QueueConnectionService implements OnModuleDestroy {
   async onModuleDestroy(): Promise<void> {
     if (this.client) {
       if (this.ready && this.client.status === 'ready') {
+        let timer: ReturnType<typeof setTimeout> | undefined;
         try {
           await Promise.race([
             this.client.quit(),
-            new Promise<void>((resolve) => setTimeout(resolve, 1_000)),
+            new Promise<void>((resolve) => {
+              timer = setTimeout(resolve, 1_000);
+            }),
           ]);
         } catch {
           this.client.disconnect();
+        } finally {
+          if (timer) clearTimeout(timer);
         }
       } else {
         this.client.disconnect();
