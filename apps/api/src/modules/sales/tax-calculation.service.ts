@@ -32,6 +32,25 @@ export interface CalculatedLineResult {
   lineTotal: Prisma.Decimal;
 }
 
+export interface AdditionalChargeInput {
+  label: string;
+  amount: Prisma.Decimal.Value;
+  taxable?: boolean;
+  gstRate?: Prisma.Decimal.Value;
+}
+
+export interface CalculatedAdditionalCharge {
+  label: string;
+  amount: string;
+  taxable: boolean;
+  gstRate: string;
+  cgstAmount: string;
+  sgstAmount: string;
+  igstAmount: string;
+  taxAmount: string;
+  totalAmount: string;
+}
+
 export interface CalculatedDocumentTotals {
   isGstBill: boolean;
   isInterState: boolean;
@@ -45,6 +64,8 @@ export interface CalculatedDocumentTotals {
   igstAmount: Prisma.Decimal;
   cessAmount: Prisma.Decimal;
   taxAmount: Prisma.Decimal;
+  additionalChargeAmount: Prisma.Decimal;
+  additionalChargesSnapshot: CalculatedAdditionalCharge[];
   roundOffAmount: Prisma.Decimal;
   grandTotal: Prisma.Decimal;
   lines: CalculatedLineResult[];
@@ -94,6 +115,8 @@ export class TaxCalculationService {
     buyerState?: string | null;
     billDiscountType?: SalesDiscountType | null;
     billDiscountValue?: Prisma.Decimal.Value | null;
+    additionalCharges?: AdditionalChargeInput[];
+    applyRoundOff?: boolean;
     lines: TaxCalculationLineInput[];
   }): CalculatedDocumentTotals {
     const isGstBill = Boolean(params.isGstRegistered);
@@ -267,19 +290,19 @@ export class TaxCalculationService {
       },
     );
 
-    const taxableAmount = calculatedLines.reduce(
+    let taxableAmount = calculatedLines.reduce(
       (sum, l) => sum.add(l.taxableAmount),
       ZERO,
     );
-    const cgstAmount = calculatedLines.reduce(
+    let cgstAmount = calculatedLines.reduce(
       (sum, l) => sum.add(l.cgstAmount),
       ZERO,
     );
-    const sgstAmount = calculatedLines.reduce(
+    let sgstAmount = calculatedLines.reduce(
       (sum, l) => sum.add(l.sgstAmount),
       ZERO,
     );
-    const igstAmount = calculatedLines.reduce(
+    let igstAmount = calculatedLines.reduce(
       (sum, l) => sum.add(l.igstAmount),
       ZERO,
     );
@@ -287,14 +310,66 @@ export class TaxCalculationService {
       (sum, l) => sum.add(l.cessAmount),
       ZERO,
     );
-    const taxAmount = calculatedLines.reduce(
+    let taxAmount = calculatedLines.reduce(
       (sum, l) => sum.add(l.taxAmount),
       ZERO,
     );
-    const grandTotal = calculatedLines.reduce(
+    let additionalChargeAmount = ZERO;
+    const additionalChargesSnapshot: CalculatedAdditionalCharge[] = [];
+    let chargesTotalWithTax = ZERO;
+
+    for (const ch of params.additionalCharges ?? []) {
+      const chAmt = round2(d(ch.amount));
+      if (chAmt.lt(0)) {
+        throw new Error('Additional charge amount cannot be negative');
+      }
+      const chTaxable = Boolean(ch.taxable) && isGstBill;
+      const chRate = chTaxable ? round2(d(ch.gstRate ?? 0)) : ZERO;
+      let chCgst = ZERO;
+      let chSgst = ZERO;
+      let chIgst = ZERO;
+      if (chTaxable && chRate.gt(0)) {
+        if (isInterState) {
+          chIgst = round2(chAmt.mul(chRate).div(HUNDRED));
+        } else {
+          const halfRate = chRate.div(TWO);
+          chCgst = round2(chAmt.mul(halfRate).div(HUNDRED));
+          chSgst = round2(chAmt.mul(halfRate).div(HUNDRED));
+        }
+      }
+      const chTax = chCgst.add(chSgst).add(chIgst);
+      const chTotal = chAmt.add(chTax);
+      additionalChargeAmount = additionalChargeAmount.add(chAmt);
+      if (chTaxable) {
+        taxableAmount = taxableAmount.add(chAmt);
+      }
+      cgstAmount = cgstAmount.add(chCgst);
+      sgstAmount = sgstAmount.add(chSgst);
+      igstAmount = igstAmount.add(chIgst);
+      taxAmount = taxAmount.add(chTax);
+      chargesTotalWithTax = chargesTotalWithTax.add(chTotal);
+      additionalChargesSnapshot.push({
+        label: ch.label.trim(),
+        amount: chAmt.toFixed(2),
+        taxable: chTaxable,
+        gstRate: chRate.toFixed(2),
+        cgstAmount: chCgst.toFixed(2),
+        sgstAmount: chSgst.toFixed(2),
+        igstAmount: chIgst.toFixed(2),
+        taxAmount: chTax.toFixed(2),
+        totalAmount: chTotal.toFixed(2),
+      });
+    }
+
+    const linesTotal = calculatedLines.reduce(
       (sum, l) => sum.add(l.lineTotal),
       ZERO,
     );
+    const preRoundTotal = round2(linesTotal.add(chargesTotalWithTax));
+    const grandTotal = params.applyRoundOff
+      ? preRoundTotal.toDecimalPlaces(0, Prisma.Decimal.ROUND_HALF_UP)
+      : preRoundTotal;
+    const roundOffAmount = round2(grandTotal.sub(preRoundTotal));
 
     return {
       isGstBill,
@@ -309,7 +384,9 @@ export class TaxCalculationService {
       igstAmount,
       cessAmount,
       taxAmount,
-      roundOffAmount: ZERO,
+      additionalChargeAmount,
+      additionalChargesSnapshot,
+      roundOffAmount,
       grandTotal,
       lines: calculatedLines,
     };

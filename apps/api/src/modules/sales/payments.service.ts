@@ -14,7 +14,11 @@ import {
 import { FullTenantContext } from '../../common/decorators/security.decorators';
 import { AuditService } from '../../core/audit/audit.service';
 import { PrismaService } from '../../database/prisma.service';
-import { AddSalePaymentDto, SalePaymentInputDto } from './dto/sales.dto';
+import {
+  AddSalePaymentDto,
+  ReversePaymentDto,
+  SalePaymentInputDto,
+} from './dto/sales.dto';
 import { SalesNumberService } from './sales-number.service';
 
 @Injectable()
@@ -43,7 +47,22 @@ export class PaymentsService {
   ) {
     const grandTotal = new Prisma.Decimal(params.sale.grandTotal);
     const alreadyPaid = new Prisma.Decimal(params.sale.paidAmount);
-    const incomingTotal = params.payments.reduce(
+
+    const collectedInputs = params.payments.filter(
+      (p) => p.paymentMethod !== 'CREDIT',
+    );
+    const creditInputs = params.payments.filter(
+      (p) => p.paymentMethod === 'CREDIT',
+    );
+    for (const cr of creditInputs) {
+      if (new Prisma.Decimal(cr.amount).lte(0)) {
+        throw new BadRequestException(
+          'Credit amount must be greater than zero',
+        );
+      }
+    }
+
+    const incomingTotal = collectedInputs.reduce(
       (sum, p) => sum.add(new Prisma.Decimal(p.amount)),
       new Prisma.Decimal(0),
     );
@@ -56,11 +75,18 @@ export class PaymentsService {
 
     const newPaidAmount = alreadyPaid.add(incomingTotal);
     const newBalanceDue = grandTotal.sub(newPaidAmount);
+    const effectiveAllowCredit =
+      params.allowCreditSale || creditInputs.length > 0;
 
     if (newBalanceDue.gt(0)) {
-      if (!params.allowCreditSale) {
+      if (!effectiveAllowCredit) {
         throw new BadRequestException(
           `Full payment is required unless credit sale is enabled (balance due: ${newBalanceDue.toFixed(2)})`,
+        );
+      }
+      if (!params.sale.customerId && !params.sale.payerCustomerId) {
+        throw new BadRequestException(
+          'Anonymous credit sales are not permitted. Select a registered customer.',
         );
       }
       if (
@@ -78,13 +104,36 @@ export class PaymentsService {
       throw new BadRequestException('Active branch context is required');
     }
     const createdPayments = [];
-    for (const item of params.payments) {
-      const amount = new Prisma.Decimal(item.amount);
+    for (const item of collectedInputs) {
+      const amount = new Prisma.Decimal(item.amount).toDecimalPlaces(2);
       if (amount.lte(0)) {
         throw new BadRequestException(
           'Payment amount must be greater than zero',
         );
       }
+      let tenderedAmount: Prisma.Decimal | null = null;
+      let changeAmount = new Prisma.Decimal(0);
+      if (
+        item.tenderedAmount !== undefined &&
+        item.tenderedAmount !== null &&
+        item.tenderedAmount !== ''
+      ) {
+        tenderedAmount = new Prisma.Decimal(
+          item.tenderedAmount,
+        ).toDecimalPlaces(2);
+        if (tenderedAmount.lt(amount)) {
+          throw new BadRequestException(
+            'Tendered amount cannot be less than applied payment amount',
+          );
+        }
+        if (item.paymentMethod !== 'CASH' && !tenderedAmount.eq(amount)) {
+          throw new BadRequestException(
+            'Change can only be returned on CASH payments',
+          );
+        }
+        changeAmount = tenderedAmount.sub(amount).toDecimalPlaces(2);
+      }
+
       const paymentNumber = await this.numberService.allocateNext(
         context.organizationId,
         `PAY:${branchId}`,
@@ -100,6 +149,8 @@ export class PaymentsService {
           paymentMethod: item.paymentMethod,
           status: item.isGatewayConfirmed ? 'CONFIRMED' : 'RECORDED',
           amount,
+          tenderedAmount,
+          changeAmount,
           referenceNumber: item.referenceNumber ?? null,
           isGatewayConfirmed: Boolean(item.isGatewayConfirmed),
           notes: item.notes ?? null,
@@ -158,6 +209,12 @@ export class PaymentsService {
     }
 
     const result = await this.prisma.$transaction(async (tx) => {
+      if (dto.paymentMethod === 'CREDIT') {
+        throw new BadRequestException(
+          'CREDIT cannot be recorded as a collected payment',
+        );
+      }
+      await tx.$executeRaw`SELECT id FROM sales WHERE id = ${saleId}::uuid AND organization_id = ${context.organizationId}::uuid FOR UPDATE`;
       const sale = await tx.sale.findFirst({
         where: {
           id: saleId,
@@ -176,7 +233,7 @@ export class PaymentsService {
 
       const grandTotal = new Prisma.Decimal(sale.grandTotal);
       const alreadyPaid = new Prisma.Decimal(sale.paidAmount);
-      const amount = new Prisma.Decimal(dto.amount);
+      const amount = new Prisma.Decimal(dto.amount).toDecimalPlaces(2);
       if (amount.lte(0)) {
         throw new BadRequestException(
           'Payment amount must be greater than zero',
@@ -186,6 +243,29 @@ export class PaymentsService {
         throw new BadRequestException(
           `Payment exceeds balance due (${grandTotal.sub(alreadyPaid).toFixed(2)})`,
         );
+      }
+
+      let tenderedAmount: Prisma.Decimal | null = null;
+      let changeAmount = new Prisma.Decimal(0);
+      if (
+        dto.tenderedAmount !== undefined &&
+        dto.tenderedAmount !== null &&
+        dto.tenderedAmount !== ''
+      ) {
+        tenderedAmount = new Prisma.Decimal(dto.tenderedAmount).toDecimalPlaces(
+          2,
+        );
+        if (tenderedAmount.lt(amount)) {
+          throw new BadRequestException(
+            'Tendered amount cannot be less than applied payment amount',
+          );
+        }
+        if (dto.paymentMethod !== 'CASH' && !tenderedAmount.eq(amount)) {
+          throw new BadRequestException(
+            'Change can only be returned on CASH payments',
+          );
+        }
+        changeAmount = tenderedAmount.sub(amount).toDecimalPlaces(2);
       }
 
       const paymentNumber = await this.numberService.allocateNext(
@@ -204,6 +284,8 @@ export class PaymentsService {
           paymentMethod: dto.paymentMethod,
           status: dto.isGatewayConfirmed ? 'CONFIRMED' : 'RECORDED',
           amount,
+          tenderedAmount,
+          changeAmount,
           referenceNumber: dto.referenceNumber ?? null,
           isGatewayConfirmed: Boolean(dto.isGatewayConfirmed),
           idempotencyKey: dto.idempotencyKey ?? null,
@@ -254,6 +336,94 @@ export class PaymentsService {
     });
 
     return result;
+  }
+
+  async reversePayment(
+    context: FullTenantContext,
+    paymentId: string,
+    dto: ReversePaymentDto,
+  ) {
+    if (
+      !this.hasPermission(context, OPTICA_PERMISSIONS.SALES_REVERSE_PAYMENT)
+    ) {
+      throw new ForbiddenException(
+        'Missing permission to reverse payments (sales.reverse_payment)',
+      );
+    }
+    const branchId = context.activeBranchId;
+    if (!branchId) {
+      throw new BadRequestException('Active branch context is required');
+    }
+
+    const updated = await this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT id FROM sale_payments WHERE id = ${paymentId}::uuid AND organization_id = ${context.organizationId}::uuid FOR UPDATE`;
+      const payment = await tx.salePayment.findFirst({
+        where: {
+          id: paymentId,
+          organizationId: context.organizationId,
+          branchId,
+        },
+        include: { allocations: true },
+      });
+      if (!payment) {
+        throw new NotFoundException('Payment not found');
+      }
+      if (payment.status === 'REVERSED') {
+        throw new BadRequestException('Payment has already been reversed');
+      }
+
+      for (const alloc of payment.allocations) {
+        await tx.$executeRaw`SELECT id FROM sales WHERE id = ${alloc.saleId}::uuid FOR UPDATE`;
+        const sale = await tx.sale.findUnique({ where: { id: alloc.saleId } });
+        if (!sale) continue;
+        const allocAmt = new Prisma.Decimal(alloc.allocatedAmount);
+        const newPaid = Prisma.Decimal.max(
+          new Prisma.Decimal(0),
+          new Prisma.Decimal(sale.paidAmount).sub(allocAmt),
+        );
+        const newBalance = new Prisma.Decimal(sale.grandTotal).sub(newPaid);
+        const paymentStatus: SalePaymentStatus = newBalance.eq(0)
+          ? 'PAID'
+          : newPaid.gt(0)
+            ? 'PARTIAL'
+            : 'UNPAID';
+        await tx.sale.update({
+          where: { id: sale.id },
+          data: {
+            paidAmount: newPaid,
+            balanceDue: newBalance,
+            paymentStatus,
+          },
+        });
+      }
+
+      return tx.salePayment.update({
+        where: { id: payment.id },
+        data: {
+          status: 'REVERSED',
+          reversedAt: new Date(),
+          reversedById: context.userId,
+          reversalReason: dto.reason.trim(),
+        },
+        include: { allocations: true },
+      });
+    });
+
+    await this.auditService.log({
+      organizationId: context.organizationId,
+      branchId,
+      actorUserId: context.userId,
+      action: 'sales.payment.reversed',
+      entityType: 'SalePayment',
+      entityId: updated.id,
+      metadata: {
+        paymentNumber: updated.paymentNumber,
+        amount: updated.amount,
+        reason: dto.reason.trim(),
+      },
+    });
+
+    return updated;
   }
 
   async listPayments(

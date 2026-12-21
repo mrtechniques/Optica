@@ -555,4 +555,132 @@ export const accountingApi = {
         ageDays: number;
       }>;
     }>('/accounting/reports/payables-aging'),
+
+  getPettyCashFund: () =>
+    apiRequest<{
+      fund: {
+        id: string;
+        name: string;
+        openingBalance: number;
+        currentBalance: number;
+      } | null;
+      transactions: Array<{
+        id: string;
+        txnType: string;
+        amount: number;
+        balanceAfter: number;
+        txnDate: string;
+        payee?: string | null;
+        categoryName?: string | null;
+        description: string;
+        voucherId?: string | null;
+      }>;
+      reconciliations: Array<{
+        id: string;
+        reconciliationDate: string;
+        systemBalance: number;
+        physicalCount: number;
+        differenceAmount: number;
+        explanation: string;
+      }>;
+    }>('/accounting/petty-cash/fund'),
+
+  createPettyCashFund: (payload: { name?: string; openingBalance?: string | number }) =>
+    apiRequest<{ id: string }>('/accounting/petty-cash/fund', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  replenishPettyCash: (
+    fundId: string,
+    payload: { amount: string | number; description: string; txnDate?: string },
+  ) =>
+    apiRequest<Record<string, unknown>>(`/accounting/petty-cash/funds/${fundId}/replenish`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  recordPettyCashExpense: (
+    fundId: string,
+    payload: {
+      amount: string | number;
+      description: string;
+      payee?: string;
+      categoryName?: string;
+      txnDate?: string;
+    },
+  ) =>
+    apiRequest<Record<string, unknown>>(`/accounting/petty-cash/funds/${fundId}/expense`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  reconcilePettyCash: (
+    fundId: string,
+    payload: { physicalCount: string | number; explanation: string; reconciliationDate?: string },
+  ) =>
+    apiRequest<Record<string, unknown>>(`/accounting/petty-cash/funds/${fundId}/reconcile`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  listExpenseCategories: () =>
+    apiRequest<Array<{ id: string; code: string; name: string; isSystemDefault: boolean }>>(
+      '/accounting/expenses/categories',
+    ),
+
+  createExpenseCategory: (payload: { code: string; name: string }) =>
+    apiRequest<{ id: string; code: string; name: string }>('/accounting/expenses/categories', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  listExpenses: (params?: { status?: string; page?: number; limit?: number }) => {
+    const sp = new URLSearchParams();
+    if (params?.status) sp.set('status', params.status);
+    if (params?.page) sp.set('page', String(params.page));
+    if (params?.limit) sp.set('limit', String(params.limit));
+    const q = sp.toString();
+    return apiRequest<{
+      items: Array<{
+        id: string;
+        expenseNumber: string;
+        amount: number;
+        expenseDate: string;
+        payee: string;
+        paymentMethod: string;
+        description: string;
+        approvalStatus: string;
+        rejectionReason?: string | null;
+        category: { id: string; name: string };
+      }>;
+      meta: { page: number; limit: number; total: number; totalPages: number };
+    }>(`/accounting/expenses${q ? `?${q}` : ''}`);
+  },
+
+  createExpense: (payload: {
+    categoryId: string;
+    amount: string | number;
+    expenseDate: string;
+    payee: string;
+    paymentMethod: 'CASH' | 'BANK_TRANSFER' | 'UPI' | 'CARD' | 'PETTY_CASH';
+    description: string;
+    referenceNumber?: string;
+    notes?: string;
+  }) =>
+    apiRequest<Record<string, unknown>>('/accounting/expenses', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  decideExpense: (expenseId: string, payload: { approved: boolean; rejectionReason?: string }) =>
+    apiRequest<Record<string, unknown>>(`/accounting/expenses/${expenseId}/decision`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  payExpense: (expenseId: string) =>
+    apiRequest<Record<string, unknown>>(`/accounting/expenses/${expenseId}/pay`, {
+      method: 'POST',
+    }),
 };

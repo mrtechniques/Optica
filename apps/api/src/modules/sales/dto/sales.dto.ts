@@ -82,6 +82,13 @@ export class SalePaymentInputDto {
   @IsNotEmpty()
   amount!: string | number;
 
+  @ApiPropertyOptional({
+    example: '2000.00',
+    description: 'Cash tendered by customer (for change calculation)',
+  })
+  @IsOptional()
+  tenderedAmount?: string | number | null;
+
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
@@ -320,6 +327,27 @@ export class CreateDraftSaleDto {
   items!: SalesLineItemDto[];
 }
 
+export class AdditionalChargeInputDto {
+  @ApiProperty({ example: 'Delivery Charge' })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(120)
+  label!: string;
+
+  @ApiProperty({ example: '100.00' })
+  @IsNotEmpty()
+  amount!: string | number;
+
+  @ApiPropertyOptional({ default: false })
+  @IsOptional()
+  @IsBoolean()
+  taxable?: boolean;
+
+  @ApiPropertyOptional({ example: '18' })
+  @IsOptional()
+  gstRate?: string | number;
+}
+
 export class CheckoutSaleDto extends CreateDraftSaleDto {
   @ApiPropertyOptional()
   @IsOptional()
@@ -336,6 +364,19 @@ export class CheckoutSaleDto extends CreateDraftSaleDto {
   @IsString()
   dueDate?: string | null;
 
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  creditOverrideReason?: string | null;
+
+  @ApiPropertyOptional({ type: [AdditionalChargeInputDto] })
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => AdditionalChargeInputDto)
+  additionalCharges?: AdditionalChargeInputDto[];
+
   @ApiPropertyOptional({ type: [SalePaymentInputDto] })
   @IsOptional()
   @IsArray()
@@ -350,6 +391,82 @@ export class AddSalePaymentDto extends SalePaymentInputDto {
   @IsString()
   @MaxLength(120)
   idempotencyKey?: string | null;
+}
+
+export class ReversePaymentDto {
+  @ApiProperty()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(500)
+  reason!: string;
+}
+
+export class CreditAllocationInputDto {
+  @ApiProperty()
+  @IsUUID()
+  saleId!: string;
+
+  @ApiProperty({ example: '1000.00' })
+  @IsNotEmpty()
+  amount!: string | number;
+}
+
+export class CollectCustomerCreditDto {
+  @ApiProperty()
+  @IsUUID()
+  customerId!: string;
+
+  @ApiProperty({ enum: SALE_PAYMENT_METHODS })
+  @IsIn(SALE_PAYMENT_METHODS)
+  paymentMethod!: SalePaymentMethod;
+
+  @ApiProperty({ example: '2000.00' })
+  @IsNotEmpty()
+  amount!: string | number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  tenderedAmount?: string | number | null;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  referenceNumber?: string | null;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  notes?: string | null;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  idempotencyKey?: string | null;
+
+  @ApiPropertyOptional({ type: [CreditAllocationInputDto] })
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => CreditAllocationInputDto)
+  allocations?: CreditAllocationInputDto[];
+}
+
+export class UpdateCustomerCreditSettingsDto {
+  @ApiPropertyOptional({ example: '25000.00' })
+  @IsOptional()
+  creditLimit?: string | number;
+
+  @ApiPropertyOptional({ example: 30 })
+  @IsOptional()
+  creditDays?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  creditBlocked?: boolean;
 }
 
 export class VoidSaleDto {

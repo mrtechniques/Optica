@@ -17,7 +17,7 @@ import {
   RequirePermissions,
   TenantContext,
 } from '../../common/decorators/security.decorators';
-import { AddSalePaymentDto } from './dto/sales.dto';
+import { AddSalePaymentDto, ReversePaymentDto } from './dto/sales.dto';
 import { PaymentsService } from './payments.service';
 
 @ApiTags('Sales Payments')
@@ -55,5 +55,18 @@ export class PaymentsController {
     @Body() dto: AddSalePaymentDto,
   ) {
     return this.paymentsService.addPaymentToSale(context, saleId, dto);
+  }
+
+  @Post(':paymentId/reverse')
+  @RequirePermissions(OPTICA_PERMISSIONS.SALES_REVERSE_PAYMENT)
+  @ApiOperation({
+    summary: 'Reverse a collected payment and restore sale balance',
+  })
+  reversePayment(
+    @TenantContext() context: FullTenantContext,
+    @Param('paymentId', ParseUUIDPipe) paymentId: string,
+    @Body() dto: ReversePaymentDto,
+  ) {
+    return this.paymentsService.reversePayment(context, paymentId, dto);
   }
 }

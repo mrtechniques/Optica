@@ -361,7 +361,12 @@ export class AccountingPostingService {
       const cgst = toDecimal(invoice.cgstAmount);
       const sgst = toDecimal(invoice.sgstAmount);
       const igst = toDecimal(invoice.igstAmount);
-      const netRevenue = grandTotal.minus(cgst).minus(sgst).minus(igst);
+      const roundOff = toDecimal(invoice.roundOffAmount);
+      const netRevenue = grandTotal
+        .minus(cgst)
+        .minus(sgst)
+        .minus(igst)
+        .minus(roundOff);
 
       const lines: PostingLineInput[] = [
         {
@@ -379,6 +384,20 @@ export class AccountingPostingService {
           narration: `Sales revenue ${invoice.invoiceNumber}`,
         },
       ];
+
+      if (!roundOff.eq(0)) {
+        const roundOffAcc = await this.coaService.resolveSystemLedgerTx(
+          tx,
+          organizationId,
+          SYSTEM_LEDGER_CODES.ROUND_OFF,
+        );
+        lines.push({
+          ledgerAccountId: roundOffAcc.id,
+          debitAmount: roundOff.lt(0) ? roundOff.abs() : 0,
+          creditAmount: roundOff.gt(0) ? roundOff : 0,
+          narration: `Round-off ${invoice.invoiceNumber}`,
+        });
+      }
 
       if (cgst.gt(0)) {
         const outCgst = await this.coaService.resolveSystemLedgerTx(

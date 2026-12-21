@@ -327,4 +327,96 @@ describe('Platform Administration (Module 14) E2E', () => {
         .expect(503);
     }
   });
+
+  it('rejects platform JWT on tenant routes, exposes enriched dashboard & backup status, and enforces scoped support inspection expiry/revocation', async () => {
+    // 1. Platform JWT rejected on tenant endpoint
+    await request(httpServer)
+      .get('/api/v1/sales')
+      .set('Authorization', `Bearer ${superAdminToken}`)
+      .expect(401);
+
+    // 2. Enriched dashboard metrics
+    const dashRes = await request(httpServer)
+      .get('/api/v1/platform/dashboard')
+      .set('Authorization', `Bearer ${superAdminToken}`)
+      .expect(200);
+    const dashBody = dashRes.body as {
+      subscriptions?: {
+        active: number;
+        trial: number;
+        expired: number;
+        expiringSoon: number;
+      };
+      storage?: { usedBytes: number; fileCount: number };
+      platform?: { enabledModules: number };
+      activity?: { backgroundJobFailures24h: number };
+    };
+    expect(dashBody.subscriptions).toBeDefined();
+    expect(dashBody.storage).toBeDefined();
+    expect(typeof dashBody.platform?.enabledModules).toBe('number');
+    expect(typeof dashBody.activity?.backgroundJobFailures24h).toBe('number');
+
+    // 3. System health reports explicit NOT_CONFIGURED backup status & storage usage
+    const healthRes = await request(httpServer)
+      .get('/api/v1/platform/system-health')
+      .set('Authorization', `Bearer ${superAdminToken}`)
+      .expect(200);
+    const healthBody = healthRes.body as {
+      storage?: { provider: string; usedBytes: number };
+      backup?: { status: string; lastSuccessfulBackupAt: null };
+    };
+    expect(healthBody.storage).toBeDefined();
+    expect(healthBody.backup?.status).toBe('NOT_CONFIGURED');
+    expect(healthBody.backup?.lastSuccessfulBackupAt).toBeNull();
+
+    // 4. Support access scoped inspection: APPROVED -> 200 -> TERMINATED -> 403
+    const reqRes = await request(httpServer)
+      .post('/api/v1/platform/support-access/requests')
+      .set('Authorization', `Bearer ${superAdminToken}`)
+      .send({
+        organizationId: provisionedOrgId,
+        mode: 'LIMITED_SUPPORT',
+        durationMinutes: 15,
+        reason: 'Verify scoped inspection & audit trail',
+      })
+      .expect(201);
+    const reqId = (reqRes.body as { id: string }).id;
+
+    // Pending request cannot be inspected -> 403
+    await request(httpServer)
+      .get(`/api/v1/platform/support-access/requests/${reqId}/inspect`)
+      .set('Authorization', `Bearer ${superAdminToken}`)
+      .expect(403);
+
+    await request(httpServer)
+      .post(`/api/v1/platform/support-access/requests/${reqId}/approve`)
+      .set('Authorization', `Bearer ${superAdminToken}`)
+      .send({ reason: 'Approved for inspection test' })
+      .expect(201);
+
+    const inspectRes = await request(httpServer)
+      .get(`/api/v1/platform/support-access/requests/${reqId}/inspect`)
+      .set('Authorization', `Bearer ${superAdminToken}`)
+      .expect(200);
+    const inspectBody = inspectRes.body as {
+      supportSession: {
+        readOnlyEnforced: boolean;
+        clinicalAccessPermitted: boolean;
+      };
+    };
+    expect(inspectBody.supportSession.readOnlyEnforced).toBe(true);
+    expect(inspectBody.supportSession.clinicalAccessPermitted).toBe(false);
+
+    // Terminate and verify subsequent inspection is blocked (403)
+    await request(httpServer)
+      .post(`/api/v1/platform/support-access/requests/${reqId}/terminate`)
+      .set('Authorization', `Bearer ${superAdminToken}`)
+      .send({ reason: 'Test complete' })
+      .expect(201);
+
+    await request(httpServer)
+      .get(`/api/v1/platform/support-access/requests/${reqId}/inspect`)
+      .set('Authorization', `Bearer ${superAdminToken}`)
+      .expect(403);
+  });
 });

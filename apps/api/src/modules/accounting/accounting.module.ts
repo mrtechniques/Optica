@@ -9,11 +9,14 @@ import { VoucherService } from './voucher.service';
 import { GstService } from './gst.service';
 import { BankService } from './bank.service';
 import { FixedAssetsService } from './fixed-assets.service';
+import { PettyCashExpenseController } from './petty-cash-expense.controller';
+import { PettyCashService } from './petty-cash.service';
 import { ReportsService } from './reports.service';
+import { ShopExpenseService } from './shop-expense.service';
 
 @Module({
   imports: [DatabaseModule, AuditModule],
-  controllers: [AccountingController],
+  controllers: [AccountingController, PettyCashExpenseController],
   providers: [
     ChartOfAccountsService,
     FiscalYearService,
@@ -23,6 +26,8 @@ import { ReportsService } from './reports.service';
     BankService,
     FixedAssetsService,
     ReportsService,
+    PettyCashService,
+    ShopExpenseService,
   ],
   exports: [
     ChartOfAccountsService,
@@ -33,6 +38,8 @@ import { ReportsService } from './reports.service';
     BankService,
     FixedAssetsService,
     ReportsService,
+    PettyCashService,
+    ShopExpenseService,
   ],
 })
 export class AccountingModule {}

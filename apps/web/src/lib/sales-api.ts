@@ -46,6 +46,7 @@ export interface SalePaymentPayload {
     | 'CREDIT'
     | 'OTHER';
   amount: string | number;
+  tenderedAmount?: string | number | null;
   referenceNumber?: string | null;
   notes?: string | null;
   isGatewayConfirmed?: boolean;
@@ -341,6 +342,72 @@ export const salesApi = {
 
   issueRefund(id: string, body: Record<string, unknown>) {
     return apiRequest<Record<string, unknown>>(`/sales/returns/${id}/refund`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
+
+  reversePayment(paymentId: string, reason: string) {
+    return apiRequest<Record<string, unknown>>(
+      `/sales/payments/${paymentId}/reverse`,
+      { method: 'POST', body: JSON.stringify({ reason }) },
+    );
+  },
+
+  getCreditDashboard(branchId?: string) {
+    const suffix = branchId ? `?branchId=${encodeURIComponent(branchId)}` : '';
+    return apiRequest<{
+      summary: {
+        totalOutstandingCredit: number;
+        currentReceivables: number;
+        overdueReceivables: number;
+        partialPaymentsCount: number;
+        fullySettledCount: number;
+        openCreditInvoicesCount: number;
+      };
+      ageingBuckets: {
+        notYetDue: number;
+        days1To30: number;
+        days31To60: number;
+        days61To90: number;
+        daysOver90: number;
+      };
+      customerWiseBalances: Array<{
+        customerId: string;
+        customerName: string;
+        customerNumber: string | null;
+        creditLimit: number;
+        creditBlocked: boolean;
+        outstandingBalance: number;
+        overdueBalance: number;
+        openInvoicesCount: number;
+      }>;
+      openInvoices: Array<{
+        id: string;
+        saleNumber: string;
+        branchName: string;
+        customerId: string | null;
+        customerName: string;
+        grandTotal: number;
+        paidAmount: number;
+        balanceDue: number;
+        paymentStatus: string;
+        dueDate: string | null;
+        createdAt: string;
+      }>;
+    }>(`/sales/credit/dashboard${suffix}`);
+  },
+
+  collectCustomerCredit(body: {
+    customerId: string;
+    paymentMethod: SalePaymentPayload['paymentMethod'];
+    amount: string | number;
+    tenderedAmount?: string | number | null;
+    referenceNumber?: string;
+    notes?: string;
+    idempotencyKey?: string;
+  }) {
+    return apiRequest<Record<string, unknown>>('/sales/credit/collect', {
       method: 'POST',
       body: JSON.stringify(body),
     });

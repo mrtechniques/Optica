@@ -25,6 +25,24 @@ export default function PlatformSupportAccessPage() {
   const [durationMinutes, setDurationMinutes] = useState(30);
   const [reason, setReason] = useState('');
   const [ticketReference, setTicketReference] = useState('');
+  const [inspected, setInspected] = useState<{
+    supportSession: {
+      id: string;
+      mode: string;
+      readOnlyEnforced: boolean;
+      clinicalAccessPermitted: boolean;
+      expiresAt: string;
+    };
+    organization: {
+      id: string;
+      name: string;
+      status: string;
+      timezone: string;
+      branches: Array<{ id: string; code: string; name: string; isActive: boolean }>;
+    } | null;
+    enabledModules: string[];
+    storage: { usedBytes: number; fileCount: number };
+  } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -209,18 +227,67 @@ export default function PlatformSupportAccessPage() {
                 </>
               ) : null}
               {req.status === 'APPROVED' ? (
-                <button
-                  type="button"
-                  onClick={() => act(req.id, 'terminate')}
-                  className="rounded bg-amber-600 px-3 py-1 text-xs font-semibold text-white"
-                >
-                  Terminate Now
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      setError(null);
+                      try {
+                        const res = await platformApiRequest<typeof inspected>(
+                          `/platform/support-access/requests/${req.id}/inspect`,
+                        );
+                        setInspected(res);
+                      } catch (err) {
+                        setError(
+                          err instanceof Error ? err.message : 'Inspection failed',
+                        );
+                      }
+                    }}
+                    className="rounded bg-slate-900 px-3 py-1 text-xs font-semibold text-white"
+                  >
+                    Inspect (Scoped)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => act(req.id, 'terminate')}
+                    className="rounded bg-amber-600 px-3 py-1 text-xs font-semibold text-white"
+                  >
+                    Terminate Now
+                  </button>
+                </>
               ) : null}
             </div>
           </div>
         ))}
       </div>
+
+      {inspected ? (
+        <div className="mt-6 rounded-lg border border-slate-300 bg-white p-4 text-xs">
+          <div className="mb-2 flex items-center justify-between">
+            <div className="font-semibold text-slate-900">
+              Scoped Read-Only Inspection — {inspected.organization?.name} (
+              {inspected.supportSession.mode})
+            </div>
+            <button
+              type="button"
+              onClick={() => setInspected(null)}
+              className="rounded border border-slate-300 px-2 py-0.5"
+            >
+              Close
+            </button>
+          </div>
+          <div className="text-slate-600">
+            Read-only enforced: {String(inspected.supportSession.readOnlyEnforced)} ·
+            Clinical records excluded: {String(!inspected.supportSession.clinicalAccessPermitted)} ·
+            Expires: {new Date(inspected.supportSession.expiresAt).toLocaleString()}
+          </div>
+          <div className="mt-2 text-slate-700">
+            Branches: {inspected.organization?.branches.map((b) => `${b.name} (${b.code})`).join(', ') || 'None'} ·
+            Enabled Modules: {inspected.enabledModules.join(', ') || 'None'} ·
+            Storage: {(inspected.storage.usedBytes / (1024 * 1024)).toFixed(2)} MB ({inspected.storage.fileCount} files)
+          </div>
+        </div>
+      ) : null}
     </PlatformShell>
   );
 }

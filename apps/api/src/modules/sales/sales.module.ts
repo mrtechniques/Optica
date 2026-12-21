@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { InventoryModule } from '../inventory/inventory.module';
+import { CreditManagementService } from './credit-management.service';
 import { InvoicesController } from './invoices.controller';
 import { InvoicesService } from './invoices.service';
 import { PaymentsController } from './payments.controller';
@@ -30,6 +31,7 @@ import { TaxCalculationService } from './tax-calculation.service';
     QuotationsService,
     InvoicesService,
     PaymentsService,
+    CreditManagementService,
     SalesReturnsService,
     SalesService,
   ],
@@ -40,6 +42,7 @@ import { TaxCalculationService } from './tax-calculation.service';
     QuotationsService,
     InvoicesService,
     PaymentsService,
+    CreditManagementService,
     SalesReturnsService,
     SalesService,
   ],

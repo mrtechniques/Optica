@@ -92,6 +92,7 @@ export class PlatformHealthService {
       failedReportJobsLast24h,
       activeSupportSessions,
       activeOrgCount,
+      storageAgg,
     ] = await Promise.all([
       this.prisma.notification.count({
         where: {
@@ -115,6 +116,9 @@ export class PlatformHealthService {
         },
       }),
       this.prisma.organization.count({ where: { status: 'ACTIVE' } }),
+      this.prisma.documentStorageUsage.aggregate({
+        _sum: { usedBytes: true, fileCount: true },
+      }),
     ]);
 
     const memory = process.memoryUsage();
@@ -124,6 +128,9 @@ export class PlatformHealthService {
           ? 'HEALTHY'
           : 'DEGRADED'
         : 'CRITICAL';
+
+    const storageProvider =
+      this.configService.get<string>('DOCUMENT_STORAGE_PROVIDER') ?? 'local';
 
     return {
       status: overallStatus,
@@ -149,6 +156,18 @@ export class PlatformHealthService {
         failedNotificationsLast24h,
         failedReportJobsLast24h,
         bullmq: queueHealth,
+      },
+      storage: {
+        provider: storageProvider,
+        status: 'CONFIGURED',
+        usedBytes: Number(storageAgg._sum.usedBytes ?? 0),
+        fileCount: storageAgg._sum.fileCount ?? 0,
+      },
+      backup: {
+        status: 'NOT_CONFIGURED',
+        lastSuccessfulBackupAt: null,
+        message:
+          'Automated backup verification is not configured in this environment.',
       },
       platformSummary: {
         activeOrganizations: activeOrgCount,

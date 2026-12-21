@@ -306,6 +306,9 @@ export class InvoicesService {
         cessAmount: params.sale.cessAmount,
         taxAmount: params.sale.taxAmount,
         discountAmount: params.sale.discountAmount,
+        additionalChargeAmount: params.sale.additionalChargeAmount,
+        additionalChargesSnapshot:
+          params.sale.additionalChargesSnapshot ?? undefined,
         roundOffAmount: params.sale.roundOffAmount,
         grandTotal: params.sale.grandTotal,
         currency: params.sale.currency,

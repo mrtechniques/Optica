@@ -11,17 +11,30 @@ interface DashboardSummary {
     totalOrganizations: number;
     activeOrganizations: number;
     suspendedOrganizations: number;
+    trialOrganizations?: number;
     totalBranches: number;
     totalTenantUsers: number;
+  };
+  subscriptions?: {
+    trial: number;
+    active: number;
+    expired: number;
+    expiringSoon: number;
   };
   platform: {
     totalPlatformAdmins: number;
     activeSupportSessions: number;
+    enabledModules?: number;
+  };
+  storage?: {
+    usedBytes: number;
+    fileCount: number;
   };
   activity: {
     invoicesLast30Days: number;
     patientsLast30Days: number;
     notificationsLast7Days: number;
+    backgroundJobFailures24h?: number;
   };
   recentAuditLogs: Array<{
     id: string;
@@ -105,14 +118,54 @@ export default function PlatformDashboardPage() {
 
             <div className="rounded-lg border border-slate-200 bg-white p-4">
               <div className="text-xs font-medium text-slate-500">
-                Governance & Support
+                Governance &amp; Support
               </div>
               <div className="mt-1 text-2xl font-bold text-slate-900">
                 {data.platform.totalPlatformAdmins}
               </div>
               <div className="mt-1 text-xs text-slate-500">
                 platform admins · {data.platform.activeSupportSessions} live support
-                sessions
+                sessions · {data.platform.enabledModules ?? 0} modules enabled
+              </div>
+            </div>
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="rounded-lg border border-slate-200 bg-white p-4">
+              <div className="text-xs font-medium text-slate-500">
+                Subscriptions Overview
+              </div>
+              <div className="mt-1 text-2xl font-bold text-slate-900">
+                {data.subscriptions?.active ?? 0} Active
+              </div>
+              <div className="mt-1 text-xs text-slate-500">
+                {data.subscriptions?.trial ?? 0} trial ·{' '}
+                {data.subscriptions?.expired ?? 0} expired ·{' '}
+                {data.subscriptions?.expiringSoon ?? 0} expiring in 14d
+              </div>
+            </div>
+
+            <div className="rounded-lg border border-slate-200 bg-white p-4">
+              <div className="text-xs font-medium text-slate-500">
+                Document Storage Usage
+              </div>
+              <div className="mt-1 text-2xl font-bold text-slate-900">
+                {((data.storage?.usedBytes ?? 0) / (1024 * 1024)).toFixed(2)} MB
+              </div>
+              <div className="mt-1 text-xs text-slate-500">
+                {data.storage?.fileCount ?? 0} active stored files
+              </div>
+            </div>
+
+            <div className="rounded-lg border border-slate-200 bg-white p-4">
+              <div className="text-xs font-medium text-slate-500">
+                24h Background Job Failures
+              </div>
+              <div className="mt-1 text-2xl font-bold text-slate-900">
+                {data.activity.backgroundJobFailures24h ?? 0}
+              </div>
+              <div className="mt-1 text-xs text-slate-500">
+                notifications, exports &amp; data jobs
               </div>
             </div>
           </div>

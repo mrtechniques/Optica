@@ -1455,6 +1455,9 @@ model Customer {
   mergedAt                   DateTime?        @map("merged_at") @db.Timestamptz(6)
   mergedById                 String?          @map("merged_by_id") @db.Uuid
   lastInteractionAt          DateTime?        @map("last_interaction_at") @db.Timestamptz(6)
+  creditLimit                Decimal          @default(0) @map("credit_limit") @db.Decimal(16, 2)
+  creditDays                 Int              @default(30) @map("credit_days")
+  creditBlocked              Boolean          @default(false) @map("credit_blocked")
   createdAt                  DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt                  DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt                  DateTime?        @map("deleted_at") @db.Timestamptz(6)
@@ -2786,11 +2789,15 @@ model Sale {
   igstAmount             Decimal                @default(0) @map("igst_amount") @db.Decimal(16, 2)
   cessAmount             Decimal                @default(0) @map("cess_amount") @db.Decimal(16, 2)
   taxAmount              Decimal                @default(0) @map("tax_amount") @db.Decimal(16, 2)
+  additionalChargeAmount Decimal                @default(0) @map("additional_charge_amount") @db.Decimal(16, 2)
+  additionalChargesSnapshot Json?               @map("additional_charges_snapshot")
   roundOffAmount         Decimal                @default(0) @map("round_off_amount") @db.Decimal(10, 2)
   grandTotal             Decimal                @default(0) @map("grand_total") @db.Decimal(16, 2)
   paidAmount             Decimal                @default(0) @map("paid_amount") @db.Decimal(16, 2)
   balanceDue             Decimal                @default(0) @map("balance_due") @db.Decimal(16, 2)
   refundedAmount         Decimal                @default(0) @map("refunded_amount") @db.Decimal(16, 2)
+  creditOverrideById     String?                @map("credit_override_by_id") @db.Uuid
+  creditOverrideReason   String?                @map("credit_override_reason") @db.VarChar(500)
   currency               String                 @default("INR") @db.VarChar(3)
   idempotencyKey         String?                @map("idempotency_key") @db.VarChar(120)
   prescriptionId         String?                @map("prescription_id") @db.Uuid
@@ -2909,6 +2916,8 @@ model SalesInvoice {
   cessAmount             Decimal                @default(0) @map("cess_amount") @db.Decimal(16, 2)
   taxAmount              Decimal                @default(0) @map("tax_amount") @db.Decimal(16, 2)
   discountAmount         Decimal                @default(0) @map("discount_amount") @db.Decimal(16, 2)
+  additionalChargeAmount Decimal                @default(0) @map("additional_charge_amount") @db.Decimal(16, 2)
+  additionalChargesSnapshot Json?               @map("additional_charges_snapshot")
   roundOffAmount         Decimal                @default(0) @map("round_off_amount") @db.Decimal(10, 2)
   grandTotal             Decimal                @default(0) @map("grand_total") @db.Decimal(16, 2)
   currency               String                 @default("INR") @db.VarChar(3)
@@ -2945,12 +2954,17 @@ model SalePayment {
   paymentMethod      SalePaymentMethod   @map("payment_method")
   status             PaymentRecordStatus @default(RECORDED)
   amount             Decimal             @db.Decimal(16, 2)
+  tenderedAmount     Decimal?            @map("tendered_amount") @db.Decimal(16, 2)
+  changeAmount       Decimal             @default(0) @map("change_amount") @db.Decimal(16, 2)
   referenceNumber    String?             @map("reference_number") @db.VarChar(120)
   isGatewayConfirmed Boolean             @default(false) @map("is_gateway_confirmed")
   idempotencyKey     String?             @map("idempotency_key") @db.VarChar(120)
   paidAt             DateTime            @default(now()) @map("paid_at") @db.Timestamptz(6)
   notes              String?             @db.VarChar(300)
   recordedById       String?             @map("recorded_by_id") @db.Uuid
+  reversedAt         DateTime?           @map("reversed_at") @db.Timestamptz(6)
+  reversedById       String?             @map("reversed_by_id") @db.Uuid
+  reversalReason     String?             @map("reversal_reason") @db.VarChar(500)
   createdAt          DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt          DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -6984,4 +6998,158 @@ model DataExportJob {
   @@index([organizationId, status, createdAt])
   @@index([organizationId, category, createdAt])
   @@map("data_export_jobs")
+}
+
+// ============================================================================
+// MODULE 07 / 10 ENHANCEMENTS — PETTY CASH & SHOP EXPENSES
+// ============================================================================
+
+enum PettyCashTxnType {
+  OPENING
+  REPLENISHMENT
+  EXPENSE
+  SHORTAGE_ADJUSTMENT
+  EXCESS_ADJUSTMENT
+}
+
+enum ExpenseApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  PAID
+}
+
+enum ExpensePaymentMethod {
+  CASH
+  BANK_TRANSFER
+  UPI
+  CARD
+  PETTY_CASH
+}
+
+model PettyCashFund {
+  id              String   @id @default(uuid()) @db.Uuid
+  organizationId  String   @map("organization_id") @db.Uuid
+  branchId        String   @map("branch_id") @db.Uuid
+  name            String   @default("Branch Petty Cash") @db.VarChar(120)
+  ledgerAccountId String   @map("ledger_account_id") @db.Uuid
+  openingBalance  Decimal  @default(0) @map("opening_balance") @db.Decimal(16, 2)
+  currentBalance  Decimal  @default(0) @map("current_balance") @db.Decimal(16, 2)
+  isActive        Boolean  @default(true) @map("is_active")
+  createdById     String?  @map("created_by_id") @db.Uuid
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  transactions    PettyCashTransaction[]
+  reconciliations PettyCashReconciliation[]
+
+  @@unique([organizationId, branchId])
+  @@index([organizationId, isActive])
+  @@map("petty_cash_funds")
+}
+
+model PettyCashTransaction {
+  id                String                @id @default(uuid()) @db.Uuid
+  organizationId    String                @map("organization_id") @db.Uuid
+  branchId          String                @map("branch_id") @db.Uuid
+  fundId            String                @map("fund_id") @db.Uuid
+  txnType           PettyCashTxnType      @map("txn_type")
+  amount            Decimal               @db.Decimal(16, 2)
+  balanceAfter      Decimal               @map("balance_after") @db.Decimal(16, 2)
+  txnDate           DateTime              @map("txn_date") @db.Date
+  payee             String?               @db.VarChar(160)
+  categoryName      String?               @map("category_name") @db.VarChar(100)
+  expenseAccountId  String?               @map("expense_account_id") @db.Uuid
+  sourceAccountId   String?               @map("source_account_id") @db.Uuid
+  description       String                @db.VarChar(500)
+  notes             String?               @db.VarChar(500)
+  receiptDocumentId String?               @map("receipt_document_id") @db.Uuid
+  voucherId         String?               @map("voucher_id") @db.Uuid
+  approvalStatus    ExpenseApprovalStatus @default(APPROVED) @map("approval_status")
+  idempotencyKey    String?               @map("idempotency_key") @db.VarChar(120)
+  createdById       String                @map("created_by_id") @db.Uuid
+  approvedById      String?               @map("approved_by_id") @db.Uuid
+  createdAt         DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  fund PettyCashFund @relation(fields: [fundId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, idempotencyKey])
+  @@index([organizationId, branchId, txnDate])
+  @@index([fundId, createdAt])
+  @@map("petty_cash_transactions")
+}
+
+model PettyCashReconciliation {
+  id                 String   @id @default(uuid()) @db.Uuid
+  organizationId     String   @map("organization_id") @db.Uuid
+  branchId           String   @map("branch_id") @db.Uuid
+  fundId             String   @map("fund_id") @db.Uuid
+  reconciliationDate DateTime @map("reconciliation_date") @db.Date
+  systemBalance      Decimal  @map("system_balance") @db.Decimal(16, 2)
+  physicalCount      Decimal  @map("physical_count") @db.Decimal(16, 2)
+  differenceAmount   Decimal  @map("difference_amount") @db.Decimal(16, 2)
+  explanation        String   @db.VarChar(500)
+  voucherId          String?  @map("voucher_id") @db.Uuid
+  reconciledById     String   @map("reconciled_by_id") @db.Uuid
+  approvedById       String?  @map("approved_by_id") @db.Uuid
+  createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  fund PettyCashFund @relation(fields: [fundId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, branchId, reconciliationDate])
+  @@map("petty_cash_reconciliations")
+}
+
+model ExpenseCategory {
+  id              String   @id @default(uuid()) @db.Uuid
+  organizationId  String   @map("organization_id") @db.Uuid
+  code            String   @db.VarChar(40)
+  name            String   @db.VarChar(120)
+  ledgerAccountId String?  @map("ledger_account_id") @db.Uuid
+  isSystemDefault Boolean  @default(false) @map("is_system_default")
+  isActive        Boolean  @default(true) @map("is_active")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  expenses ShopExpense[]
+
+  @@unique([organizationId, code])
+  @@index([organizationId, isActive])
+  @@map("expense_categories")
+}
+
+model ShopExpense {
+  id                String                @id @default(uuid()) @db.Uuid
+  organizationId    String                @map("organization_id") @db.Uuid
+  branchId          String                @map("branch_id") @db.Uuid
+  expenseNumber     String                @map("expense_number") @db.VarChar(40)
+  categoryId        String                @map("category_id") @db.Uuid
+  amount            Decimal               @db.Decimal(16, 2)
+  expenseDate       DateTime              @map("expense_date") @db.Date
+  payee             String                @db.VarChar(160)
+  paymentMethod     ExpensePaymentMethod  @map("payment_method")
+  paymentAccountId  String?               @map("payment_account_id") @db.Uuid
+  description       String                @db.VarChar(500)
+  referenceNumber   String?               @map("reference_number") @db.VarChar(120)
+  receiptDocumentId String?               @map("receipt_document_id") @db.Uuid
+  notes             String?               @db.VarChar(500)
+  approvalStatus    ExpenseApprovalStatus @default(PENDING) @map("approval_status")
+  rejectionReason   String?               @map("rejection_reason") @db.VarChar(500)
+  voucherId         String?               @map("voucher_id") @db.Uuid
+  idempotencyKey    String?               @map("idempotency_key") @db.VarChar(120)
+  createdById       String                @map("created_by_id") @db.Uuid
+  approvedById      String?               @map("approved_by_id") @db.Uuid
+  approvedAt        DateTime?             @map("approved_at") @db.Timestamptz(6)
+  paidById          String?               @map("paid_by_id") @db.Uuid
+  paidAt            DateTime?             @map("paid_at") @db.Timestamptz(6)
+  createdAt         DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime              @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  category ExpenseCategory @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+
+  @@unique([organizationId, expenseNumber])
+  @@unique([organizationId, idempotencyKey])
+  @@index([organizationId, branchId, expenseDate])
+  @@index([organizationId, approvalStatus])
+  @@map("shop_expenses")
 }

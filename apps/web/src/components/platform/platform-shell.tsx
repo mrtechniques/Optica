@@ -17,6 +17,7 @@ import {
   ShieldAlert,
   Users,
 } from 'lucide-react';
+import { PLATFORM_PERMISSIONS } from '@optica/shared';
 import {
   getPlatformAccessToken,
   PlatformAdminProfile,
@@ -24,17 +25,62 @@ import {
   setPlatformTokens,
 } from '@/lib/platform-api';
 
-const NAV_ITEMS = [
+const NAV_ITEMS: Array<{
+  href: string;
+  label: string;
+  icon: typeof LayoutDashboard;
+  permission?: string;
+}> = [
   { href: '/platform/dashboard', label: 'Dashboard', icon: LayoutDashboard },
-  { href: '/platform/organizations', label: 'Organizations', icon: Building2 },
-  { href: '/platform/modules', label: 'Modules Catalogue', icon: Package },
+  {
+    href: '/platform/organizations',
+    label: 'Organizations',
+    icon: Building2,
+    permission: PLATFORM_PERMISSIONS.ORGANIZATIONS_VIEW,
+  },
+  {
+    href: '/platform/modules',
+    label: 'Modules Catalogue',
+    icon: Package,
+    permission: PLATFORM_PERMISSIONS.MODULES_VIEW,
+  },
   { href: '/platform/subscriptions', label: 'Subscriptions & Billing', icon: CreditCard },
-  { href: '/platform/administrators', label: 'Platform Admins', icon: Users },
-  { href: '/platform/support-access', label: 'Support Access', icon: KeyRound },
-  { href: '/platform/audit-logs', label: 'Audit Logs', icon: FileSearch },
-  { href: '/platform/system-health', label: 'System Health', icon: Activity },
-  { href: '/platform/analytics', label: 'SaaS Analytics', icon: BarChart3 },
-  { href: '/platform/settings', label: 'Platform Settings', icon: Settings },
+  {
+    href: '/platform/administrators',
+    label: 'Platform Admins',
+    icon: Users,
+    permission: PLATFORM_PERMISSIONS.ADMINS_VIEW,
+  },
+  {
+    href: '/platform/support-access',
+    label: 'Support Access',
+    icon: KeyRound,
+    permission: PLATFORM_PERMISSIONS.SUPPORT_VIEW,
+  },
+  {
+    href: '/platform/audit-logs',
+    label: 'Audit Logs',
+    icon: FileSearch,
+    permission: PLATFORM_PERMISSIONS.AUDIT_VIEW,
+  },
+  {
+    href: '/platform/system-health',
+    label: 'System Health',
+    icon: Activity,
+    permission: PLATFORM_PERMISSIONS.HEALTH_VIEW,
+  },
+  {
+    href: '/platform/analytics',
+    label: 'SaaS Analytics',
+    icon: BarChart3,
+    permission: PLATFORM_PERMISSIONS.ANALYTICS_VIEW,
+  },
+  {
+    href: '/platform/settings',
+    label: 'Platform Settings',
+    icon: Settings,
+    permission: PLATFORM_PERMISSIONS.SETTINGS_VIEW,
+  },
 ];
 
 export function PlatformShell({
@@ -114,7 +160,12 @@ export function PlatformShell({
         </div>
 
         <nav className="flex-1 space-y-1 p-3">
-          {NAV_ITEMS.map((item) => {
+          {NAV_ITEMS.filter(
+            (item) =>
+              !item.permission ||
+              admin.role === 'SUPER_ADMIN' ||
+              admin.permissions.includes(item.permission),
+          ).map((item) => {
             const Icon = item.icon;
             const active =
               pathname === item.href || pathname.startsWith(`${item.href}/`);

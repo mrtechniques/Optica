@@ -298,6 +298,43 @@ const STANDARD_LEDGERS: StandardLedgerSeed[] = [
     systemCode: SYSTEM_LEDGER_CODES.DEPRECIATION_EXPENSE,
     description: 'Periodic depreciation expense on fixed assets',
   },
+  {
+    code: '1003',
+    name: 'Petty Cash',
+    groupCode: 'CASH_BANK',
+    nature: 'ASSET',
+    subtype: 'CASH',
+    systemCode: SYSTEM_LEDGER_CODES.PETTY_CASH,
+    description: 'Branch petty cash fund control account',
+  },
+  {
+    code: '6002',
+    name: 'Shop & Administrative Expenses',
+    groupCode: 'INDIRECT_EXPENSES',
+    nature: 'EXPENSE',
+    subtype: 'INDIRECT_EXPENSE',
+    systemCode: SYSTEM_LEDGER_CODES.SHOP_EXPENSES,
+    description: 'Operating shop expenses (rent, utilities, maintenance, etc.)',
+  },
+  {
+    code: '6003',
+    name: 'Round-Off Adjustment',
+    groupCode: 'INDIRECT_EXPENSES',
+    nature: 'EXPENSE',
+    subtype: 'INDIRECT_EXPENSE',
+    systemCode: SYSTEM_LEDGER_CODES.ROUND_OFF,
+    description: 'Invoice round-off adjustment account',
+  },
+  {
+    code: '6004',
+    name: 'Cash Shortage / Excess',
+    groupCode: 'INDIRECT_EXPENSES',
+    nature: 'EXPENSE',
+    subtype: 'INDIRECT_EXPENSE',
+    systemCode: SYSTEM_LEDGER_CODES.CASH_SHORT_EXCESS,
+    description:
+      'Petty cash physical reconciliation shortage/excess adjustments',
+  },
 ];
 
 @Injectable()
@@ -472,9 +509,36 @@ export class ChartOfAccountsService {
     organizationId: string,
     systemCode: string,
   ) {
-    const ledger = await tx.ledgerAccount.findFirst({
+    let ledger = await tx.ledgerAccount.findFirst({
       where: { organizationId, systemCode, isActive: true },
     });
+    if (!ledger) {
+      const seed = STANDARD_LEDGERS.find((s) => s.systemCode === systemCode);
+      if (seed) {
+        const grp = await tx.accountGroup.findFirst({
+          where: { organizationId, code: seed.groupCode },
+        });
+        if (grp) {
+          ledger = await tx.ledgerAccount.upsert({
+            where: {
+              organizationId_code: { organizationId, code: seed.code },
+            },
+            create: {
+              organizationId,
+              groupId: grp.id,
+              code: seed.code,
+              name: seed.name,
+              nature: seed.nature,
+              subtype: seed.subtype,
+              systemCode: seed.systemCode,
+              isSystem: true,
+              description: seed.description,
+            },
+            update: { isActive: true },
+          });
+        }
+      }
+    }
     if (!ledger) {
       throw new BadRequestException(
         `System ledger ${systemCode} is missing or inactive. Run accounting setup first.`,

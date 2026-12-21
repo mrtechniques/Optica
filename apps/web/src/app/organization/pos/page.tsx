@@ -56,8 +56,11 @@ export default function PosTerminalPage() {
   const [allowCreditSale, setAllowCreditSale] = useState(false);
 
   const [payments, setPayments] = useState<SalePaymentPayload[]>([
-    { paymentMethod: 'CASH', amount: '' },
+    { paymentMethod: 'CASH', amount: '', tenderedAmount: '' },
   ]);
+  const [autoRemainderIdx, setAutoRemainderIdx] = useState<number | null>(null);
+  const [additionalChargeLabel, setAdditionalChargeLabel] = useState('');
+  const [additionalChargeAmount, setAdditionalChargeAmount] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [completedSale, setCompletedSale] = useState<{
     id: string;
@@ -138,16 +141,63 @@ export default function PosTerminalPage() {
     billDiscountType === 'PERCENTAGE'
       ? (estimatedSubtotal * billDiscNum) / 100
       : billDiscNum;
-  const estimatedTotal = Math.max(0, estimatedSubtotal - estimatedBillDiscount);
+  const extraChargeNum = Math.max(0, Number(additionalChargeAmount || 0));
+  const preRoundTotal = Math.max(
+    0,
+    estimatedSubtotal - estimatedBillDiscount + extraChargeNum,
+  );
+  const estimatedTotal = Math.round(preRoundTotal);
+  const estimatedRoundOff = Number((estimatedTotal - preRoundTotal).toFixed(2));
+  const totalEnteredPayments = payments.reduce(
+    (sum, p) => sum + (Number(p.amount) > 0 ? Number(p.amount) : 0),
+    0,
+  );
+  const remainingBalance = Math.max(
+    0,
+    Number((estimatedTotal - totalEnteredPayments).toFixed(2)),
+  );
+  const totalCashChange = payments.reduce((sum, p) => {
+    if (p.paymentMethod !== 'CASH') return sum;
+    const applied = Number(p.amount) || 0;
+    const tendered = Number(p.tenderedAmount) || 0;
+    return sum + (tendered > applied ? tendered - applied : 0);
+  }, 0);
+
+  const handlePaymentAmountChange = (idx: number, nextVal: string) => {
+    setPayments((prev) => {
+      const updated = prev.map((row, i) =>
+        i === idx ? { ...row, amount: nextVal } : row,
+      );
+      if (autoRemainderIdx !== null && autoRemainderIdx !== idx && updated[autoRemainderIdx]) {
+        const manualSum = updated.reduce(
+          (sum, r, i) =>
+            i === autoRemainderIdx ? sum : sum + Math.max(0, Number(r.amount) || 0),
+          0,
+        );
+        const rem = Math.max(0, Number((estimatedTotal - manualSum).toFixed(2)));
+        updated[autoRemainderIdx] = {
+          ...updated[autoRemainderIdx],
+          amount: rem > 0 ? rem.toFixed(2) : '0.00',
+        };
+      }
+      return updated;
+    });
+  };
 
   const checkoutMutation = useMutation({
     mutationFn: async () => {
       setErrorMsg(null);
+      if (remainingBalance > 0 && allowCreditSale && !selectedCustomerId && !payerCustomerId) {
+        throw new Error('Anonymous credit sales are not permitted. Select a registered customer.');
+      }
       const validPayments = payments
         .filter((p) => Number(p.amount) > 0)
         .map((p) => ({
           ...p,
           amount: Number(p.amount).toFixed(2),
+          ...(p.paymentMethod === 'CASH' && Number(p.tenderedAmount) > 0
+            ? { tenderedAmount: Number(p.tenderedAmount).toFixed(2) }
+            : { tenderedAmount: undefined }),
         }));
 
       return salesApi.checkoutSale({
@@ -160,6 +210,17 @@ export default function PosTerminalPage() {
         discountType: billDiscNum > 0 ? billDiscountType : null,
         discountValue: billDiscNum,
         allowCreditSale,
+        ...(extraChargeNum > 0 && additionalChargeLabel.trim()
+          ? {
+              additionalCharges: [
+                {
+                  label: additionalChargeLabel.trim(),
+                  amount: extraChargeNum.toFixed(2),
+                  taxable: false,
+                },
+              ],
+            }
+          : {}),
         items: cart.map((c) => ({
           productId: c.productId,
           variantId: c.variantId,
@@ -179,7 +240,10 @@ export default function PosTerminalPage() {
         invoiceNumber: sale.invoices?.[0]?.invoiceNumber,
       });
       setCart([]);
-      setPayments([{ paymentMethod: 'CASH', amount: '' }]);
+      setPayments([{ paymentMethod: 'CASH', amount: '', tenderedAmount: '' }]);
+      setAutoRemainderIdx(null);
+      setAdditionalChargeLabel('');
+      setAdditionalChargeAmount('');
     },
     onError: (err) => {
       setErrorMsg(err instanceof Error ? err.message : 'Checkout failed');
@@ -552,21 +616,81 @@ export default function PosTerminalPage() {
                 </div>
               </div>
 
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-xs text-slate-600 mb-1">
+                    Extra Charge Label
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Delivery / Fitting"
+                    value={additionalChargeLabel}
+                    onChange={(e) => setAdditionalChargeLabel(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-slate-600 mb-1">
+                    Extra Charge (₹)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    step="0.01"
+                    value={additionalChargeAmount}
+                    onChange={(e) => setAdditionalChargeAmount(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                  />
+                </div>
+              </div>
+
               <div className="rounded-lg bg-slate-50 p-3 text-sm space-y-1">
                 <div className="flex justify-between text-slate-600">
                   <span>Estimated Subtotal</span>
                   <span>₹{estimatedSubtotal.toFixed(2)}</span>
                 </div>
+                {estimatedBillDiscount > 0 ? (
+                  <div className="flex justify-between text-slate-600 text-xs">
+                    <span>Bill Discount</span>
+                    <span>-₹{estimatedBillDiscount.toFixed(2)}</span>
+                  </div>
+                ) : null}
+                {extraChargeNum > 0 ? (
+                  <div className="flex justify-between text-slate-600 text-xs">
+                    <span>{additionalChargeLabel || 'Additional Charge'}</span>
+                    <span>+₹{extraChargeNum.toFixed(2)}</span>
+                  </div>
+                ) : null}
+                {estimatedRoundOff !== 0 ? (
+                  <div className="flex justify-between text-slate-500 text-xs">
+                    <span>Round-off</span>
+                    <span>{estimatedRoundOff > 0 ? '+' : ''}₹{estimatedRoundOff.toFixed(2)}</span>
+                  </div>
+                ) : null}
                 <div className="flex justify-between font-semibold text-slate-900 text-base pt-1 border-t border-slate-200">
                   <span>Est. Payable</span>
                   <span>₹{estimatedTotal.toFixed(2)}</span>
                 </div>
+                <div className="flex justify-between text-xs text-slate-600">
+                  <span>Entered Payments</span>
+                  <span>₹{totalEnteredPayments.toFixed(2)}</span>
+                </div>
+                <div className="flex justify-between text-xs font-medium text-amber-700">
+                  <span>Remaining / Credit</span>
+                  <span>₹{remainingBalance.toFixed(2)}</span>
+                </div>
+                {totalCashChange > 0 ? (
+                  <div className="flex justify-between text-xs font-semibold text-teal-700">
+                    <span>Cash Change Returned</span>
+                    <span>₹{totalCashChange.toFixed(2)}</span>
+                  </div>
+                ) : null}
               </div>
 
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-medium text-slate-700">
-                    Payments
+                    Split Payments
                   </span>
                   <button
                     type="button"
@@ -583,61 +707,113 @@ export default function PosTerminalPage() {
                 </div>
 
                 {payments.map((p, idx) => (
-                  <div key={idx} className="grid grid-cols-5 gap-2">
-                    <select
-                      value={p.paymentMethod}
-                      onChange={(e) =>
-                        setPayments((prev) =>
-                          prev.map((row, i) =>
-                            i === idx
-                              ? {
-                                  ...row,
-                                  paymentMethod: e.target
-                                    .value as SalePaymentPayload['paymentMethod'],
-                                }
-                              : row,
-                          ),
-                        )
-                      }
-                      className="col-span-2 rounded-lg border border-slate-300 px-2 py-1.5 text-xs"
-                    >
-                      <option value="CASH">Cash</option>
-                      <option value="UPI">UPI</option>
-                      <option value="CARD">Card</option>
-                      <option value="BANK_TRANSFER">Bank Transfer</option>
-                      <option value="CHEQUE">Cheque</option>
-                      <option value="OTHER">Other</option>
-                    </select>
-                    <input
-                      type="number"
-                      min={0}
-                      step="0.01"
-                      placeholder={estimatedTotal.toFixed(2)}
-                      value={p.amount}
-                      onChange={(e) =>
-                        setPayments((prev) =>
-                          prev.map((row, i) =>
-                            i === idx ? { ...row, amount: e.target.value } : row,
-                          ),
-                        )
-                      }
-                      className="col-span-2 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
-                    />
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setPayments((prev) =>
-                          prev.map((row, i) =>
-                            i === idx
-                              ? { ...row, amount: estimatedTotal.toFixed(2) }
-                              : row,
-                          ),
-                        )
-                      }
-                      className="rounded border border-slate-300 px-1.5 py-1 text-[11px] hover:bg-slate-100"
-                    >
-                      Full
-                    </button>
+                  <div key={idx} className="space-y-1 rounded border border-slate-200 p-2">
+                    <div className="grid grid-cols-6 gap-1.5">
+                      <select
+                        value={p.paymentMethod}
+                        onChange={(e) =>
+                          setPayments((prev) =>
+                            prev.map((row, i) =>
+                              i === idx
+                                ? {
+                                    ...row,
+                                    paymentMethod: e.target
+                                      .value as SalePaymentPayload['paymentMethod'],
+                                  }
+                                : row,
+                            ),
+                          )
+                        }
+                        className="col-span-2 rounded-lg border border-slate-300 px-2 py-1.5 text-xs"
+                      >
+                        <option value="CASH">Cash</option>
+                        <option value="UPI">UPI</option>
+                        <option value="CARD">Card</option>
+                        <option value="BANK_TRANSFER">Bank Transfer</option>
+                        <option value="CHEQUE">Cheque</option>
+                        <option value="OTHER">Other</option>
+                      </select>
+                      <input
+                        type="number"
+                        min={0}
+                        step="0.01"
+                        placeholder={estimatedTotal.toFixed(2)}
+                        value={p.amount}
+                        onChange={(e) => handlePaymentAmountChange(idx, e.target.value)}
+                        className="col-span-2 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAutoRemainderIdx(idx === autoRemainderIdx ? null : idx);
+                          if (idx !== autoRemainderIdx) {
+                            const others = payments.reduce(
+                              (sum, r, i) =>
+                                i === idx ? sum : sum + Math.max(0, Number(r.amount) || 0),
+                              0,
+                            );
+                            const rem = Math.max(0, Number((estimatedTotal - others).toFixed(2)));
+                            setPayments((prev) =>
+                              prev.map((row, i) =>
+                                i === idx ? { ...row, amount: rem.toFixed(2) } : row,
+                              ),
+                            );
+                          }
+                        }}
+                        className={`rounded border px-1.5 py-1 text-[10px] ${
+                          autoRemainderIdx === idx
+                            ? 'border-teal-600 bg-teal-50 text-teal-700 font-semibold'
+                            : 'border-slate-300 hover:bg-slate-100'
+                        }`}
+                      >
+                        {autoRemainderIdx === idx ? 'Auto Rem' : 'Auto'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPayments((prev) =>
+                            prev.map((row, i) =>
+                              i === idx
+                                ? { ...row, amount: estimatedTotal.toFixed(2) }
+                                : row,
+                            ),
+                          )
+                        }
+                        className="rounded border border-slate-300 px-1.5 py-1 text-[10px] hover:bg-slate-100"
+                      >
+                        Full
+                      </button>
+                    </div>
+                    {p.paymentMethod === 'CASH' ? (
+                      <div className="flex items-center gap-2 text-[11px] text-slate-600">
+                        <span>Cash Tendered:</span>
+                        <input
+                          type="number"
+                          min={0}
+                          step="0.01"
+                          placeholder="Cash received"
+                          value={p.tenderedAmount ?? ''}
+                          onChange={(e) =>
+                            setPayments((prev) =>
+                              prev.map((row, i) =>
+                                i === idx
+                                  ? { ...row, tenderedAmount: e.target.value }
+                                  : row,
+                              ),
+                            )
+                          }
+                          className="w-28 rounded border border-slate-300 px-2 py-1 text-xs"
+                        />
+                        {Number(p.tenderedAmount) > (Number(p.amount) || 0) ? (
+                          <span className="font-medium text-teal-700">
+                            Change: ₹
+                            {(
+                              Number(p.tenderedAmount) - (Number(p.amount) || 0)
+                            ).toFixed(2)}
+                          </span>
+                        ) : null}
+                      </div>
+                    ) : null}
                   </div>
                 ))}
               </div>

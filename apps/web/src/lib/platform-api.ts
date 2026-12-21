@@ -55,6 +55,7 @@ export async function platformApiRequest<T>(
     method?: string;
     body?: unknown;
     skipAuth?: boolean;
+    _retried?: boolean;
   } = {},
 ): Promise<T> {
   const url = `${webEnv.apiUrl}/api/v1${path.startsWith('/') ? path : `/${path}`}`;
@@ -79,6 +80,43 @@ export async function platformApiRequest<T>(
           : JSON.stringify(options.body)
         : undefined,
   });
+
+  if (
+    response.status === 401 &&
+    !options.skipAuth &&
+    !options._retried &&
+    !path.startsWith('/platform/auth/refresh') &&
+    !path.startsWith('/platform/auth/login')
+  ) {
+    const refreshToken = getPlatformRefreshToken();
+    if (refreshToken) {
+      try {
+        const refreshRes = await fetch(
+          `${webEnv.apiUrl}/api/v1/platform/auth/refresh`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ refreshToken }),
+          },
+        );
+        if (refreshRes.ok) {
+          const refreshPayload = await refreshRes.json().catch(() => null);
+          const session = (refreshPayload?.data ??
+            refreshPayload) as PlatformAuthSessionResponse | null;
+          if (session?.accessToken) {
+            setPlatformTokens(
+              session.accessToken,
+              session.refreshToken ?? refreshToken,
+            );
+            return platformApiRequest<T>(path, { ...options, _retried: true });
+          }
+        }
+      } catch {
+        // fall through to clearing tokens
+      }
+      setPlatformTokens(null, null);
+    }
+  }
 
   const payload = await response.json().catch(() => null);
 

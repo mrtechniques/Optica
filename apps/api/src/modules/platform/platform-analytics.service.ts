@@ -9,6 +9,10 @@ export class PlatformAnalyticsService {
     const now = new Date();
     const thirtyDaysAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
     const sevenDaysAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+    const oneDayAgo = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+    const fourteenDaysAhead = new Date(
+      now.getTime() + 14 * 24 * 60 * 60 * 1000,
+    );
 
     const [
       totalOrganizations,
@@ -17,6 +21,16 @@ export class PlatformAnalyticsService {
       totalBranches,
       totalTenantUsers,
       totalPlatformAdmins,
+      enabledModules,
+      trialSubscriptions,
+      activeSubscriptions,
+      expiredSubscriptions,
+      expiringSoonSubscriptions,
+      storageAgg,
+      failedNotifications24h,
+      failedReports24h,
+      failedImports24h,
+      failedExports24h,
       invoicesLast30Days,
       patientsLast30Days,
       notificationsLast7Days,
@@ -29,6 +43,31 @@ export class PlatformAnalyticsService {
       this.prisma.branch.count({ where: { isActive: true } }),
       this.prisma.organizationMembership.count({ where: { status: 'ACTIVE' } }),
       this.prisma.platformAdministrator.count({ where: { status: 'ACTIVE' } }),
+      this.prisma.platformModule.count({ where: { isActiveGlobally: true } }),
+      this.prisma.subscription.count({ where: { status: 'TRIAL' } }),
+      this.prisma.subscription.count({ where: { status: 'ACTIVE' } }),
+      this.prisma.subscription.count({ where: { status: 'EXPIRED' } }),
+      this.prisma.subscription.count({
+        where: {
+          status: { in: ['ACTIVE', 'TRIAL'] },
+          currentPeriodEnd: { gte: now, lte: fourteenDaysAhead },
+        },
+      }),
+      this.prisma.documentStorageUsage.aggregate({
+        _sum: { usedBytes: true, fileCount: true },
+      }),
+      this.prisma.notification.count({
+        where: { status: 'FAILED', createdAt: { gte: oneDayAgo } },
+      }),
+      this.prisma.reportExportJob.count({
+        where: { status: 'FAILED', createdAt: { gte: oneDayAgo } },
+      }),
+      this.prisma.dataImportJob.count({
+        where: { status: 'FAILED', createdAt: { gte: oneDayAgo } },
+      }),
+      this.prisma.dataExportJob.count({
+        where: { status: 'FAILED', createdAt: { gte: oneDayAgo } },
+      }),
       this.prisma.salesInvoice.count({
         where: { createdAt: { gte: thirtyDaysAgo } },
       }),
@@ -62,17 +101,34 @@ export class PlatformAnalyticsService {
         totalOrganizations,
         activeOrganizations,
         suspendedOrganizations,
+        trialOrganizations: trialSubscriptions,
         totalBranches,
         totalTenantUsers,
+      },
+      subscriptions: {
+        trial: trialSubscriptions,
+        active: activeSubscriptions,
+        expired: expiredSubscriptions,
+        expiringSoon: expiringSoonSubscriptions,
       },
       platform: {
         totalPlatformAdmins,
         activeSupportSessions,
+        enabledModules,
+      },
+      storage: {
+        usedBytes: Number(storageAgg._sum.usedBytes ?? 0),
+        fileCount: storageAgg._sum.fileCount ?? 0,
       },
       activity: {
         invoicesLast30Days,
         patientsLast30Days,
         notificationsLast7Days,
+        backgroundJobFailures24h:
+          failedNotifications24h +
+          failedReports24h +
+          failedImports24h +
+          failedExports24h,
       },
       recentAuditLogs,
     };

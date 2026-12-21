@@ -94,6 +94,9 @@ export const OPTICA_PERMISSIONS = {
   SALES_OVERRIDE_PRICE: 'sales.override_price',
   SALES_COLLECT_PAYMENT: 'sales.collect_payment',
   SALES_ISSUE_CREDIT: 'sales.issue_credit',
+  SALES_OVERRIDE_CREDIT_LIMIT: 'sales.override_credit_limit',
+  SALES_REVERSE_PAYMENT: 'sales.reverse_payment',
+  SALES_VIEW_CREDIT_DASHBOARD: 'sales.view_credit_dashboard',
   SALES_VOID: 'sales.void',
   SALES_RETURN_CREATE: 'sales.return_create',
   SALES_RETURN_APPROVE: 'sales.return_approve',
@@ -226,6 +229,13 @@ export const OPTICA_PERMISSIONS = {
   ACCOUNTING_MANAGE_FIXED_ASSETS: 'accounting.manage_fixed_assets',
   ACCOUNTING_MANAGE_COST_CENTRES: 'accounting.manage_cost_centres',
   ACCOUNTING_VIEW_AUDIT_LOGS: 'accounting.view_audit_logs',
+  ACCOUNTING_VIEW_PETTY_CASH: 'accounting.view_petty_cash',
+  ACCOUNTING_MANAGE_PETTY_CASH: 'accounting.manage_petty_cash',
+  ACCOUNTING_RECONCILE_PETTY_CASH: 'accounting.reconcile_petty_cash',
+  ACCOUNTING_VIEW_EXPENSES: 'accounting.view_expenses',
+  ACCOUNTING_CREATE_EXPENSES: 'accounting.create_expenses',
+  ACCOUNTING_APPROVE_EXPENSES: 'accounting.approve_expenses',
+  ACCOUNTING_PAY_EXPENSES: 'accounting.pay_expenses',
 
   // Notifications & Communication
   NOTIFICATIONS_VIEW_INBOX: 'notifications.view_inbox',

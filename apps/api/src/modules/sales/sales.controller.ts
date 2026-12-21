@@ -4,6 +4,7 @@ import {
   Get,
   Param,
   ParseUUIDPipe,
+  Patch,
   Post,
   Query,
 } from '@nestjs/common';
@@ -17,9 +18,12 @@ import {
   RequirePermissions,
   TenantContext,
 } from '../../common/decorators/security.decorators';
+import { CreditManagementService } from './credit-management.service';
 import {
   CheckoutSaleDto,
+  CollectCustomerCreditDto,
   CreateDraftSaleDto,
+  UpdateCustomerCreditSettingsDto,
   VoidSaleDto,
 } from './dto/sales.dto';
 import { SalesService } from './sales.service';
@@ -30,7 +34,10 @@ import { SalesService } from './sales.service';
 @RequireModule(OPTICA_MODULE_KEYS.SALES)
 @Controller('sales')
 export class SalesController {
-  constructor(private readonly salesService: SalesService) {}
+  constructor(
+    private readonly salesService: SalesService,
+    private readonly creditService: CreditManagementService,
+  ) {}
 
   @Get()
   @RequirePermissions(OPTICA_PERMISSIONS.SALES_READ)
@@ -77,6 +84,55 @@ export class SalesController {
     @Query('to') to?: string,
   ) {
     return this.salesService.getReportsSummary(context, { from, to });
+  }
+
+  @Get('credit/dashboard')
+  @RequirePermissions(OPTICA_PERMISSIONS.SALES_VIEW_CREDIT_DASHBOARD)
+  @ApiOperation({ summary: 'Get customer credit dashboard & ageing buckets' })
+  getCreditDashboard(
+    @TenantContext() context: FullTenantContext,
+    @Query('branchId') branchId?: string,
+  ) {
+    return this.creditService.getCreditDashboard(context, branchId);
+  }
+
+  @Get('credit/customers/:customerId')
+  @RequirePermissions(OPTICA_PERMISSIONS.SALES_VIEW_CREDIT_DASHBOARD)
+  @ApiOperation({ summary: 'Get customer credit ledger & payment history' })
+  getCustomerCreditLedger(
+    @TenantContext() context: FullTenantContext,
+    @Param('customerId', ParseUUIDPipe) customerId: string,
+  ) {
+    return this.creditService.getCustomerCreditLedger(context, customerId);
+  }
+
+  @Post('credit/collect')
+  @RequirePermissions(OPTICA_PERMISSIONS.SALES_COLLECT_PAYMENT)
+  @ApiOperation({
+    summary: 'Collect customer credit payment across open invoices',
+  })
+  collectCustomerCredit(
+    @TenantContext() context: FullTenantContext,
+    @Body() dto: CollectCustomerCreditDto,
+  ) {
+    return this.creditService.collectCustomerCredit(context, dto);
+  }
+
+  @Patch('credit/customers/:customerId/settings')
+  @RequirePermissions(OPTICA_PERMISSIONS.SALES_ISSUE_CREDIT)
+  @ApiOperation({
+    summary: 'Update customer credit limit, credit days & block status',
+  })
+  updateCustomerCreditSettings(
+    @TenantContext() context: FullTenantContext,
+    @Param('customerId', ParseUUIDPipe) customerId: string,
+    @Body() dto: UpdateCustomerCreditSettingsDto,
+  ) {
+    return this.creditService.updateCustomerCreditSettings(
+      context,
+      customerId,
+      dto,
+    );
   }
 
   @Get(':id')

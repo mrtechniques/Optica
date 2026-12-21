@@ -13,6 +13,7 @@ import { FullTenantContext } from '../../common/decorators/security.decorators';
 import { AuditService } from '../../core/audit/audit.service';
 import { PrismaService } from '../../database/prisma.service';
 import { InventoryMovementService } from '../inventory/inventory-movement.service';
+import { CreditManagementService } from './credit-management.service';
 import {
   CheckoutSaleDto,
   CreateDraftSaleDto,
@@ -32,6 +33,7 @@ export class SalesService {
     private readonly inventoryMovementService: InventoryMovementService,
     private readonly invoicesService: InvoicesService,
     private readonly paymentsService: PaymentsService,
+    private readonly creditService: CreditManagementService,
     private readonly auditService: AuditService,
   ) {}
 
@@ -403,6 +405,8 @@ export class SalesService {
       discountType: dto.discountType,
       discountValue: dto.discountValue,
       buyerState: dto.buyerState,
+      additionalCharges: dto.additionalCharges,
+      applyRoundOff: true,
       enforceStockAvailability: true,
     });
 
@@ -480,6 +484,9 @@ export class SalesService {
             igstAmount: priced.totals.igstAmount,
             cessAmount: priced.totals.cessAmount,
             taxAmount: priced.totals.taxAmount,
+            additionalChargeAmount: priced.totals.additionalChargeAmount,
+            additionalChargesSnapshot: priced.totals
+              .additionalChargesSnapshot as unknown as Prisma.InputJsonValue,
             roundOffAmount: priced.totals.roundOffAmount,
             grandTotal: priced.totals.grandTotal,
             balanceDue: priced.totals.grandTotal,
@@ -567,6 +574,9 @@ export class SalesService {
             igstAmount: priced.totals.igstAmount,
             cessAmount: priced.totals.cessAmount,
             taxAmount: priced.totals.taxAmount,
+            additionalChargeAmount: priced.totals.additionalChargeAmount,
+            additionalChargesSnapshot: priced.totals
+              .additionalChargesSnapshot as unknown as Prisma.InputJsonValue,
             roundOffAmount: priced.totals.roundOffAmount,
             grandTotal: priced.totals.grandTotal,
             paidAmount: 0,
@@ -649,11 +659,41 @@ export class SalesService {
         },
       );
 
+      let finalSale = paymentResult.updatedSale;
+      const newBalanceDue = new Prisma.Decimal(finalSale.balanceDue);
+      if (newBalanceDue.gt(0)) {
+        const creditPartyId = finalSale.payerCustomerId ?? finalSale.customerId;
+        if (creditPartyId) {
+          const creditCheck =
+            await this.creditService.validateCreditLimitAndControlsTx(
+              tx,
+              context,
+              {
+                customerId: creditPartyId,
+                newCreditAmount: newBalanceDue,
+                excludeSaleId: finalSale.id,
+                creditOverrideReason: dto.creditOverrideReason,
+              },
+            );
+          const defaultDueDate =
+            finalSale.dueDate ??
+            new Date(Date.now() + creditCheck.creditDays * 24 * 60 * 60 * 1000);
+          finalSale = await tx.sale.update({
+            where: { id: finalSale.id },
+            data: {
+              dueDate: defaultDueDate,
+              creditOverrideById: creditCheck.overrideById,
+              creditOverrideReason: creditCheck.overrideReason,
+            },
+          });
+        }
+      }
+
       const invoice = await this.invoicesService.createInvoiceForSaleTx(
         tx,
         context,
         {
-          sale: { ...paymentResult.updatedSale, items: saleRecord.items },
+          sale: { ...finalSale, items: saleRecord.items },
           organization: priced.organization,
           branch: priced.branch,
           buyerSnapshot: {

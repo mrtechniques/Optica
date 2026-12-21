@@ -532,4 +532,17 @@ export class PlatformController {
       this.getMeta(req),
     );
   }
+
+  @Get('support-access/requests/:id/inspect')
+  @RequirePlatformPermissions(PLATFORM_PERMISSIONS.SUPPORT_VIEW)
+  inspectSupportSession(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Req() req: PlatformHttpRequest,
+  ) {
+    return this.supportService.inspectScopedOrganization(
+      id,
+      this.getActor(req),
+      this.getMeta(req),
+    );
+  }
 }

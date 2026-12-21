@@ -134,6 +134,13 @@ export class SalesPricingService {
       discountValue?: string | number | null;
       buyerState?: string | null;
       enforceStockAvailability?: boolean;
+      additionalCharges?: Array<{
+        label: string;
+        amount: string | number;
+        taxable?: boolean;
+        gstRate?: string | number;
+      }>;
+      applyRoundOff?: boolean;
     },
   ): Promise<ResolvedPricingResult> {
     const branchId = context.activeBranchId;
@@ -409,6 +416,8 @@ export class SalesPricingService {
       buyerState: input.buyerState,
       billDiscountType: input.discountType ?? null,
       billDiscountValue: billDiscountVal,
+      additionalCharges: input.additionalCharges,
+      applyRoundOff: input.applyRoundOff,
       lines: resolvedLines.map((l) => ({
         quantity: l.quantity,
         unitPrice: l.unitPrice,
