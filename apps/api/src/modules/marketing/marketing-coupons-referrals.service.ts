@@ -365,6 +365,16 @@ export class MarketingCouponsReferralsService {
       );
     }
 
+    const existingSaleReferral = await this.prisma.customerReferral.findUnique({
+      where: { qualifyingSaleId },
+      select: { id: true },
+    });
+    if (existingSaleReferral) {
+      throw new ConflictException(
+        'This sale has already been used to qualify a referral',
+      );
+    }
+
     return this.prisma.$transaction(async (tx) => {
       if (referral.program.referrerBonusPoints > 0) {
         await this.ledgerService.postEntryInTx(tx, {

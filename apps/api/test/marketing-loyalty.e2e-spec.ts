@@ -1,5 +1,6 @@
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
+import { randomUUID } from 'crypto';
 import { Prisma } from '@prisma/client';
 import { createHash, randomBytes } from 'node:crypto';
 import request from 'supertest';
@@ -367,7 +368,7 @@ describe('Marketing & Loyalty (Module 17) E2E', () => {
       .set('Authorization', `Bearer ${staffAToken}`)
       .set('x-organization-id', orgAId)
       .send({
-        saleId: '22222222-2222-4222-8222-222222222222',
+        saleId: randomUUID(),
         saleAmount: 1200,
       })
       .expect(201);

@@ -1,0 +1,42 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [4 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Length 680 >>
+stream
+BT
+/F1 9 Tf
+36 560 Td
+12 TL
+(OPTICA Export ? CUSTOMERS) Tj
+T* (Generated 2026-12-22T18:46:52.352Z ? Rows: 1) Tj
+T* (----------------------------------------------------------------------------------------------------) Tj
+T* (Customer ID        | Customer Code      | Name               | Phone              | Email              | Category           | Status             | Registered At     ) Tj
+T* (----------------------------------------------------------------------------------------------------) Tj
+T* (d11a2814-7da8-42d6 | CUS-000001         | Rohan Mehta        | 9811122233         | rohan@example.in   | REGULAR            | ACTIVE             | 2026-12-22T18:46:5) Tj
+ET
+endstream
+endobj
+4 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 842 595] /Resources << /Font << /F1 1 0 R >> >> /Contents 3 0 R >>
+endobj
+5 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+xref
+0 6
+0000000000 65535 f 
+0000000009 00000 n 
+0000000077 00000 n 
+0000000134 00000 n 
+0000000865 00000 n 
+0000000991 00000 n 
+trailer
+<< /Size 6 /Root 5 0 R >>
+startxref
+1040
+%%EOF
